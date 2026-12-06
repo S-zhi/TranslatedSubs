@@ -374,7 +374,13 @@ export function download(t, kind) {
     return;
   }
   if (USE_MOCK) {
-    toast(translate(kind === "video" ? "示例模式：成品下载占位" : "示例模式：字幕下载占位"));
+    toast(translate(
+      kind === "video"
+        ? "示例模式：成品下载占位"
+        : kind === "dubbed"
+          ? "示例模式：配音视频下载占位"
+          : "示例模式：字幕下载占位",
+    ));
     return;
   }
   window.open(Api.downloadUrl(t.id, kind), "_blank");

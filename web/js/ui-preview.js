@@ -90,6 +90,7 @@ export function initPreview() {
   stageEl = $("#previewStage");
   listEl = $("#previewList");
   lastStageId = undefined;
+  selectedTrack = "subtitled";
   currentStage = null;
   subscribe(renderPreview);
   if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
@@ -317,7 +318,6 @@ function renderStage(sel) {
   const subtitledTrack = stageTrack("subtitled", track === "subtitled");
   const dubbedTrack = stageTrack("dubbed", track === "dubbed");
   tracks.append(sourceTrack, subtitledTrack, dubbedTrack);
-
   const langTag = stageTag("");
   const modeTag = stageTag("");
   const burnTag = stageTag("");

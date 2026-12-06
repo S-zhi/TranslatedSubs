@@ -405,24 +405,26 @@ test("same-category SUCCESS update and retry reset refresh actions and meta", as
   assert.ok(rowMetaTexts(row).includes("配音中"));
   assert.ok(!rowActionLabels(row).includes("下载配音视频"));
 
-  // 先进入 SUCCESS 分类但 ttsStatus 仍为 RUNNING（模拟中间/旧终态载荷）
+  // 先进入 SUCCESS 分类但 ttsStatus 仍为 RUNNING（模拟中间/旧终态载荷；终态后 SSE 连接关闭）
   eventSources[0].emitMessage({
     id: "task_same_cat",
     status: "SUCCESS",
     progress: 100,
     ttsStatus: "RUNNING",
   });
+  assert.equal(eventSources[0].closed, true);
   assert.equal(listEl.children[0], row);
   assert.ok(rowMetaTexts(row).includes("配音中"));
   assert.ok(!rowActionLabels(row).includes("下载配音视频"));
 
-  // 同为 SUCCESS 分类下收到 ttsStatus=SUCCESS 更新，应复用行并刷新 meta 与下载按钮
-  eventSources[0].emitMessage({
-    id: "task_same_cat",
+  // 同为 SUCCESS 分类下收到 ttsStatus=SUCCESS 原地刷新（不经过 loadTasks 骨架重建），应复用行并刷新 meta 与下载按钮
+  state.tasks[0] = {
+    ...state.tasks[0],
     status: "SUCCESS",
     progress: 100,
     ttsStatus: "SUCCESS",
-  });
+  };
+  setPreviewId("task_same_cat");
   const sameRow = listEl.children[0];
   assert.equal(sameRow, row);
   assert.ok(rowMetaTexts(sameRow).includes("配音已生成"));
@@ -489,6 +491,37 @@ test("live preview unlocks dubbed track in-place when ttsStatus changes to SUCCE
 
   dubbedAfter.parentNode.listeners.get("click")[0]({ target: dubbedAfter });
   assert.ok(previewStageEl.querySelector('[data-track="dubbed"]').classList.contains("is-active"));
+
+  // 当配音状态在预览页内退化为 FAILED（如重烧重置后失败）时，自动回退到带字幕轨道并禁用 dubbed
+  globalThis.fetch = async () => jsonResponse([
+    baseTask({
+      id: "task_live_pv",
+      status: "SUCCESS",
+      progress: 100,
+      ttsStatus: "FAILED",
+      ttsError: "重烧后配音失效",
+    }),
+  ]);
+  await loadTasks();
+
+  const dubbedFailed = previewStageEl.querySelector('[data-track="dubbed"]');
+  assert.equal(dubbedFailed.disabled, true);
+  assert.equal(dubbedFailed.title, "重烧后配音失效");
+  assert.ok(previewStageEl.querySelector('[data-track="subtitled"]').classList.contains("is-active"));
+
+  // 未开启 ttsEnabled 时即使存在残留 ttsStatus=SUCCESS 也不显示配音下载按钮
+  setView("tasks");
+  globalThis.fetch = async () => jsonResponse([
+    baseTask({
+      id: "task_tts_disabled",
+      ttsEnabled: false,
+      ttsStatus: "SUCCESS",
+      status: "SUCCESS",
+      progress: 100,
+    }),
+  ]);
+  await loadTasks();
+  assert.ok(!rowActionLabels(listEl.children[0]).includes("下载配音视频"));
 
   stopAll();
 });
