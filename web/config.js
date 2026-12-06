@@ -28,6 +28,10 @@ window.APP_CONFIG = {
   // 请求超时（毫秒）
   API_TIMEOUT_MS: 15000,
 
+  // 本地视频上传停滞超时与服务端处理响应超时（毫秒）
+  UPLOAD_STALL_TIMEOUT_MS: 60000,
+  UPLOAD_RESPONSE_TIMEOUT_MS: 120000,
+
   // Google Drive sidecar 地址。大文件分片请求会使用更长的超时。
   DRIVE_API_BASE_URL: "http://127.0.0.1:8787",
   DRIVE_API_TIMEOUT_MS: 600000,

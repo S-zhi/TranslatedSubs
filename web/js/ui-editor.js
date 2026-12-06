@@ -188,6 +188,17 @@ function renderSubsEmpty(msg) {
   subsEl.append(e);
 }
 
+function hasHourRange() {
+  return editableLocales().some((locale) =>
+    entriesFor(locale).some((entry) => {
+      if (!entry) return false;
+      const startMs = Number.isFinite(entry.start) ? Math.round(Math.max(0, entry.start) * 1000) : 0;
+      const endMs = Number.isFinite(entry.end) ? Math.round(Math.max(0, entry.end) * 1000) : 0;
+      return startMs >= 3_600_000 || endMs >= 3_600_000;
+    }),
+  );
+}
+
 function renderSubs() {
   subsEl.replaceChildren();
   const count = entryCount();
@@ -195,12 +206,13 @@ function renderSubs() {
     renderSubsEmpty("没有可编辑的字幕");
     return;
   }
+  const forceHours = hasHourRange();
   for (let i = 0; i < count; i++) {
-    subsEl.append(buildRow(i));
+    subsEl.append(buildRow(i, { forceHours }));
   }
 }
 
-function buildRow(i) {
+function buildRow(i, { forceHours = false } = {}) {
   const original = entryAt("original", i);
   const translated = entryAt("translated", i);
   const timing = translated || original;
@@ -212,9 +224,9 @@ function buildRow(i) {
     <div class="subrow__head">
       <span class="subrow__num num">${i + 1}</span>
       <div class="subrow__times">
-        <input class="subrow__time num" data-field="start" type="text" inputmode="decimal" value="${fmtTime(timing.start)}" aria-label="第 ${i + 1} 条字幕开始时间" />
+        <input class="subrow__time num" data-field="start" type="text" inputmode="decimal" value="${fmtTime(timing.start, { forceHours })}" aria-label="第 ${i + 1} 条字幕开始时间" />
         <span class="subrow__arrow" aria-hidden="true">→</span>
-        <input class="subrow__time num" data-field="end" type="text" inputmode="decimal" value="${fmtTime(timing.end)}" aria-label="第 ${i + 1} 条字幕结束时间" />
+        <input class="subrow__time num" data-field="end" type="text" inputmode="decimal" value="${fmtTime(timing.end, { forceHours })}" aria-label="第 ${i + 1} 条字幕结束时间" />
       </div>
       <div class="subrow__ops">
         <button class="iconbtn" type="button" data-op="merge-next" title="与下一条合并" aria-label="将第 ${i + 1} 条字幕与下一条合并"><i class="ph ph-arrows-in-line-vertical"></i></button>
@@ -289,7 +301,7 @@ function resizeTextarea(textArea) {
   textArea.style.height = `${textArea.scrollHeight}px`;
 }
 
-function validateRow(row) {
+export function validateRow(row) {
   const startInput = row.querySelector('[data-field="start"]');
   const endInput = row.querySelector('[data-field="end"]');
   const start = parseTime(startInput.value);
@@ -439,23 +451,59 @@ async function onReburn() {
 
 /* ---------- 工具：时间格式 ---------- */
 
-function fmtTime(sec) {
-  if (!Number.isFinite(sec)) return "00:00.000";
-  const s = Math.max(0, sec);
-  const m = Math.floor(s / 60);
-  const ss = (s - m * 60);
-  return `${pad2(m)}:${ss.toFixed(3).padStart(6, "0")}`;
+export function fmtTime(sec, { forceHours = false } = {}) {
+  if (!Number.isFinite(sec)) return forceHours ? "00:00:00.000" : "00:00.000";
+  const totalMs = Math.round(Math.max(0, sec) * 1000);
+  const hours = Math.floor(totalMs / 3_600_000);
+  const minutes = Math.floor((totalMs % 3_600_000) / 60_000);
+  const secs = Math.floor((totalMs % 60_000) / 1000);
+  const ms = totalMs % 1000;
+  if (forceHours || hours > 0) {
+    return `${pad2(hours)}:${pad2(minutes)}:${pad2(secs)}.${pad3(ms)}`;
+  }
+  return `${pad2(minutes)}:${pad2(secs)}.${pad3(ms)}`;
 }
 
-function parseTime(str) {
-  // 接受 1.234 / 1,234 / 1:23.456 / 01:23.456
-  const t = String(str || "").trim().replace(",", ".");
+export function parseTime(str) {
+  // 接受 SS(.mmm) / MM:SS(.mmm) / HH:MM:SS(.mmm)，兼容 . 与 , 作为毫秒分隔符
+  const t = String(str ?? "").trim();
   if (!t) return NaN;
-  if (/^\d+(\.\d+)?$/.test(t)) return Number(t);
-  const m = t.match(/^(\d+):(\d+(?:\.\d+)?)$/);
-  if (!m) return NaN;
-  return Number(m[1]) * 60 + Number(m[2]);
+
+  if (/^\d+(?:[.,]\d+)?$/.test(t)) {
+    const sec = Number(t.replace(",", "."));
+    return Number.isFinite(sec) && sec >= 0 ? sec : NaN;
+  }
+
+  const mmss = t.match(/^(\d+):(\d+(?:[.,]\d+)?)$/);
+  if (mmss) {
+    const minutes = Number(mmss[1]);
+    const seconds = Number(mmss[2].replace(",", "."));
+    if (!Number.isFinite(minutes) || !Number.isFinite(seconds) || seconds >= 60) {
+      return NaN;
+    }
+    return minutes * 60 + seconds;
+  }
+
+  const hhmmss = t.match(/^(\d+):(\d+):(\d+(?:[.,]\d+)?)$/);
+  if (hhmmss) {
+    const hours = Number(hhmmss[1]);
+    const minutes = Number(hhmmss[2]);
+    const seconds = Number(hhmmss[3].replace(",", "."));
+    if (
+      !Number.isFinite(hours) ||
+      !Number.isFinite(minutes) ||
+      !Number.isFinite(seconds) ||
+      minutes >= 60 ||
+      seconds >= 60
+    ) {
+      return NaN;
+    }
+    return hours * 3600 + minutes * 60 + seconds;
+  }
+
+  return NaN;
 }
 
 function pad2(n) { return String(n).padStart(2, "0"); }
+function pad3(n) { return String(n).padStart(3, "0"); }
 function round2(n) { return Math.round(n * 1000) / 1000; }

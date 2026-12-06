@@ -149,6 +149,17 @@
               </button>
             </div>
             <p class="console__hint" id="urlHint">粘贴单个视频页面地址，或把本地视频拖进输入框</p>
+            <div class="console-upload-progress" id="uploadProgress" hidden aria-live="polite">
+              <div class="console-upload-progress__top">
+                <div class="console-upload-progress__name" id="uploadProgressName">—</div>
+                <div class="console-upload-progress__value" id="uploadProgressPercent">0%</div>
+              </div>
+              <div class="console-upload-progress__track"><span id="uploadProgressBar"></span></div>
+              <div class="console-upload-progress__bottom">
+                <span id="uploadProgressBytes">准备上传</span>
+                <button class="btn btn--ghost btn--sm" id="uploadCancelBtn" type="button">取消上传</button>
+              </div>
+            </div>
 
             <div class="params">
               <div class="param">

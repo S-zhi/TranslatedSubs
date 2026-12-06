@@ -13,12 +13,19 @@ import time
 from pathlib import Path
 from typing import Any
 
+from fastapi import HTTPException
+
 from src.config import settings
 from src.core.ffmpeg_utils import has_subtitles_filter
 from src.service.translation_model_manager import get_translation_model_manager
 from src.store import DEFAULT_TRANSLATION_ENGINE_ID
 from src.store.model_settings_store import ModelSettingsStore
-from src.service.model_runtime import active_model_card, whisper_effective_config, whisper_inventory_status
+from src.service.model_runtime import (
+    _LLM_PROVIDERS,
+    active_model_card,
+    whisper_effective_config,
+    whisper_inventory_status,
+)
 
 
 def _check_binary(command: str) -> str:
@@ -52,11 +59,21 @@ def build_readiness() -> dict[str, Any]:
     local_model_ready = False
     local_dependency_ready = False
     local_translation_ready = False
+    cloud_engines: list[Any] = []
     try:
         from src.handler.deps import get_translation_engine_store
 
-        local_engine = get_translation_engine_store().get(DEFAULT_TRANSLATION_ENGINE_ID)
+        engine_store = get_translation_engine_store()
+        local_engine = engine_store.get(DEFAULT_TRANSLATION_ENGINE_ID)
         local_engine_enabled = bool(local_engine and local_engine.enabled)
+        list_engines = getattr(engine_store, "list", None)
+        if callable(list_engines):
+            cloud_engines = [
+                rec
+                for rec in list_engines()
+                if getattr(rec, "id", None) != DEFAULT_TRANSLATION_ENGINE_ID
+                and getattr(rec, "api_type", None) != "local_ct2"
+            ]
         manager = get_translation_model_manager()
         check_dependencies = getattr(manager, "dependency_status", None)
         local_dependencies = check_dependencies() if check_dependencies is not None else {"ready": True, "missing": []}
@@ -76,22 +93,42 @@ def build_readiness() -> dict[str, Any]:
         local_engine_enabled = False
         local_model_ready = False
         local_dependency_ready = False
+        cloud_engines = []
 
     # Report the effective unified cards without exposing any secret.  Passive
     # defaults remain informational and do not replace the legacy local checks.
     model_settings_status: dict[str, dict[str, Any]] = {}
+    llm_has_active_card = False
     try:
         model_store = ModelSettingsStore(settings.db_path)
         for kind, config in model_store.get_all().items():
             models = [item for item in config.get("models", []) if isinstance(item, dict)]
             active = next((item for item in models if item.get("isCurrent")), None)
-            item = whisper_effective_config(model_store) if kind == "whisper" else active_model_card(model_store, kind) or dict(config)
+            if kind == "whisper":
+                item = whisper_effective_config(model_store)
+            else:
+                # Isolate per-kind errors (e.g. disabled tts) so they never wipe out llm status.
+                try:
+                    card = active_model_card(model_store, kind)
+                except HTTPException:
+                    card = None
+                if card is not None:
+                    item = card
+                elif active is not None:
+                    merged = dict(config)
+                    merged.pop("apiKey", None)
+                    merged.update(active)
+                    item = merged
+                else:
+                    item = dict(config)
+            if kind == "llm":
+                llm_has_active_card = active is not None
             model_settings_status[kind] = {
                 "runtimeManaged": bool(config.get("_runtimeManaged")),
-                "enabled": bool(item.get("enabled", True)),
+                "enabled": bool(config.get("enabled", True) and item.get("enabled", True)),
                 "provider": item.get("provider", ""),
                 "model": item.get("model", ""),
-                "hasApiKey": bool(item.get("apiKey") or item.get("api_key")),
+                "hasApiKey": bool(str(item.get("apiKey") or item.get("api_key") or "").strip()),
                 "cardId": active.get("id") if active else None,
             }
             if kind == "whisper":
@@ -103,7 +140,8 @@ def build_readiness() -> dict[str, Any]:
         model_settings_status = {}
 
     active_llm = model_settings_status.get("llm")
-    if active_llm and active_llm.get("runtimeManaged") and active_llm.get("enabled"):
+    llm_runtime_managed = bool(active_llm and active_llm.get("runtimeManaged"))
+    if active_llm and llm_runtime_managed and active_llm.get("enabled"):
         # A saved unified key is the active credential source.
         deepseek_ready = bool(deepseek_ready or active_llm.get("hasApiKey"))
 
@@ -116,9 +154,18 @@ def build_readiness() -> dict[str, Any]:
         ready = True
         reason = None
         if kind == "llm":
-            ready = bool(status.get("hasApiKey") and status.get("provider") and status.get("model"))
-            if not ready:
-                reason = "missing_api_key_or_model"
+            provider = str(status.get("provider") or "").strip().lower()
+            model_name = str(status.get("model") or "").strip()
+            if managed and not llm_has_active_card:
+                ready = False
+                reason = "model_not_selected"
+            elif provider and provider not in _LLM_PROVIDERS:
+                ready = False
+                reason = "unsupported_provider"
+            else:
+                ready = bool(status.get("hasApiKey") and provider and model_name)
+                if not ready:
+                    reason = "missing_api_key_or_model"
         elif kind == "whisper":
             ready = status.get("status") == "READY"
             if not ready:
@@ -142,10 +189,50 @@ def build_readiness() -> dict[str, Any]:
             "reason": reason,
         }
 
-    # The local engine is the default execution path. A saved cloud engine
-    # credential remains visible for compatibility, but it must not make the
-    # default readiness check pass while local translation is absent or broken.
-    translation_ready = local_translation_ready
+    llm_effective = effective_models.get("llm", {})
+    unified_llm_ready = bool(
+        llm_effective.get("source") == "unified"
+        and llm_effective.get("enabled")
+        and llm_effective.get("ready")
+    )
+
+    # When unified LLM management is enabled, _resolve_engine("deepseek") routes to the
+    # unified LLM card instead of the translation-store "deepseek" record.
+    active_cloud_engines = [
+        rec
+        for rec in cloud_engines
+        if not (llm_runtime_managed and getattr(rec, "id", None) == "deepseek")
+    ]
+    if not llm_runtime_managed and any(
+        getattr(rec, "id", None) == "deepseek"
+        and getattr(rec, "enabled", False)
+        and _has_value(getattr(rec, "api_key", None))
+        for rec in active_cloud_engines
+    ):
+        deepseek_ready = True
+
+    ready_cloud_engines = [
+        rec
+        for rec in active_cloud_engines
+        if getattr(rec, "enabled", False)
+        and _has_value(getattr(rec, "api_key", None))
+        and getattr(rec, "availability", None) == "AVAILABLE"
+    ]
+    preferred_cloud_engine = next(
+        (rec for rec in ready_cloud_engines if getattr(rec, "id", None) == "deepseek"),
+        ready_cloud_engines[0] if ready_cloud_engines else None,
+    )
+    cloud_engine_ready = preferred_cloud_engine is not None
+
+    translation_ready = bool(local_translation_ready or unified_llm_ready or cloud_engine_ready)
+    if local_translation_ready:
+        default_translation_engine = DEFAULT_TRANSLATION_ENGINE_ID
+    elif unified_llm_ready:
+        default_translation_engine = "deepseek"
+    elif preferred_cloud_engine is not None:
+        default_translation_engine = preferred_cloud_engine.id
+    else:
+        default_translation_engine = DEFAULT_TRANSLATION_ENGINE_ID
     ffmpeg_status = _check_binary(settings.ffmpeg_bin)
     ffprobe_status = _check_binary(settings.ffprobe_bin)
     yt_dlp_status = "available" if importlib.util.find_spec("yt_dlp") else "missing"
@@ -182,6 +269,20 @@ def build_readiness() -> dict[str, Any]:
                     missing.append("本地翻译依赖未就绪")
         else:
             missing.append("本地翻译引擎配置不可用")
+        if any(
+            getattr(rec, "enabled", False)
+            and _has_value(getattr(rec, "api_key", None))
+            and getattr(rec, "availability", None) in {"UNKNOWN", "CHECKING"}
+            for rec in active_cloud_engines
+        ):
+            missing.append("云端翻译引擎尚未通过可用性检测，请先在翻译引擎设置中完成检测")
+        if any(
+            getattr(rec, "enabled", False)
+            and _has_value(getattr(rec, "api_key", None))
+            and getattr(rec, "availability", None) == "UNAVAILABLE"
+            for rec in active_cloud_engines
+        ):
+            missing.append("云端翻译引擎可用性检测未通过，请检查 API Key 或 Base URL 配置")
     if ffmpeg_status != "available":
         missing.append("ffmpeg")
     if ffprobe_status != "available":
@@ -196,7 +297,8 @@ def build_readiness() -> dict[str, Any]:
         missing.append("FFmpeg subtitles 滤镜（通常由 libass 提供）")
 
     local_install_actionable = bool(
-        local_engine is not None
+        not translation_ready
+        and local_engine is not None
         and local_engine_enabled
         and not local_translation_ready
     )
@@ -223,7 +325,12 @@ def build_readiness() -> dict[str, Any]:
         agent_action = "use_soft_burn_or_install_libass"
         restart_required = False
     else:
-        message = "业务服务已就绪，可以运行完整字幕流水线。"
+        if local_translation_ready:
+            message = "业务服务已就绪，可以运行完整字幕流水线。"
+        elif unified_llm_ready:
+            message = "业务服务已就绪（当前使用统一托管 LLM 翻译路径），可以运行完整字幕流水线。"
+        else:
+            message = "业务服务已就绪（当前使用云端翻译引擎路径），可以运行完整字幕流水线。"
         agent_action = "continue"
         restart_required = False
 
@@ -255,6 +362,7 @@ def build_readiness() -> dict[str, Any]:
             "full_pipeline": full_pipeline_ready,
             "hard_burn": hard_burn_ready,
             "soft_burn": full_pipeline_ready,
+            "default_translation_engine": default_translation_engine,
             "max_concurrent_tasks": settings.pipeline_workers,
             "max_concurrent_downloads": getattr(
                 settings,
