@@ -15,7 +15,7 @@
 /* ---------- 任务单元（横向行） ---------- */
 .qrow {
   display: grid;
-  grid-template-columns: 38px 1fr auto;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
   gap: 14px;
   align-items: start;
   background: var(--surface);
@@ -67,14 +67,14 @@
 .qrow__progress { margin-top: 12px; }
 .progress-line {
   display: flex; align-items: baseline; justify-content: space-between;
-  gap: 10px; margin-bottom: 8px;
+  flex-wrap: wrap; gap: 6px 10px; margin-bottom: 8px;
 }
 .progress-line__step { font-size: 12.5px; color: var(--text-2); }
 .progress-line__pct { font-size: 12.5px; color: var(--text); }
 
 /* 阶段轨道：5 段 */
 .track { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
-.track__seg { display: flex; flex-direction: column; gap: 5px; }
+.track__seg { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .track__bar {
   height: 3px; border-radius: 999px; background: var(--surface-3);
   overflow: hidden; position: relative;
@@ -103,6 +103,7 @@
   padding: 10px 12px;
   background: var(--danger-soft); border-radius: var(--r-control);
   font-size: 12.5px; color: var(--danger-text);
+  overflow-wrap: anywhere;
 }
 .qrow__error b { font-weight: 600; }
 .qrow__hint { margin-top: 5px; color: var(--text-2); font-size: 12px; }
@@ -145,7 +146,16 @@
 @keyframes shimmer { 0% { background-position: 100% 0; } 100% { background-position: 0 0; } }
 
 @media (max-width: 560px) {
-  .qrow { grid-template-columns: 32px 1fr; }
+  .qrow { grid-template-columns: 32px minmax(0, 1fr); gap: 12px 10px; padding: 15px 16px; }
   .qrow__status { width: 32px; height: 32px; font-size: 16px; }
-  .qrow__actions { grid-column: 1 / -1; justify-content: flex-end; margin-top: 4px; }
+  .qrow__titleline { flex-wrap: wrap; gap: 6px; }
+  .qrow__title { flex: 1 1 100%; }
+  .qrow__badge { margin-left: 0; }
+  .qrow__actions {
+    grid-column: 1 / -1; justify-content: flex-end; flex-wrap: wrap;
+    gap: 6px; margin-top: 2px; padding-top: 10px;
+    border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  }
+  .skel { grid-template-columns: 32px minmax(0, 1fr); gap: 10px; padding: 15px 16px; }
+  .skel__tile { width: 32px; height: 32px; }
 }
