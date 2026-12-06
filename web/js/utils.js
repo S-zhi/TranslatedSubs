@@ -37,3 +37,15 @@ export function shortUrl(url) {
     return url.length > 48 ? url.slice(0, 32) + "…" + url.slice(-12) : url;
   }
 }
+
+/**
+ * 格式化字节数，统一使用二进制单位（B / KiB / MiB / GiB / TiB）。
+ */
+export function formatBytes(value) {
+  const bytes = Number(value);
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  const amount = bytes / 1024 ** index;
+  return `${amount >= 100 || index === 0 ? amount.toFixed(0) : amount.toFixed(1)} ${units[index]}`;
+}

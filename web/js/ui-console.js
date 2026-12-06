@@ -2,7 +2,7 @@
 
 import { desktopTaskPayload } from "./desktop.js";
 import { applyDesktopDefaults } from "./desktop-ui.js";
-import { $, el } from "./utils.js";
+import { $, el, formatBytes } from "./utils.js";
 import { createTask } from "./store.js";
 import { toast } from "./toast.js";
 import { Api } from "./api.js";
@@ -399,12 +399,68 @@ export function initConsole({ desktop = null } = {}) {
   const hint = $("#urlHint");
   const bar = $("#consoleBar");
   const submitBtn = $("#submitBtn");
+  const uploadProgressEl = $("#uploadProgress");
+  const uploadProgressNameEl = $("#uploadProgressName");
+  const uploadProgressPercentEl = $("#uploadProgressPercent");
+  const uploadProgressBarEl = $("#uploadProgressBar");
+  const uploadProgressBytesEl = $("#uploadProgressBytes");
+  const uploadCancelBtn = $("#uploadCancelBtn");
   let probeTimer = null;
   let probeSeq = 0;
   let submitting = false;
   let selectedFile = null;
+  let uploadAbortController = null;
   let dragDepth = 0;
   const probeState = { status: "idle", url: "", key: "", result: null };
+
+  function showUploadProgress(file) {
+    const total = Number(file?.size) || 0;
+    if (uploadProgressNameEl) uploadProgressNameEl.textContent = file?.name || "本地视频";
+    if (uploadProgressPercentEl) uploadProgressPercentEl.textContent = "0%";
+    if (uploadProgressBarEl?.style) uploadProgressBarEl.style.width = "0%";
+    if (uploadProgressBytesEl) {
+      uploadProgressBytesEl.textContent = total > 0 ? `0 B / ${formatBytes(total)}` : "0 B";
+    }
+    if (uploadCancelBtn) uploadCancelBtn.disabled = false;
+    if (uploadProgressEl) uploadProgressEl.hidden = false;
+  }
+
+  function updateUploadProgress(progress = {}, fallbackTotal = 0) {
+    const total = Number(progress.total) > 0 ? Number(progress.total) : (Number(fallbackTotal) || 0);
+    const loaded = Math.max(0, Number(progress.loaded) || 0);
+    const percent = Math.max(0, Math.min(100, Number(progress.percent) || 0));
+    if (uploadProgressPercentEl) {
+      uploadProgressPercentEl.textContent = progress.phase === "processing"
+        ? "100% · 正在创建任务..."
+        : `${percent}%`;
+    }
+    if (uploadProgressBarEl?.style) uploadProgressBarEl.style.width = `${percent}%`;
+    if (uploadProgressBytesEl) {
+      if (progress.phase === "processing") {
+        uploadProgressBytesEl.textContent = total > 0
+          ? `${formatBytes(total)} / ${formatBytes(total)} · 正在探测视频`
+          : "上传完成，正在创建任务";
+      } else {
+        uploadProgressBytesEl.textContent = total > 0
+          ? `${formatBytes(loaded)} / ${formatBytes(total)}`
+          : formatBytes(loaded);
+      }
+    }
+  }
+
+  function hideUploadProgress() {
+    if (uploadProgressEl) uploadProgressEl.hidden = true;
+    if (uploadCancelBtn) uploadCancelBtn.disabled = false;
+    if (uploadProgressBarEl?.style) uploadProgressBarEl.style.width = "0%";
+    if (uploadProgressPercentEl) uploadProgressPercentEl.textContent = "0%";
+    if (uploadProgressBytesEl) uploadProgressBytesEl.textContent = "准备上传";
+  }
+
+  uploadCancelBtn?.addEventListener("click", () => {
+    if (!uploadAbortController) return;
+    uploadCancelBtn.disabled = true;
+    uploadAbortController.abort();
+  });
 
   function syncSubmitDisabled() {
     // 有字幕时必须确认最新 Whisper 模型状态后才允许提交。
@@ -766,14 +822,34 @@ export function initConsole({ desktop = null } = {}) {
 
       // Recheck after an asynchronous URL probe; preparation may have restarted.
       if (desktop) payload = desktopTaskPayload(payload, desktop.snapshot);
-      await createTask(payload);
+      if (videoFile) {
+        uploadAbortController = new AbortController();
+        showUploadProgress(videoFile);
+        setUrlHint(`正在上传本地视频：${videoFile.name}`, false);
+        await createTask(payload, {
+          signal: uploadAbortController.signal,
+          onProgress: (progress) => updateUploadProgress(progress, videoFile.size),
+        });
+      } else {
+        await createTask(payload);
+      }
       toast("任务已加入队列", "ph-check-circle");
       urlInput.value = "";
       clearSelectedFile();
       resetProbeState();
     } catch (err) {
-      toast(err.message || "创建任务失败", "ph-warning-circle");
+      const activeFile = currentVideoFile();
+      if (activeFile) {
+        setUrlHint(`已选择本地视频：${activeFile.name}，会跳过在线下载并按当前参数继续处理`, false);
+      }
+      if (err?.cancelled || err?.name === "AbortError") {
+        toast("已取消上传", "ph-info");
+      } else {
+        toast(err.message || "创建任务失败", "ph-warning-circle");
+      }
     } finally {
+      uploadAbortController = null;
+      hideUploadProgress();
       submitting = false;
       syncSubmitDisabled();
     }

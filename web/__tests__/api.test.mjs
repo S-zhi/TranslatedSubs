@@ -519,7 +519,10 @@ test("initConsole gates the initial form until live Whisper inventory is loaded"
   globalThis.document = doc;
   const make = (selector, value = "") => { const node = new NodeMock(value); doc.nodes.set(selector, node); return node; };
   const ids = ["#engine", "#sourceLang", "#targetLang", "#model", "#whisperModelHint", "#url", "#videoFile", "#uploadBtn", "#urlHint", "#consoleBar", "#submitBtn", "#quality", "#toast", "#ttsHint"];
-  const nodes = Object.fromEntries(ids.map((selector) => [selector, make(selector, selector === "#model" ? "local:tiny" : "")]));
+  const nodes = Object.fromEntries(ids.map((selector) => [
+    selector,
+    make(selector, selector === "#model" ? "local:tiny" : selector === "#engine" ? "deepseek" : ""),
+  ]));
   const needSubtitle = new NodeMock("on");
   const mode = new NodeMock("mono");
   const ttsEnabled = new NodeMock();
@@ -542,7 +545,10 @@ test("initConsole gates the initial form until live Whisper inventory is loaded"
   nodes["#engine"].id = "engine";
   const submit = nodes["#submitBtn"];
 
-  t.mock.method(Api, "listTranslationEngines", async () => []);
+  t.mock.method(Api, "listTranslationEngines", async () => [
+    { id: "local-opus-en-zh", name: "本地 CPU 英译中", enabled: true, modelStatus: "READY" },
+    { id: "deepseek", name: "DeepSeek", enabled: true, availability: "AVAILABLE" },
+  ]);
   t.mock.method(Api, "listVideoLanguages", async () => ["en"]);
   t.mock.method(Api, "listTargetLanguages", async () => ["zh-CN"]);
   t.mock.method(Api, "listLocalModels", async () => [{ name: "tiny", label: "Whisper tiny", status: "READY" }]);
@@ -556,4 +562,260 @@ test("initConsole gates the initial form until live Whisper inventory is loaded"
   assert.equal(nodes["#model"].value, "local:tiny");
   assert.equal(nodes["#model"].disabled, true, "managed model stays locked after form parameter synchronization");
   assert.equal(submit.disabled, false, "ready live inventory opens the gate");
+});
+
+function createConsoleUploadHarness(t) {
+  class NodeMock {
+    constructor(value = "") {
+      this.value = value; this.disabled = false; this.checked = false; this.hidden = false;
+      this.id = ""; this.name = ""; this.dataset = {}; this.files = []; this.handlers = {};
+      this.children = []; this.options = []; this.style = {}; this.textContent = "";
+      this.classes = new Set();
+      this.classList = {
+        toggle: (name, force) => {
+          if (force === undefined) {
+            if (this.classes.has(name)) this.classes.delete(name);
+            else this.classes.add(name);
+          } else if (force) this.classes.add(name);
+          else this.classes.delete(name);
+        },
+        add: (name) => this.classes.add(name),
+        remove: (name) => this.classes.delete(name),
+      };
+      this.spanNode = { textContent: "" };
+    }
+    set innerHTML(value) { this._html = value; if (value === "") { this.children = []; this.options = []; } }
+    get innerHTML() { return this._html || ""; }
+    addEventListener(name, callback) { this.handlers[name] = callback; }
+    append(child) { this.children.push(child); this.options.push(child); }
+    querySelector(selector) {
+      if (selector === "span") return this.spanNode;
+      return this.nodes?.get(selector) || null;
+    }
+    querySelectorAll(selector) {
+      if (selector === ".param") return this.params || [];
+      if (selector === "select, input") return this.controls || [];
+      if (selector === 'input[name="needSubtitle"]') return [];
+      return [];
+    }
+  }
+  const doc = {
+    nodes: new Map(),
+    handlers: {},
+    body: { dataset: { route: "tasks" } },
+    querySelector(selector) { return this.nodes.get(selector) || null; },
+    createElement() { return new NodeMock(); },
+    addEventListener(name, callback) { this.handlers[name] = callback; },
+  };
+  const make = (selector, value = "") => { const node = new NodeMock(value); doc.nodes.set(selector, node); return node; };
+  const ids = [
+    "#engine", "#sourceLang", "#targetLang", "#model", "#whisperModelHint",
+    "#url", "#videoFile", "#uploadBtn", "#urlHint", "#consoleBar", "#submitBtn",
+    "#quality", "#toast", "#ttsHint", "#uploadProgress", "#uploadProgressName",
+    "#uploadProgressPercent", "#uploadProgressBar", "#uploadProgressBytes", "#uploadCancelBtn",
+  ];
+  const nodes = Object.fromEntries(ids.map((selector) => [
+    selector,
+    make(selector, selector === "#model" ? "local:tiny" : selector === "#engine" ? "deepseek" : ""),
+  ]));
+  nodes["#uploadProgress"].hidden = true;
+  const needSubtitle = new NodeMock("on");
+  const mode = new NodeMock("mono");
+  const burn = new NodeMock("hard");
+  const ttsEnabled = new NodeMock();
+  const ttsVoice = new NodeMock("auto");
+  const originalVoiceMode = new NodeMock("keep");
+  const form = make("#taskForm");
+  form.elements = { needSubtitle, mode, burn, ttsEnabled, ttsVoice, originalVoiceMode };
+  form.handlers = {};
+  form.addEventListener = NodeMock.prototype.addEventListener;
+  const params = new NodeMock();
+  params.controls = [nodes["#sourceLang"], nodes["#targetLang"], nodes["#model"], nodes["#engine"]];
+  nodes["#modelParam"] = params;
+  form.querySelector = (selector) => selector === ".params" ? params : null;
+  form.querySelectorAll = () => [];
+  params.params = [params];
+  params.querySelector = () => null;
+  nodes["#model"].id = "model";
+  nodes["#sourceLang"].id = "sourceLang";
+  nodes["#targetLang"].id = "targetLang";
+  nodes["#engine"].id = "engine";
+
+  t.mock.method(Api, "listTranslationEngines", async () => [
+    { id: "local-opus-en-zh", name: "本地 CPU 英译中", enabled: true, modelStatus: "READY" },
+    { id: "deepseek", name: "DeepSeek", enabled: true, availability: "AVAILABLE" },
+  ]);
+  t.mock.method(Api, "listVideoLanguages", async () => ["en"]);
+  t.mock.method(Api, "listTargetLanguages", async () => ["zh-CN"]);
+  t.mock.method(Api, "listLocalModels", async () => [{ name: "tiny", label: "Whisper tiny", status: "READY" }]);
+  t.mock.method(Api, "getModelSettings", async () => ({ whisper: { runtimeManaged: true, enabled: true, model: "local:tiny" } }));
+  t.mock.method(Api, "getRuntimeReadiness", async () => { throw new Error("unexpected readiness call"); });
+  t.mock.method(Api, "subscribeProgress", () => () => {});
+  return { doc, nodes, form };
+}
+
+test("RealApi.createUploadTask streams XHR progress past short API_TIMEOUT_MS and detects stalls", async () => {
+  const prevTimeout = window.APP_CONFIG.API_TIMEOUT_MS;
+  window.APP_CONFIG.API_TIMEOUT_MS = 1;
+  const events = [];
+  class ProgressiveMockXhr {
+    constructor() { this.upload = {}; this.headers = {}; this.status = 0; this.responseText = ""; }
+    open(method, url) { this.method = method; this.url = url; }
+    setRequestHeader(k, v) { this.headers[k] = v; }
+    abort() { this.aborted = true; this.onabort?.(); }
+    send() {
+      setTimeout(() => this.upload.onprogress?.({ lengthComputable: true, loaded: 256, total: 1024 }), 15);
+      setTimeout(() => this.upload.onprogress?.({ lengthComputable: true, loaded: 768, total: 1024 }), 30);
+      setTimeout(() => {
+        this.upload.onprogress?.({ lengthComputable: true, loaded: 1024, total: 1024 });
+        this.upload.onload?.();
+        this.status = 201;
+        this.responseText = JSON.stringify({ id: "xhr-ok", status: "PENDING" });
+        this.onload?.();
+      }, 45);
+    }
+  }
+  class StallingMockXhr {
+    constructor() { this.upload = {}; this.aborted = false; }
+    open() {}
+    setRequestHeader() {}
+    abort() { this.aborted = true; this.onabort?.(); }
+    send() {
+      this.upload.onprogress?.({ lengthComputable: true, loaded: 128, total: 1024 });
+    }
+  }
+  try {
+    const file = new File([new Uint8Array(1024)], "large.mp4", { type: "video/mp4" });
+    const created = await Api.createUploadTask(
+      { file, sourceLang: "en", targetLang: "zh-CN", mode: "mono", burn: "hard", model: "local:tiny", engine: "deepseek", needSubtitle: true, ttsEnabled: false },
+      { XMLHttpRequest: ProgressiveMockXhr, stallTimeoutMs: 35, responseTimeoutMs: 50, onProgress: (evt) => events.push(evt) },
+    );
+    assert.equal(created.id, "xhr-ok");
+    assert.deepEqual(events.map((item) => [item.percent, item.phase]), [
+      [25, "uploading"],
+      [75, "uploading"],
+      [100, "uploading"],
+      [100, "processing"],
+    ]);
+
+    await assert.rejects(
+      Api.createUploadTask(
+        { file, sourceLang: "en", targetLang: "zh-CN", mode: "mono", burn: "hard", model: "local:tiny", engine: "deepseek", needSubtitle: true, ttsEnabled: false },
+        { XMLHttpRequest: StallingMockXhr, stallTimeoutMs: 25, responseTimeoutMs: 50 },
+      ),
+      (err) => /长时间无进展/.test(err.message) && !/FastAPI 是否启动/.test(err.message),
+    );
+  } finally {
+    window.APP_CONFIG.API_TIMEOUT_MS = prevTimeout;
+  }
+});
+
+test("RealApi.createUploadTask aborts XHR upload on signal cancellation", async () => {
+  const controller = new AbortController();
+  let abortedInstance = null;
+  class CancelableMockXhr {
+    constructor() { this.upload = {}; this.aborted = false; abortedInstance = this; }
+    open() {}
+    setRequestHeader() {}
+    abort() { this.aborted = true; this.onabort?.(); }
+    send() {
+      setTimeout(() => controller.abort(), 10);
+    }
+  }
+  const file = new File(["video"], "cancel.mp4", { type: "video/mp4" });
+  await assert.rejects(
+    Api.createUploadTask(
+      { file, sourceLang: "en", targetLang: "zh-CN", mode: "mono", burn: "hard", model: "local:tiny", engine: "deepseek", needSubtitle: true, ttsEnabled: false },
+      { XMLHttpRequest: CancelableMockXhr, signal: controller.signal, stallTimeoutMs: 200 },
+    ),
+    (err) => err.cancelled === true && err.name === "AbortError",
+  );
+  assert.equal(abortedInstance.aborted, true);
+});
+
+test("console upload shows real-time progress, cancels cleanly, and supports retry", async (t) => {
+  const prevDoc = globalThis.document;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const { doc, nodes, form } = createConsoleUploadHarness(t);
+  globalThis.document = doc;
+  globalThis.requestAnimationFrame = () => {};
+  try {
+    const { initConsole } = await import(`../js/ui-console.js?upload-ui-test=${Date.now()}`);
+    initConsole();
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const file = new File([new Uint8Array(10)], "demo.mp4", { type: "video/mp4" });
+    nodes["#videoFile"].files = [file];
+    nodes["#videoFile"].handlers.change();
+    assert.equal(nodes["#url"].value, "demo.mp4");
+
+    // 1. Normal upload with real-time progress and post-upload queue handoff
+    const observedProgress = [];
+    t.mock.method(Api, "createUploadTask", async (_payload, options) => {
+      assert.ok(options.signal instanceof AbortSignal);
+      assert.equal(nodes["#uploadProgress"].hidden, false);
+      assert.equal(nodes["#uploadProgressName"].textContent, "demo.mp4");
+      options.onProgress({ loaded: 5, total: 10, percent: 50, phase: "uploading" });
+      observedProgress.push([
+        nodes["#uploadProgressPercent"].textContent,
+        nodes["#uploadProgressBar"].style.width,
+        nodes["#uploadProgressBytes"].textContent,
+      ]);
+      options.onProgress({ loaded: 10, total: 10, percent: 100, phase: "processing" });
+      observedProgress.push([
+        nodes["#uploadProgressPercent"].textContent,
+        nodes["#uploadProgressBar"].style.width,
+        nodes["#uploadProgressBytes"].textContent,
+      ]);
+      return { id: "uploaded-1", status: "PENDING" };
+    });
+
+    await form.handlers.submit({ preventDefault() {} });
+    assert.deepEqual(observedProgress, [
+      ["50%", "50%", "5 B / 10 B"],
+      ["100% · 正在创建任务...", "100%", "10 B / 10 B · 正在探测视频"],
+    ]);
+    assert.equal(nodes["#uploadProgress"].hidden, true);
+    assert.equal(nodes["#submitBtn"].disabled, false);
+    assert.equal(nodes["#url"].value, "");
+    assert.equal(nodes["#toast"].spanNode.textContent, "任务已加入队列");
+
+    // 2. Manual cancel preserves selected file & form state without error toast
+    nodes["#videoFile"].files = [file];
+    nodes["#videoFile"].handlers.change();
+    t.mock.method(Api, "createUploadTask", async (_payload, options) => {
+      assert.equal(options.signal.aborted, false);
+      nodes["#uploadCancelBtn"].handlers.click();
+      assert.equal(options.signal.aborted, true);
+      assert.equal(nodes["#uploadCancelBtn"].disabled, true);
+      const err = new Error("已取消上传");
+      err.name = "AbortError";
+      err.cancelled = true;
+      throw err;
+    });
+
+    await form.handlers.submit({ preventDefault() {} });
+    assert.equal(nodes["#uploadProgress"].hidden, true);
+    assert.equal(nodes["#uploadCancelBtn"].disabled, false);
+    assert.equal(nodes["#submitBtn"].disabled, false);
+    assert.equal(nodes["#url"].value, "demo.mp4");
+    assert.match(nodes["#urlHint"].textContent, /demo\.mp4/);
+    assert.equal(nodes["#toast"].spanNode.textContent, "已取消上传");
+    assert.match(nodes["#toast"]._html, /ph-info/);
+
+    // 3. Upload error shows failure toast and preserves file for retry
+    t.mock.method(Api, "createUploadTask", async () => {
+      throw new Error("视频上传长时间无进展，请检查网络或后端服务状态");
+    });
+    await form.handlers.submit({ preventDefault() {} });
+    assert.equal(nodes["#uploadProgress"].hidden, true);
+    assert.equal(nodes["#submitBtn"].disabled, false);
+    assert.equal(nodes["#url"].value, "demo.mp4");
+    assert.match(nodes["#toast"].spanNode.textContent, /长时间无进展/);
+    assert.match(nodes["#toast"]._html, /ph-warning-circle/);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.requestAnimationFrame = prevRaf;
+  }
 });

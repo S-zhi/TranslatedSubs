@@ -14,6 +14,8 @@ const CFG = (typeof window !== "undefined" && window.APP_CONFIG) || {
       : "http://localhost:8000",
   USE_MOCK: false,
   API_TIMEOUT_MS: 15000,
+  UPLOAD_STALL_TIMEOUT_MS: 60000,
+  UPLOAD_RESPONSE_TIMEOUT_MS: 120000,
 };
 export const USE_MOCK = Boolean(CFG.USE_MOCK);
 
@@ -108,6 +110,225 @@ async function readError(res, fallback) {
   error.detail = detailValue;
   error.code = detailValue && typeof detailValue === "object" ? detailValue.code : undefined;
   return error;
+}
+
+function positiveTimeoutMs(value, fallback) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+function createUploadAbortError(message = "已取消上传") {
+  const err = new Error(message);
+  err.name = "AbortError";
+  err.cancelled = true;
+  return err;
+}
+
+async function waitUploadDelay(ms, signal) {
+  if (signal?.aborted) throw createUploadAbortError();
+  await new Promise((resolve, reject) => {
+    let timer = null;
+    const onAbort = () => {
+      if (timer !== null) clearTimeout(timer);
+      reject(createUploadAbortError());
+    };
+    signal?.addEventListener?.("abort", onAbort, { once: true });
+    timer = setTimeout(() => {
+      signal?.removeEventListener?.("abort", onAbort);
+      resolve();
+    }, ms);
+  });
+}
+
+// 无 XHR 环境（如纯 Node 单测）的 fetch 上传回退：保留大文件超时、取消信号与鉴权头。
+async function uploadTaskWithFetch(base, body, options = {}) {
+  const { signal, timeoutMs = 120000, onProgress, totalBytes = 0 } = options;
+  if (signal?.aborted) throw createUploadAbortError();
+  const controller = new AbortController();
+  let cancelled = false;
+  const onAbortSignal = () => {
+    cancelled = true;
+    controller.abort();
+  };
+  signal?.addEventListener?.("abort", onAbortSignal, { once: true });
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  onProgress?.({ loaded: 0, total: totalBytes, percent: 0, phase: "uploading" });
+  try {
+    const response = await fetch(`${base}/api/tasks/upload`, {
+      method: "POST",
+      body,
+      headers: apiAuthHeaders(base),
+      signal: controller.signal,
+    });
+    if (response.status === 401 && typeof document !== "undefined") {
+      document.dispatchEvent(new CustomEvent("subtrans:api-auth-required"));
+    }
+    if (!response.ok) throw await readError(response, "上传任务创建失败");
+    onProgress?.({ loaded: totalBytes, total: totalBytes, percent: 100, phase: "processing" });
+    return response.json();
+  } catch (e) {
+    if (cancelled) throw createUploadAbortError();
+    if (e && e.name === "AbortError") {
+      throw new Error("视频上传长时间无进展，请检查网络或后端服务状态");
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener?.("abort", onAbortSignal);
+  }
+}
+
+// 使用独立 XHR 上传通道支持实时字节进度、无进展停滞超时与手动取消。
+function uploadTaskWithXhr(base, body, options = {}) {
+  const {
+    Xhr,
+    signal,
+    onProgress,
+    totalBytes = 0,
+    stallTimeoutMs = 60000,
+    responseTimeoutMs = 120000,
+  } = options;
+  if (signal?.aborted) {
+    return Promise.reject(createUploadAbortError());
+  }
+  return new Promise((resolve, reject) => {
+    const xhr = new Xhr();
+    let settled = false;
+    let stalled = false;
+    let cancelled = false;
+    let timer = null;
+    let lastLoaded = -1;
+    let latestTotal = totalBytes > 0 ? totalBytes : 0;
+
+    const clearTimer = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    const onAbortSignal = () => {
+      if (settled) return;
+      cancelled = true;
+      try {
+        xhr.abort();
+      } catch {
+        // ignore abort errors
+      }
+      finishReject(createUploadAbortError());
+    };
+
+    const cleanup = () => {
+      clearTimer();
+      signal?.removeEventListener?.("abort", onAbortSignal);
+    };
+
+    const finishResolve = (value) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(value);
+    };
+
+    const finishReject = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
+    const resetTimer = (ms) => {
+      clearTimer();
+      timer = setTimeout(() => {
+        if (settled) return;
+        stalled = true;
+        try {
+          xhr.abort();
+        } catch {
+          // ignore abort errors during timeout cleanup
+        }
+        finishReject(new Error("视频上传长时间无进展，请检查网络或后端服务状态"));
+      }, ms);
+    };
+
+    signal?.addEventListener?.("abort", onAbortSignal, { once: true });
+    xhr.open("POST", `${base}/api/tasks/upload`, true);
+
+    const headers = apiAuthHeaders(base);
+    if (headers && typeof xhr.setRequestHeader === "function") {
+      for (const [k, v] of Object.entries(headers)) {
+        if (k.toLowerCase() === "content-type") continue;
+        xhr.setRequestHeader(k, v);
+      }
+    }
+
+    if (xhr.upload) {
+      xhr.upload.onprogress = (event) => {
+        if (settled) return;
+        const total = event?.lengthComputable && event.total > 0 ? event.total : latestTotal;
+        if (total > 0) latestTotal = total;
+        const loaded = Math.max(0, Number(event?.loaded ?? 0));
+        if (loaded > lastLoaded || lastLoaded < 0) {
+          lastLoaded = loaded;
+          resetTimer(stallTimeoutMs);
+        }
+        const percent = total > 0 ? clamp(Math.round((loaded / total) * 100), 0, 100) : 0;
+        onProgress?.({ loaded, total, percent, phase: "uploading" });
+      };
+
+      xhr.upload.onload = () => {
+        if (settled) return;
+        resetTimer(responseTimeoutMs);
+        onProgress?.({ loaded: latestTotal, total: latestTotal, percent: 100, phase: "processing" });
+      };
+    }
+
+    xhr.onload = async () => {
+      if (settled) return;
+      cleanup();
+      const status = Number(xhr.status || 0);
+      if (status === 401 && typeof document !== "undefined") {
+        document.dispatchEvent(new CustomEvent("subtrans:api-auth-required"));
+      }
+      const rawText = typeof xhr.responseText === "string"
+        ? xhr.responseText
+        : (typeof xhr.response === "string" ? xhr.response : "");
+      if (status >= 200 && status < 300) {
+        try {
+          finishResolve(JSON.parse(rawText || "null"));
+        } catch {
+          finishReject(new Error("上传响应解析失败"));
+        }
+        return;
+      }
+      finishReject(await readError({ status, text: async () => rawText }, "上传任务创建失败"));
+    };
+
+    xhr.onerror = () => {
+      if (settled) return;
+      if (cancelled) {
+        finishReject(createUploadAbortError());
+        return;
+      }
+      if (stalled) {
+        finishReject(new Error("视频上传长时间无进展，请检查网络或后端服务状态"));
+        return;
+      }
+      finishReject(new Error("视频上传网络异常，请检查网络连接或后端服务是否启动"));
+    };
+
+    xhr.onabort = () => {
+      if (settled) return;
+      if (stalled) {
+        finishReject(new Error("视频上传长时间无进展，请检查网络或后端服务状态"));
+        return;
+      }
+      finishReject(createUploadAbortError());
+    };
+
+    resetTimer(stallTimeoutMs);
+    xhr.send(body);
+  });
 }
 
 function pluginWriteHeaders(revision) {
@@ -212,7 +433,7 @@ const RealApi = {
   },
 
   // 上传本地视频并创建后续字幕处理任务。
-  async createUploadTask(payload) {
+  async createUploadTask(payload, options = {}) {
     if (!(payload.file instanceof File)) {
       throw new Error("请先选择本地视频文件");
     }
@@ -230,12 +451,32 @@ const RealApi = {
     body.append("originalVoiceMode", payload.originalVoiceMode || "keep");
     body.append("pluginInstances", JSON.stringify(payload.pluginInstances || {}));
 
-    const res = await request(this.base, "/api/tasks/upload", {
-      method: "POST",
-      body,
+    const stallTimeoutMs = positiveTimeoutMs(
+      options.stallTimeoutMs,
+      positiveTimeoutMs(CFG.UPLOAD_STALL_TIMEOUT_MS, 60000),
+    );
+    const responseTimeoutMs = positiveTimeoutMs(
+      options.responseTimeoutMs,
+      positiveTimeoutMs(CFG.UPLOAD_RESPONSE_TIMEOUT_MS, 120000),
+    );
+    const Xhr = options.XMLHttpRequest
+      || (typeof globalThis !== "undefined" ? globalThis.XMLHttpRequest : undefined);
+    if (typeof Xhr !== "function") {
+      return uploadTaskWithFetch(this.base, body, {
+        signal: options.signal,
+        timeoutMs: Math.max(stallTimeoutMs, responseTimeoutMs),
+        onProgress: options.onProgress,
+        totalBytes: payload.file.size,
+      });
+    }
+    return uploadTaskWithXhr(this.base, body, {
+      Xhr,
+      signal: options.signal,
+      onProgress: options.onProgress,
+      totalBytes: payload.file.size,
+      stallTimeoutMs,
+      responseTimeoutMs,
     });
-    if (!res.ok) throw await readError(res, "上传任务创建失败");
-    return res.json();
   },
 
   // 探测链接是否能被 yt-dlp 解析并找到可下载格式。
@@ -950,10 +1191,20 @@ const MockApi = (() => {
       tasks.unshift(t); persist(); await delay(150); return { ...t };
     },
     // 示例模式下模拟本地视频上传任务。
-    async createUploadTask(payload) {
+    async createUploadTask(payload, options = {}) {
+      if (options.signal?.aborted) {
+        throw createUploadAbortError();
+      }
       const plugins = await _pluginTaskState(payload, "upload");
       const model = plugins.resolved.transcribe?.model?.model || _effectiveTaskModel(payload);
       _ensureTaskModelReady(model, payload.needSubtitle !== false);
+      const total = Number(payload.file?.size) || 0;
+      options.onProgress?.({ loaded: 0, total, percent: 0, phase: "uploading" });
+      await waitUploadDelay(60, options.signal);
+      options.onProgress?.({ loaded: Math.round(total * 0.5), total, percent: 50, phase: "uploading" });
+      await waitUploadDelay(60, options.signal);
+      options.onProgress?.({ loaded: total, total, percent: 100, phase: "processing" });
+      await waitUploadDelay(60, options.signal);
       const t = {
         id: uid(), url: payload.file?.name || "uploaded-video", title: payload.file?.name || null,
         sourceLang: payload.sourceLang, targetLang: payload.targetLang,
@@ -964,7 +1215,7 @@ const MockApi = (() => {
         sourceType: "upload", needSubtitle: payload.needSubtitle,
         status: "PENDING", progress: 0, error: null, createdAt: Date.now(), outputs: null, _sim: true,
       };
-      tasks.unshift(t); persist(); await delay(180); return { ...t };
+      tasks.unshift(t); persist(); return { ...t };
     },
     // 示例模式下模拟链接探测成功，同时写入历史。
     async probeVideo(url, options = {}) {
