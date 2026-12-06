@@ -55,7 +55,7 @@ Agent 不得：
 - `model=local:tiny`：使用本地 faster-whisper tiny 语音识别模型；
 - `need_subtitle=true`：执行识别和翻译。
 
-默认翻译引擎是本地 CPU 英译中。模型未下载时不要静默切换到 DeepSeek；先提示用户安装 `uv sync --extra local-translation` 并在 Web 设置中点击“下载并转换”。
+默认翻译引擎优先使用本地 CPU 英译中；若未安装本地模型但用户已在设置中配置并验证通过云端翻译引擎或统一托管 LLM（`check_subtitle_setup` 返回 `initialized=true` 且提供 `capabilities.default_translation_engine`），`start_subtitle_pipeline` 会自动使用该就绪引擎。若两者均未就绪，不要静默切换或猜测密钥，先提示用户安装 `uv sync --extra local-translation` 并在 Web 设置中下载本地模型，或配置并检测通过云端翻译引擎。
 
 用户没有明确指定时使用这些默认值。用户明确指定 `burn=hard` 时，不要在硬字幕不可用时悄悄改成 soft，应先说明并请求确认。
 
