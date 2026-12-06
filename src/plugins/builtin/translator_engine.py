@@ -26,7 +26,7 @@ from src.store.translation_engine_store import LOCAL_TRANSLATION_MODEL
 PLUGIN_ID = "builtin.translation_engine"
 _ALLOWED_CONFIG_KEYS = frozenset({
     "engine_id", "api_type", "base_url", "model", "credential_ref",
-    "batch_size", "local_batch_size", "timeout_seconds",
+    "batch_size", "local_batch_size", "timeout_seconds", "concurrency",
 })
 _ENGINE_ID_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
@@ -45,6 +45,7 @@ class _EngineSnapshot:
     model: str
     api_key: str | None
     timeout: int
+    concurrency: int = 1
 
 
 class TranslatorEngineFactory(BuiltinFactory):
@@ -215,6 +216,10 @@ class TranslatorEngineSession(BuiltinSessionBase):
             value = self._config[key]
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"translation {key} must be a positive integer")
+        if "concurrency" in self._config:
+            concurrency = self._config["concurrency"]
+            if isinstance(concurrency, bool) or not isinstance(concurrency, int) or not 1 <= concurrency <= 256:
+                raise ValueError("translation concurrency must be an integer between 1 and 256")
         expected_ref = f"translation_engine:{engine_id}:api_key"
         credential_ref = self._config["credential_ref"]
         if api_type == "local_ct2":
@@ -250,6 +255,7 @@ class TranslatorEngineSession(BuiltinSessionBase):
             model=self._config["model"],
             api_key=secret,
             timeout=self._config["timeout_seconds"],
+            concurrency=self._config.get("concurrency", 1),
         )
 
     def _on_progress(self, percent: float | None) -> None:
