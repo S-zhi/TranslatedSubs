@@ -156,3 +156,66 @@ def test_read_srt_content_raw_text():
     subs = parse_srt(srt_str)
     assert len(subs) == 1
     assert subs[0].text == "hello"
+
+
+def test_parse_srt_skips_blank_and_missing_timeline_blocks():
+    srt_str = (
+        "1\n --> \nempty both\n\n"
+        "2\n00:00:01,000 -->   \nmissing end\n\n"
+        "3\n   --> 00:00:02,000\nmissing start\n\n"
+        "4\nA --> B\nnot a timeline\n\n"
+        "5\n00:00:03,000 --> 00:00:04,500\nvalid A --> B line\n"
+    )
+    subs = parse_srt(srt_str)
+    assert len(subs) == 1
+    assert subs[0].index == 5
+    assert subs[0].start == 3.0
+    assert subs[0].end == 4.5
+    assert subs[0].text == "valid A --> B line"
+    assert parse_srt("   \n\t\r\n  ") == []
+
+
+def test_parse_srt_filters_zero_and_inverted_timelines_and_roundtrips(tmp_path):
+    srt_str = (
+        "1\n00:00:00,000 --> 00:00:00,000\nzero duration\n\n"
+        "2\n00:00:03,000 --> 00:00:01,000\ninverted\n\n"
+        "3\n00:00:04,000 --> 00:00:05,500\nkept\n"
+    )
+    subs = parse_srt(srt_str)
+    assert len(subs) == 1
+    assert subs[0].text == "kept"
+
+    out_path = tmp_path / "roundtrip.srt"
+    write_srt(subs, out_path)
+    reloaded = parse_srt(out_path)
+    assert len(reloaded) == 1
+    assert reloaded[0].start == 4.0
+    assert reloaded[0].end == 5.5
+    assert reloaded[0].text == "kept"
+
+
+def test_parse_srt_leading_fake_arrow_cr_endings_and_trailing_attrs():
+    srt_str = (
+        "1\r"
+        " --> \r"
+        "00:00:01,5 --> 00:00:02,000 X1:100 Y1:200\r"
+        "with attrs\r\r"
+        "2\r"
+        "-00:00:01,000 --> 00:00:02,000\r"
+        "negative start\r"
+    )
+    subs = parse_srt(srt_str)
+    assert len(subs) == 1
+    assert subs[0].index == 1
+    assert subs[0].start == 1.5
+    assert subs[0].end == 2.0
+    assert subs[0].text == "with attrs"
+
+
+@pytest.mark.parametrize(
+    "bad_ts",
+    ["", "   ", "-00:00:01,000", "00:01", "aa:bb:cc,000", "00:00:01,xyz"],
+)
+def test_parse_timestamp_rejects_invalid_values(bad_ts):
+    with pytest.raises(ValueError):
+        parse_timestamp(bad_ts)

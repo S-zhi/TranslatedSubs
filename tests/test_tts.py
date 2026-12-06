@@ -337,3 +337,16 @@ def test_ffmpeg_dubbed_mux_keeps_soft_subtitle_stream(tmp_path):
         "-of", "csv=p=0", str(output),
     ], check=True, capture_output=True, text=True)
     assert sorted(probe.stdout.splitlines()) == ["audio", "subtitle", "video"]
+
+
+def test_tts_blocks_skips_blank_zero_and_invalid_timelines(tmp_path):
+    srt_path = tmp_path / "mixed.srt"
+    srt_path.write_text(
+        "1\n --> \nblank\n\n"
+        "2\n00:00:00,500 -->   \nmissing end\n\n"
+        "3\n00:00:00,000 --> 00:00:00,000\nzero\n\n"
+        "4\nA --> B\ntext arrow\n\n"
+        "5\n00:00:01,000 --> 00:00:02,500\nValid line\n",
+        encoding="utf-8",
+    )
+    assert tts._blocks(srt_path) == [(1.0, 2.5, "Valid line")]

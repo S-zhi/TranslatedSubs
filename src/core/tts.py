@@ -8,6 +8,7 @@ import threading
 import wave
 from pathlib import Path
 from src.core.ffmpeg_utils import run_ffmpeg
+from src.core.srt_utils import find_valid_timing
 
 logger = logging.getLogger(__name__)
 _MODEL_LOCK = threading.Lock()
@@ -21,21 +22,18 @@ class TTSError(RuntimeError):
 
 
 def _blocks(path: Path) -> list[tuple[float, float, str]]:
-    content = path.read_text(encoding="utf-8-sig")
+    content = path.read_text(encoding="utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+    if not content.strip():
+        return []
     result = []
     for block in re.split(r"\n\s*\n", content.strip()):
         lines = block.splitlines()
-        timing = next((line for line in lines if "-->" in line), None)
+        timing = find_valid_timing(lines)
         if timing is None:
             continue
-        start, end = timing.split("-->", 1)
-        def seconds(value: str) -> float:
-            value = value.strip().split()[0].replace(",", ".")
-            hours, minutes, sec = value.split(":")
-            return int(hours) * 3600 + int(minutes) * 60 + float(sec)
-        index = lines.index(timing)
+        index, start, end = timing
         text = "\n".join(lines[index + 1:]).strip()
-        result.append((seconds(start), seconds(end), text))
+        result.append((start, end, text))
     return result
 
 

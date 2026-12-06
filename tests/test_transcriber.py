@@ -111,3 +111,36 @@ def test_default_backend_and_missing_http_config(monkeypatch, tmp_path):
     monkeypatch.setattr(transcriber, "settings", SimpleNamespace(transcriber_backend="http", transcriber_url=None))
     with pytest.raises(TranscribeError, match="未配置") as exc_info: transcribe(make_audio(tmp_path), "t1")
     assert exc_info.value.code == "missing_service_config"
+
+
+def test_parse_srt_segments_filters_blank_and_non_positive_timelines():
+    standard = (
+        "1\n --> \nblank\n\n"
+        "2\n00:00:00,000 --> 00:00:00,000\nzero\n\n"
+        "3\n00:00:04,000 --> 00:00:02,000\ninverted\n\n"
+        "4\n00:00:01,000 --> 00:00:02,500\nValid standard\n"
+    )
+    compact = (
+        "1\n --> \nblank\n"
+        "2\n0:00:01.000 --> 0:00:01.000\nzero\n"
+        "3\n0:00:02.000 --> 0:00:03.500\nValid compact\n"
+    )
+    assert _parse_srt_segments(standard) == [{"text": "Valid standard", "start": 1.0, "end": 2.5}]
+    assert _parse_srt_segments(compact) == [{"text": "Valid compact", "start": 2.0, "end": 3.5}]
+
+
+def test_transcribe_all_invalid_srt_raises_empty_response(tmp_path):
+    audio = make_audio(tmp_path)
+
+    class Service:
+        def transcribe(self, request, *, on_progress=None, cancel_check=None):
+            return {
+                "srt": (
+                    "1\n --> \nblank\n\n"
+                    "2\n00:00:00,000 --> 00:00:00,000\nzero\n"
+                )
+            }
+
+    with pytest.raises(TranscribeError, match="空字幕") as exc_info:
+        transcribe(audio, "t_empty", service=Service())
+    assert exc_info.value.code == "empty_response"

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import threading
 import wave
 from dataclasses import dataclass
@@ -20,7 +21,7 @@ from typing import Any, Callable, List, Optional, Protocol
 import httpx
 
 from src.config import settings, ensure_task_dir, ORIGINAL_SRT
-from src.core.srt_utils import Subtitle, decode_srt_bytes, write_srt
+from src.core.srt_utils import Subtitle, decode_srt_bytes, find_valid_timing, parse_timestamp, write_srt
 from src.service.model_manager import model_manager
 
 logger = logging.getLogger(__name__)
@@ -536,11 +537,12 @@ def _parse_srt_segments(srt_text: str) -> List[dict]:
     - 标准 SRT：每个 segment 之间用空行分隔。
     - 紧凑 SRT：无空行，按「序号 + 时间轴 + 文本」模式逐行拆分。
     """
-    import re
-    text = srt_text.strip()
+    text = srt_text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        return []
 
     # 策略 1：标准 SRT，有空行分隔
-    if "\n\n" in text:
+    if re.search(r"\n\s*\n", text):
         return _parse_standard_srt(text)
 
     # 策略 2：逐行扫描，按序号行模式拆分
@@ -548,19 +550,13 @@ def _parse_srt_segments(srt_text: str) -> List[dict]:
 
 
 def _parse_standard_srt(text: str) -> List[dict]:
-    import re
     segments = []
     for block in re.split(r"\n\s*\n", text):
         lines = [ln for ln in block.splitlines() if ln.strip()]
-        time_idx = next((i for i, ln in enumerate(lines) if "-->" in ln), None)
-        if time_idx is None:
+        timing = find_valid_timing(lines)
+        if timing is None:
             continue
-        start_s, _, end_s = lines[time_idx].partition("-->")
-        try:
-            start = _parse_srt_ts(start_s)
-            end = _parse_srt_ts(end_s)
-        except (ValueError, IndexError):
-            continue
+        time_idx, start, end = timing
         txt = " ".join(lines[time_idx + 1:]).strip()
         if txt:
             segments.append({"text": txt, "start": start, "end": end})
@@ -593,27 +589,20 @@ def _parse_compact_srt(text: str) -> List[dict]:
 
 def _block_to_segment(lines: List[str]) -> Optional[dict]:
     """把一段 SRT 行（序号 + 时间轴 + 文本）转成 segment dict。"""
-    time_idx = next((i for i, ln in enumerate(lines) if "-->" in ln), None)
-    if time_idx is None:
+    timing = find_valid_timing(lines)
+    if timing is None:
         return None
+    time_idx, start, end = timing
     # 跳过序号行（纯数字）
     text_lines = [ln for i, ln in enumerate(lines) if i > time_idx and not ln.strip().isdigit()]
-    if not text_lines:
+    txt = " ".join(text_lines).strip()
+    if not txt:
         return None
-    start_s, _, end_s = lines[time_idx].partition("-->")
-    try:
-        start = _parse_srt_ts(start_s)
-        end = _parse_srt_ts(end_s)
-    except (ValueError, IndexError):
-        return None
-    return {"text": " ".join(text_lines).strip(), "start": start, "end": end}
+    return {"text": txt, "start": start, "end": end}
 
 
 def _parse_srt_ts(ts: str) -> float:
-    ts = ts.strip().replace(".", ",")
-    hms, _, millis = ts.partition(",")
-    h, m, s = hms.split(":")
-    return int(h) * 3600 + int(m) * 60 + int(s) + int(millis or 0) / 1000
+    return parse_timestamp(ts)
 
 
 if __name__ == "__main__":
