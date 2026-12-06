@@ -86,10 +86,11 @@ export function ttsStatusLabel(status) {
 }
 
 function hasDubbedDownload(t) {
-  if (t.outputs !== undefined) {
-    return Boolean(t.outputs?.dubbedVideo);
+  if (!t.ttsEnabled || t.resourceStatus === "MISSING") return false;
+  if (t.outputs && typeof t.outputs === "object") {
+    return Boolean(t.outputs.dubbedVideo) && t.ttsStatus === "SUCCESS";
   }
-  return t.ttsStatus === "SUCCESS" && t.resourceStatus !== "MISSING";
+  return t.ttsStatus === "SUCCESS";
 }
 
 function buildRow(t) {
@@ -109,15 +110,32 @@ function buildRow(t) {
     <div class="qrow__actions"></div>`;
   row.addEventListener("animationend", () => row.classList.remove("entering"), { once: true });
 
-  renderMetaTags(row, t);
+  // 元信息（随任务状态与语言变化同步刷新）
+  syncMeta(row, t);
   row.dataset.locale = getLocale();
   setHeader(row, t);
   applyDynamic(row, t);
   return row;
 }
 
+function metaSignature(t, locale = getLocale()) {
+  if (t.needSubtitle === false) return JSON.stringify(["no-sub", locale]);
+  return JSON.stringify([
+    locale,
+    t.sourceLang || "",
+    t.targetLang || "",
+    t.mode || "",
+    t.burn || "",
+    Boolean(t.ttsEnabled),
+    t.ttsStatus || "",
+    t.ttsError || "",
+    t.model || "",
+  ]);
+}
+
 function renderMetaTags(row, t) {
   const metaBox = row.querySelector(".qrow__meta");
+  if (!metaBox) return;
   if (t.needSubtitle === false) {
     metaBox.replaceChildren(tag(translate("仅下载视频")));
     return;
@@ -126,6 +144,9 @@ function renderMetaTags(row, t) {
   if (t.ttsEnabled) {
     const ttsTag = tag(ttsStatusLabel(t.ttsStatus));
     ttsTag.dataset.ttsTag = "1";
+    if (t.ttsStatus === "FAILED" && t.ttsError) {
+      ttsTag.title = t.ttsError;
+    }
     ttsNodes.push(ttsTag);
   }
   const srcLabel = LANG_LABEL[t.sourceLang] || t.sourceLang;
@@ -139,8 +160,16 @@ function renderMetaTags(row, t) {
   );
 }
 
+function syncMeta(row, t, { force = false } = {}) {
+  const sig = metaSignature(t, getLocale());
+  if (!force && row.dataset.metaSig === sig) return;
+  row.dataset.metaSig = sig;
+  renderMetaTags(row, t);
+}
+
 function updateRow(row, t, { forceLocaleRefresh = false } = {}) {
   setHeader(row, t);
+  syncMeta(row, t, { force: forceLocaleRefresh });
   applyDynamic(row, t, { forceLocaleRefresh });
 }
 
@@ -195,22 +224,22 @@ function applyDynamic(row, t, { forceLocaleRefresh = false } = {}) {
   const dubbedAvail = hasDubbedDownload(t) ? "1" : "0";
   const currentLocale = getLocale();
   const localeChanged = forceLocaleRefresh || row.dataset.locale !== currentLocale;
+  const catChanged = row.dataset.cat !== cat;
+  const actionsKey = `${cat}:${dubbedAvail}:${t.needSubtitle === false ? 0 : 1}`;
+  const actionsChanged = row.dataset.actionsKey !== actionsKey;
   const dyn = row.querySelector(".qrow__dyn");
   const actions = row.querySelector(".qrow__actions");
+
   if (localeChanged) {
     row.dataset.locale = currentLocale;
-    renderMetaTags(row, t);
   }
-  const ttsTag = row.querySelector("[data-tts-tag]");
-  if (ttsTag) ttsTag.textContent = ttsStatusLabel(t.ttsStatus);
-
-  if (row.dataset.cat !== cat || localeChanged) {
+  if (catChanged || localeChanged) {
     row.dataset.cat = cat;
-    row.dataset.dubbedAvail = dubbedAvail;
     dyn.innerHTML = dynMarkup(cat, t);
     if (cat === "failed") fillError(dyn, t);
-    actions.replaceChildren(...buildActions(t, cat));
-  } else if (row.dataset.dubbedAvail !== dubbedAvail) {
+  }
+  if (catChanged || localeChanged || actionsChanged) {
+    row.dataset.actionsKey = actionsKey;
     row.dataset.dubbedAvail = dubbedAvail;
     actions.replaceChildren(...buildActions(t, cat));
   }
