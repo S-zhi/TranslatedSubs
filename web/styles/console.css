@@ -70,6 +70,51 @@
 .console__hint { margin: 8px 2px 0; font-size: 12px; color: var(--text-3); }
 .console__hint.is-error { color: var(--danger); }
 
+.console-upload-progress {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
+  border-radius: var(--r-row);
+  background: var(--accent-soft);
+}
+.console-upload-progress__top,
+.console-upload-progress__bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.console-upload-progress__name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.console-upload-progress__value,
+.console-upload-progress__bottom {
+  color: var(--text-2);
+  font: 11px/1.4 var(--font-mono);
+}
+.console-upload-progress__track {
+  height: 6px;
+  margin-top: 8px;
+  overflow: hidden;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--border-2) 65%, transparent);
+}
+.console-upload-progress__track span {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 78%, #58c7ff));
+  transition: width .24s var(--ease);
+}
+.console-upload-progress__bottom { margin-top: 8px; }
+
 /* 参数区：紧凑、横向自换行 */
 .params {
   display: flex;

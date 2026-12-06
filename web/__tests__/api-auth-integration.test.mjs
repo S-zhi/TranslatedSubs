@@ -85,3 +85,53 @@ test("401 notifies connection UI and retains the backend status and detail", asy
     globalThis.CustomEvent = savedEvent;
   }
 });
+
+test("XHR upload keeps bearer auth without forcing Content-Type, emits 401 event and retains structured errors", async () => {
+  const events = [];
+  globalThis.document = { dispatchEvent: (event) => events.push(event.type) };
+  const savedEvent = globalThis.CustomEvent;
+  globalThis.CustomEvent = class { constructor(type) { this.type = type; } };
+  const sentHeaders = [];
+  let nextResponse = { status: 401, body: JSON.stringify({ detail: "未提供有效的 API Token" }) };
+
+  class AuthMockXhr {
+    constructor() { this.upload = {}; this.headers = {}; this.status = 0; this.responseText = ""; }
+    open() {}
+    setRequestHeader(k, v) { this.headers[k] = v; }
+    abort() {}
+    send() {
+      sentHeaders.push({ ...this.headers });
+      this.status = nextResponse.status;
+      this.responseText = nextResponse.body;
+      this.onload?.();
+    }
+  }
+
+  try {
+    setApiToken(Api.base, "xhr-token");
+    const file = new File(["media"], "auth.mp4", { type: "video/mp4" });
+    await assert.rejects(
+      Api.createUploadTask(
+        { file, pluginInstances: {} },
+        { XMLHttpRequest: AuthMockXhr },
+      ),
+      (error) => error.status === 401 && /API Token/.test(error.message),
+    );
+    assert.equal(sentHeaders[0].authorization, "Bearer xhr-token");
+    assert.equal(sentHeaders[0]["content-type"], undefined);
+    assert.deepEqual(events, ["subtrans:api-auth-required"]);
+
+    nextResponse = { status: 422, body: JSON.stringify({ detail: { code: "INVALID_FILE", message: "格式不支持" } }) };
+    await assert.rejects(
+      Api.createUploadTask(
+        { file, pluginInstances: {} },
+        { XMLHttpRequest: AuthMockXhr },
+      ),
+      (error) => error.status === 422 && error.code === "INVALID_FILE" && /格式不支持/.test(error.message),
+    );
+  } finally {
+    delete globalThis.document;
+    globalThis.CustomEvent = savedEvent;
+    setApiToken(Api.base, "");
+  }
+});

@@ -87,9 +87,9 @@ export async function loadTasks() {
   }
 }
 
-export async function createTask(payload) {
+export async function createTask(payload, options = {}) {
   const t = payload.file
-    ? await Api.createUploadTask(payload)
+    ? await Api.createUploadTask(payload, options)
     : await Api.createTask(payload);
   state.tasks.unshift(t);
   state.filter = "all";
