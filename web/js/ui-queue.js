@@ -87,19 +87,8 @@ function buildRow(t) {
     <div class="qrow__actions"></div>`;
   row.addEventListener("animationend", () => row.classList.remove("entering"), { once: true });
 
-  // 元信息（静态）
-  const metaBox = row.querySelector(".qrow__meta");
-  if (t.needSubtitle === false) {
-    metaBox.append(tag("仅下载视频"));
-  } else {
-    metaBox.append(
-      tag(`${LANG_LABEL[t.sourceLang] || t.sourceLang} → ${LANG_LABEL[t.targetLang] || t.targetLang}`),
-      tag(t.mode === "bilingual" ? "双语对照" : "仅译文"),
-      tag(t.burn === "hard" ? "硬烧录" : "软字幕（可开关）"),
-      ...(t.ttsEnabled ? [tag(t.ttsStatus === "SUCCESS" ? "配音已生成" : t.ttsStatus === "FAILED" ? "配音失败" : "配音中")] : []),
-      tag("whisper " + t.model)
-    );
-  }
+  // 元信息（随任务状态变化同步刷新）
+  syncMeta(row, t);
 
   setHeader(row, t);
   applyDynamic(row, t);
@@ -108,7 +97,56 @@ function buildRow(t) {
 
 function updateRow(row, t) {
   setHeader(row, t);
+  syncMeta(row, t);
   applyDynamic(row, t);
+}
+
+function ttsMetaText(t) {
+  if (!t.ttsEnabled) return "";
+  if (t.ttsStatus === "SUCCESS") return "配音已生成";
+  if (t.ttsStatus === "FAILED") return "配音失败";
+  return "配音中";
+}
+
+function metaSignature(t) {
+  if (t.needSubtitle === false) return "no-sub";
+  return [
+    t.sourceLang || "",
+    t.targetLang || "",
+    t.mode || "",
+    t.burn || "",
+    t.ttsEnabled ? "1" : "0",
+    t.ttsStatus || "",
+    t.ttsError || "",
+    t.model || "",
+  ].join("|");
+}
+
+function syncMeta(row, t) {
+  const sig = metaSignature(t);
+  if (row.dataset.metaSig === sig) return;
+  row.dataset.metaSig = sig;
+  const metaBox = row.querySelector(".qrow__meta");
+  if (!metaBox) return;
+  if (t.needSubtitle === false) {
+    metaBox.replaceChildren(tag("仅下载视频"));
+    return;
+  }
+  const tags = [
+    tag(`${LANG_LABEL[t.sourceLang] || t.sourceLang} → ${LANG_LABEL[t.targetLang] || t.targetLang}`),
+    tag(t.mode === "bilingual" ? "双语对照" : "仅译文"),
+    tag(t.burn === "hard" ? "硬烧录" : "软字幕（可开关）"),
+  ];
+  const ttsLabel = ttsMetaText(t);
+  if (ttsLabel) {
+    const ttsTag = tag(ttsLabel);
+    if (t.ttsStatus === "FAILED" && t.ttsError) {
+      ttsTag.title = t.ttsError;
+    }
+    tags.push(ttsTag);
+  }
+  tags.push(tag("whisper " + t.model));
+  metaBox.replaceChildren(...tags);
 }
 
 export function downgradeReasonText(reason, errno) {
@@ -160,11 +198,17 @@ function applyDynamic(row, t) {
   const cat = categoryOf(t.status);
   const dyn = row.querySelector(".qrow__dyn");
   const actions = row.querySelector(".qrow__actions");
+  const catChanged = row.dataset.cat !== cat;
+  const actionsKey = `${cat}:${t.ttsEnabled ? 1 : 0}:${t.ttsStatus || ""}`;
+  const actionsChanged = row.dataset.actionsKey !== actionsKey;
 
-  if (row.dataset.cat !== cat) {
+  if (catChanged) {
     row.dataset.cat = cat;
     dyn.innerHTML = dynMarkup(cat, t);
     if (cat === "failed") fillError(dyn, t);
+  }
+  if (catChanged || actionsChanged) {
+    row.dataset.actionsKey = actionsKey;
     actions.replaceChildren(...buildActions(t, cat));
   }
   if (cat === "progress") updateTrack(row, t);

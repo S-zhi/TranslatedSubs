@@ -56,6 +56,8 @@ function renderPreview() {
   if (selId !== lastStageId) {
     renderStage(sel);
     lastStageId = selId;
+  } else if (sel) {
+    syncStageDubbedTrack(sel);
   }
 }
 
@@ -88,10 +90,33 @@ function renderList(completed) {
   });
 }
 
+function applyDubbedTrackState(dubbedTrack, task) {
+  if (!dubbedTrack) return;
+  if (task.ttsStatus === "SUCCESS") {
+    dubbedTrack.disabled = false;
+    dubbedTrack.title = "";
+  } else {
+    dubbedTrack.disabled = true;
+    dubbedTrack.title = task.ttsStatus === "FAILED" ? (task.ttsError || "配音生成失败") : "配音尚未生成";
+  }
+}
+
+function syncStageDubbedTrack(sel) {
+  if (!stageEl) return;
+  stageEl._currentTask = sel;
+  const dubbedTrack = stageEl.querySelector?.('[data-track="dubbed"]');
+  if (!dubbedTrack) return;
+  applyDubbedTrackState(dubbedTrack, sel);
+  if (selectedTrack === "dubbed" && sel.ttsStatus !== "SUCCESS") {
+    renderStage(sel);
+  }
+}
+
 function renderStage(sel) {
   stageEl.replaceChildren();
 
   if (!sel) {
+    stageEl._currentTask = null;
     stageEl.append(stageEmpty("ph-monitor-play", "选择一个成品", "从右侧已完成列表挑一个开始播放。"));
     return;
   }
@@ -100,6 +125,7 @@ function renderStage(sel) {
     return;
   }
 
+  stageEl._currentTask = sel;
   const hasSubtitledVideo = sel.needSubtitle !== false;
   if (selectedTrack === "dubbed" && sel.ttsStatus !== "SUCCESS") {
     selectedTrack = hasSubtitledVideo ? "subtitled" : "source";
@@ -123,16 +149,14 @@ function renderStage(sel) {
     subtitledTrack.disabled = true;
     subtitledTrack.title = "该任务未生成字幕成品";
   }
-  if (sel.ttsStatus !== "SUCCESS") {
-    dubbedTrack.disabled = true;
-    dubbedTrack.title = sel.ttsStatus === "FAILED" ? (sel.ttsError || "配音生成失败") : "配音尚未生成";
-  }
+  applyDubbedTrackState(dubbedTrack, sel);
   tracks.append(sourceTrack, subtitledTrack, dubbedTrack);
   tracks.addEventListener("click", (event) => {
+    const current = stageEl._currentTask || sel;
     const next = event.target.closest("[data-track]")?.dataset.track;
-    if (!next || next === track || (next === "subtitled" && !hasSubtitledVideo) || (next === "dubbed" && sel.ttsStatus !== "SUCCESS")) return;
+    if (!next || next === track || (next === "subtitled" && !hasSubtitledVideo) || (next === "dubbed" && current.ttsStatus !== "SUCCESS")) return;
     selectedTrack = next;
-    renderStage(sel);
+    renderStage(current);
   });
   tags.append(
     tracks,

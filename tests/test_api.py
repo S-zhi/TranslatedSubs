@@ -2129,6 +2129,125 @@ def test_sse_stream_keepalive(client, monkeypatch):
     assert ":keepalive" in lines
 
 
+def test_sse_payload_includes_tts_fields_and_caches_to_out():
+    """sse_payload 应只调用一次 to_out 并输出 ttsStatus / ttsError。"""
+    import json
+    from src.service.task import task_runtime
+
+    for tts_status, tts_error in [
+        ("DISABLED", None),
+        ("PENDING", None),
+        ("SUCCESS", None),
+        ("FAILED", "Kokoro 模型加载失败"),
+    ]:
+        rec = TaskRecord(
+            id="task_sse_1",
+            url="https://example.com/v",
+            source_lang="en",
+            target_lang="zh-CN",
+            mode="bilingual",
+            burn="soft",
+            model="small",
+            engine="deepseek",
+            status="SUCCESS" if tts_status in {"SUCCESS", "FAILED"} else "DUBBING",
+            progress=100 if tts_status in {"SUCCESS", "FAILED"} else 99,
+            tts_enabled=0 if tts_status == "DISABLED" else 1,
+            tts_status=tts_status,
+            tts_error=tts_error,
+        )
+        calls = 0
+
+        def counting_to_out(item):
+            nonlocal calls
+            calls += 1
+            return to_out(item)
+
+        frame = task_runtime.sse_payload(rec, to_out=counting_to_out)
+        assert calls == 1
+        assert frame.startswith("data: ")
+        payload = json.loads(frame.removeprefix("data: ").strip())
+        assert payload["ttsStatus"] == tts_status
+        assert payload["ttsError"] == tts_error
+
+
+def test_sse_stream_terminal_tts_success_and_failed_payload(client):
+    """终态 SSE event: end 应包含 ttsStatus 与 ttsError，并正确透出 outputs.dubbedVideo。"""
+    import json
+
+    cid_ok = client.post("/api/tasks", json=_payload(ttsEnabled=True)).json()["id"]
+    client._store.update(
+        cid_ok,
+        status="SUCCESS",
+        progress=100,
+        tts_status="SUCCESS",
+        tts_error=None,
+    )
+    with client.stream("GET", f"/api/tasks/{cid_ok}/stream") as res:
+        lines_ok = [line for line in res.iter_lines() if line]
+    assert res.status_code == 200
+    assert "event: end" in lines_ok
+    data_line_ok = next(line for line in lines_ok if line.startswith("data: "))
+    payload_ok = json.loads(data_line_ok.removeprefix("data: "))
+    assert payload_ok["ttsStatus"] == "SUCCESS"
+    assert payload_ok["ttsError"] is None
+    assert payload_ok["outputs"]["dubbedVideo"] == f"/api/tasks/{cid_ok}/dubbed"
+
+    cid_fail = client.post("/api/tasks", json=_payload(ttsEnabled=True)).json()["id"]
+    client._store.update(
+        cid_fail,
+        status="SUCCESS",
+        progress=100,
+        tts_status="FAILED",
+        tts_error="Kokoro 模型未就绪",
+    )
+    with client.stream("GET", f"/api/tasks/{cid_fail}/stream") as res:
+        lines_fail = [line for line in res.iter_lines() if line]
+    assert res.status_code == 200
+    assert "event: end" in lines_fail
+    data_line_fail = next(line for line in lines_fail if line.startswith("data: "))
+    payload_fail = json.loads(data_line_fail.removeprefix("data: "))
+    assert payload_fail["ttsStatus"] == "FAILED"
+    assert payload_fail["ttsError"] == "Kokoro 模型未就绪"
+    assert "dubbedVideo" not in (payload_fail["outputs"] or {})
+
+
+def test_sse_stream_pushes_when_tts_status_changes_at_same_progress(client, monkeypatch):
+    """status 与 progress 未变但 tts_status 变化时，SSE 仍应推送增量帧。"""
+    import json
+    import time
+
+    cid = client.post("/api/tasks", json=_payload(ttsEnabled=True)).json()["id"]
+    client._store.update(cid, status="DUBBING", progress=99, tts_status="RUNNING")
+
+    step = 0
+
+    def fake_sleep(sec):
+        nonlocal step
+        step += 1
+        if step == 1:
+            client._store.update(cid, status="DUBBING", progress=99, tts_status="FAILED", tts_error="合成超时")
+        elif step >= 2:
+            client._store.update(cid, status="SUCCESS", progress=100, tts_status="FAILED", tts_error="合成超时")
+
+    monkeypatch.setattr(time, "sleep", fake_sleep)
+
+    with client.stream("GET", f"/api/tasks/{cid}/stream") as res:
+        lines = [line for line in res.iter_lines() if line]
+
+    assert res.status_code == 200
+    payloads = [
+        json.loads(line.removeprefix("data: "))
+        for line in lines
+        if line.startswith("data: ")
+    ]
+    assert len(payloads) == 3
+    assert [(p["status"], p["progress"], p["ttsStatus"], p["ttsError"]) for p in payloads] == [
+        ("DUBBING", 99, "RUNNING", None),
+        ("DUBBING", 99, "FAILED", "合成超时"),
+        ("SUCCESS", 100, "FAILED", "合成超时"),
+    ]
+
+
 def test_create_task_duplicate_url_returns_existing_task_id(client):
     first = client.post("/api/tasks", json=_payload())
     duplicate = client.post("/api/tasks", json=_payload())
