@@ -151,7 +151,7 @@
 .subrow:hover, .subrow:focus-within { border-color: var(--border-2); }
 .subrow.is-active { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 20%, transparent); }
 
-.subrow__head { display: flex; align-items: center; gap: 8px; }
+.subrow__head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .subrow__num {
   display: inline-grid; place-items: center;
   width: 22px; height: 22px; border-radius: 7px;
@@ -160,10 +160,10 @@
 }
 .subrow.is-active .subrow__num { background: var(--accent); color: #fff; }
 
-.subrow__times { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+.subrow__times { display: flex; align-items: center; gap: 4px; flex: 1 1 auto; min-width: 0; }
 .subrow__time {
   font: inherit; font-size: 12px; font-family: var(--font-mono);
-  width: 84px; padding: 4px 6px;
+  width: 110px; min-width: 0; padding: 4px 6px;
   background: var(--surface-2); color: var(--text);
   border: 1px solid var(--border); border-radius: 6px;
 }
