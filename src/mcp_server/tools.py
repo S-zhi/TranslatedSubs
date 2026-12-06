@@ -111,6 +111,7 @@ class SubtitleMcpTools:
         burn: Literal["hard", "soft"] = "hard",
         model: str = "local:tiny",
         need_subtitle: bool = True,
+        engine: str | None = None,
     ) -> dict[str, Any]:
         if not _valid_video_url(url):
             return {
@@ -140,6 +141,11 @@ class SubtitleMcpTools:
                     "setup": readiness,
                 }
 
+            selected_engine = (
+                (engine or "").strip()
+                or str(capabilities.get("default_translation_engine") or "").strip()
+                or DEFAULT_TRANSLATION_ENGINE_ID
+            )
             data = await self.api.create_task(
                 {
                     "url": url.strip(),
@@ -148,7 +154,7 @@ class SubtitleMcpTools:
                     "mode": mode,
                     "burn": burn,
                     "model": model.strip(),
-                    "engine": DEFAULT_TRANSLATION_ENGINE_ID,
+                    "engine": selected_engine,
                     "needSubtitle": need_subtitle,
                 }
             )
