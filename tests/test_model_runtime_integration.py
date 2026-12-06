@@ -66,6 +66,7 @@ def _save_cards(model_store: ModelSettingsStore) -> None:
                 "model": "configured-v1",
                 "baseUrl": "https://llm.example/v1",
                 "apiKey": "sk-unified-secret",
+                "concurrency": 3,
                 "isCurrent": True,
             }],
         },
@@ -167,6 +168,7 @@ def test_saved_settings_are_snapshotted_and_used_by_runner(tmp_path, monkeypatch
         translated = plugin_plan["slots"]["translate"]["config"]
         seen["engine_model"] = translated["model"]
         seen["engine_base_url"] = translated["base_url"]
+        seen["engine_concurrency"] = translated["concurrency"]
         seen["api_key"] = credential_resolver(translated["credential_ref"])
         seen["tts_config"] = plugin_plan["slots"]["tts"]["config"]
         on_event(PipelineEvent("SUCCESS", 100, None, outputs={}))
@@ -180,6 +182,7 @@ def test_saved_settings_are_snapshotted_and_used_by_runner(tmp_path, monkeypatch
         "tts_voice": "af_maple",
         "engine_model": "configured-v1",
         "engine_base_url": "https://llm.example/v1",
+        "engine_concurrency": 3,
         "api_key": "sk-unified-secret",
         "tts_config": {
             "voice": "af_maple", "target_lang": "en", "bilingual": False,

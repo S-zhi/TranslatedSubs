@@ -203,3 +203,40 @@ def test_adapter_redacts_secret_from_public_error_but_keeps_cause(tmp_path, monk
     assert secret not in exc_info.value.message
     assert exc_info.value.cause is failure
     assert exc_info.value.__cause__ is failure
+
+
+def test_translator_session_forwards_concurrency_and_validates_bounds(tmp_path, monkeypatch):
+    task_dir = tmp_path / "task"
+    task_dir.mkdir()
+    source = task_dir / "original.srt"
+    source.write_text("input", encoding="utf-8")
+    context = FakeContext(
+        task_id="task",
+        task_dir=task_dir,
+        credentials={"translation_engine:engine_test:api_key": "secret"},
+    )
+    captured = {}
+
+    def fake_translate(*args, **kwargs):
+        captured["engine_config"] = kwargs["engine_config"]
+        output = task_dir / "translated.srt"
+        output.write_text("translated", encoding="utf-8")
+        return translator_engine.translator.TranslateResult(output, 1, True)
+
+    monkeypatch.setattr(translator_engine.translator, "translate_srt", fake_translate)
+
+    legacy_session = translator_engine.factory.create_session(_config(), context)
+    legacy_session.run(_request(task_dir, source))
+    assert captured["engine_config"].concurrency == 1
+
+    concurrent_cfg = {**_config(), "concurrency": 5}
+    concurrent_session = translator_engine.factory.create_session(concurrent_cfg, context)
+    concurrent_session.run(_request(task_dir, source))
+    assert captured["engine_config"].concurrency == 5
+
+    for bad_concurrency in (True, 0, 257, "3"):
+        bad_cfg = {**_config(), "concurrency": bad_concurrency}
+        bad_session = translator_engine.factory.create_session(bad_cfg, context)
+        with pytest.raises(PluginError) as exc_info:
+            bad_session.validate(_request(task_dir, source))
+        assert exc_info.value.code == "invalid_input"

@@ -38,6 +38,7 @@ from src.service.plugin_plan import (
     parse_plugin_plan,
     resolve_plugin_defaults,
     resolve_plugin_plan,
+    resolve_translate_concurrency,
     serialize_plugin_plan,
 )
 from src.service.plugin_preflight import preflight_plugin_plan
@@ -204,6 +205,9 @@ def _resolve_creation_plan(
                 ),
                 "base_url": engine_snapshot["baseUrl"],
                 "model": engine_snapshot["model"],
+                "concurrency": resolve_translate_concurrency(
+                    (engine_snapshot.get("params") or {}).get("concurrency", 1)
+                ),
             })
         tts = slots.get("tts")
         if tts and tts["plugin_id"] == "builtin.kokoro":

@@ -257,3 +257,54 @@ def test_custom_translation_plugin_owns_local_ct2_language_validation():
     )
     assert plan["slots"]["translate"]["plugin_id"] == "custom.translator"
     assert plan["slots"]["translate"]["config"]["api_type"] == "local_ct2"
+
+
+def test_translate_concurrency_validation_and_resolution():
+    engine = SimpleNamespace(
+        id="cloud",
+        api_type="openai_compatible",
+        base_url="https://example.test/v1",
+        model="model-a",
+        api_key="secret-api-key",
+        concurrency=6,
+    )
+    plan = _resolve(engines=EngineStore(engine))
+    assert plan["slots"]["translate"]["config"]["concurrency"] == 6
+
+    legacy_plan = validate_plugin_plan(
+        {
+            "schema_version": 1,
+            "slots": {
+                "translate": {
+                    "plugin_id": "builtin.translation_engine",
+                    "implementation_version": "1",
+                    "config": {
+                        "engine_id": "cloud",
+                        "api_type": "openai_compatible",
+                        "base_url": "https://example.test/v1",
+                        "model": "model-a",
+                        "credential_ref": "translation_engine:cloud:api_key",
+                        "batch_size": 20,
+                        "local_batch_size": 8,
+                        "timeout_seconds": 60,
+                    },
+                }
+            },
+        }
+    )
+    assert "concurrency" not in legacy_plan["slots"]["translate"]["config"]
+
+    for invalid in (True, 0, 257, "4"):
+        with pytest.raises(ValueError, match="concurrency"):
+            validate_plugin_plan(
+                {
+                    "schema_version": 1,
+                    "slots": {
+                        "translate": {
+                            "plugin_id": "builtin.translation_engine",
+                            "implementation_version": "1",
+                            "config": {"concurrency": invalid},
+                        }
+                    },
+                }
+            )

@@ -17,10 +17,12 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 import time
+from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Any, Callable, List, Optional
 
 from src.config import settings, ensure_task_dir, TRANSLATED_SRT
 from src.core.translation_engines import TranslationEngineError, make_engine_client
@@ -39,6 +41,22 @@ class TranslateError(RuntimeError):
     def __init__(self, message: str, *, code: str = "translate_error"):
         super().__init__(message)
         self.code = code
+
+
+class _BatchAbortedError(RuntimeError):
+    """内部控制流异常：并发翻译中止时用于快速退出其他工作线程。"""
+
+
+def _extract_concurrency(engine_config: Any) -> int:
+    """从引擎配置对象或字典中提取并发度并钳位到 [1, 256]。"""
+    raw = (
+        engine_config.get("concurrency")
+        if isinstance(engine_config, dict)
+        else getattr(engine_config, "concurrency", None)
+    )
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return 1
+    return max(1, min(256, raw))
 
 
 @dataclass
@@ -179,23 +197,117 @@ def translate_texts(
         1,
         batch_size if batch_size is not None else settings.translate_batch_size,
     )
-    out: List[str] = []
-    for start in range(0, len(texts), effective_batch_size):
+    concurrency = _extract_concurrency(engine_config)
+    batches = [
+        (idx, start, texts[start:start + effective_batch_size])
+        for idx, start in enumerate(range(0, len(texts), effective_batch_size))
+    ]
+    if concurrency <= 1 or len(batches) <= 1:
+        out: List[str] = []
+        for _, _, batch in batches:
+            if cancel_check is not None:
+                cancel_check()
+            translated = _translate_with_fallback(
+                batch,
+                source_lang,
+                target_lang,
+                key,
+                engine_config=engine_config,
+                on_batch=on_batch,
+                total_count=len(texts),
+                completed_offset=len(out),
+                cancel_check=cancel_check,
+            )
+            out.extend(translated)
+        return out
+
+    if cancel_check is not None:
+        cancel_check()
+
+    results: List[Optional[List[str]]] = [None] * len(batches)
+    batch_done = [0] * len(batches)
+    last_reported_done = 0
+    progress_lock = threading.Lock()
+    abort_event = threading.Event()
+    first_error: Optional[Exception] = None
+
+    def _worker_cancel_check() -> None:
         if cancel_check is not None:
             cancel_check()
-        batch = texts[start:start + effective_batch_size]
+        if abort_event.is_set():
+            raise _BatchAbortedError("translation aborted")
+
+    def _make_batch_hook(batch_idx: int, batch_start: int, batch_len: int) -> Optional[BatchHook]:
+        if on_batch is None:
+            return None
+
+        def _hook(reported_done: int, total: int) -> None:
+            nonlocal last_reported_done
+            local_done = max(0, min(batch_len, reported_done - batch_start))
+            with progress_lock:
+                if abort_event.is_set():
+                    return
+                if local_done > batch_done[batch_idx]:
+                    batch_done[batch_idx] = local_done
+                total_done = sum(batch_done)
+                if total_done > last_reported_done:
+                    last_reported_done = total_done
+                    on_batch(total_done, total)
+
+        return _hook
+
+    def _run_batch(batch_idx: int, batch_start: int, batch: List[str]) -> tuple[int, List[str]]:
+        _worker_cancel_check()
         translated = _translate_with_fallback(
             batch,
             source_lang,
             target_lang,
             key,
             engine_config=engine_config,
-            on_batch=on_batch,
+            on_batch=_make_batch_hook(batch_idx, batch_start, len(batch)),
             total_count=len(texts),
-            completed_offset=len(out),
-            cancel_check=cancel_check,
+            completed_offset=batch_start,
+            cancel_check=_worker_cancel_check,
         )
-        out.extend(translated)
+        return batch_idx, translated
+
+    max_workers = min(concurrency, len(batches))
+    executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="translate-batch")
+    futures = []
+    try:
+        futures = [
+            executor.submit(_run_batch, batch_idx, batch_start, batch)
+            for batch_idx, batch_start, batch in batches
+        ]
+        for future in as_completed(futures):
+            try:
+                batch_idx, translated = future.result()
+                results[batch_idx] = translated
+            except (_BatchAbortedError, CancelledError):
+                continue
+            except Exception as exc:
+                if first_error is None:
+                    first_error = exc
+                abort_event.set()
+                for pending in futures:
+                    pending.cancel()
+                break
+    finally:
+        abort_event.set()
+        for pending in futures:
+            pending.cancel()
+        executor.shutdown(wait=True, cancel_futures=True)
+
+    if cancel_check is not None:
+        cancel_check()
+    if first_error is not None:
+        raise first_error
+
+    out: List[str] = []
+    for part in results:
+        if part is None:
+            raise TranslateError("部分字幕批次未返回翻译结果", code="translate_error")
+        out.extend(part)
     return out
 
 
@@ -249,6 +361,8 @@ def _translate_with_fallback(
         # a partial translation or a smaller retry batch.
         if cancel_check is not None:
             cancel_check()
+        if isinstance(exc, _BatchAbortedError):
+            raise
         err_code = getattr(exc, "code", None)
         if err_code in (
             "unauthorized", "missing_api_key", "rate_limited", "insufficient_quota",
@@ -327,6 +441,8 @@ def _translate_batch_with_retry(
                 _sleep_with_cancel(delay, cancel_check)
                 continue
             if code == "network_error" and network_attempt < _NETWORK_RETRY_COUNT:
+                if cancel_check is not None:
+                    cancel_check()
                 network_attempt += 1
                 logger.warning("翻译网络错误，立即重试（第 %d/%d 次）", network_attempt, _NETWORK_RETRY_COUNT)
                 continue

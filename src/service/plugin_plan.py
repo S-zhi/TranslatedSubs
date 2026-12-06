@@ -44,13 +44,20 @@ _SLOT_CONFIG_KEYS = {
     },
     "translate": {
         "engine_id", "api_type", "base_url", "model", "credential_ref",
-        "batch_size", "local_batch_size", "timeout_seconds",
+        "batch_size", "local_batch_size", "timeout_seconds", "concurrency",
     },
     "tts": {"voice", "target_lang", "bilingual", "speed", "model_id", "output_format"},
     "render.subtitle": {"mode"},
     "render.dub_mux": {"original_voice_mode"},
 }
 _SENSITIVE_QUERY_KEYS = re.compile(r"(?i)(token|api[_-]?key|key|password|auth|authorization|cookie)")
+
+
+def resolve_translate_concurrency(raw: Any) -> int:
+    """Normalize an optional translation concurrency setting into [1, 256]."""
+    if type(raw) is not int:
+        return 1
+    return max(1, min(256, raw))
 
 
 def _setting(settings: Any, name: str, default: Any = None) -> Any:
@@ -137,6 +144,10 @@ def validate_plugin_plan(value: object) -> dict[str, Any]:
         for key in ("base_url", "service_url", "proxy"):
             if key in config and _url_has_credentials_or_secret_query(config[key]):
                 raise ValueError(f"plugin plan contains a sensitive {key} value")
+        if purpose == "translate" and "concurrency" in config:
+            concurrency = config["concurrency"]
+            if type(concurrency) is not int or not 1 <= concurrency <= 256:
+                raise ValueError("invalid translation concurrency in plugin plan")
         copied_slots[purpose] = {
             "plugin_id": plugin_id,
             "implementation_version": implementation_version,
@@ -374,6 +385,7 @@ def resolve_plugin_plan(
                 "batch_size": int(_setting(settings, "translate_batch_size", 20)),
                 "local_batch_size": int(_setting(settings, "local_translate_batch_size", 8)),
                 "timeout_seconds": 60,
+                "concurrency": resolve_translate_concurrency(getattr(engine_record, "concurrency", 1)),
             }, resolved_plugin_defaults,
         )
         slots["render.subtitle"] = _slot(
@@ -429,11 +441,15 @@ def ensure_plan(
             if provider in {"anthropic", "anthropic_compatible"}
             else "local_ct2" if provider == "local" else "openai_compatible"
         )
+        snapshot_concurrency = resolve_translate_concurrency(
+            (engine_snapshot.get("params") or {}).get("concurrency", 1)
+        )
         snapshot_engine = SimpleNamespace(
             id=engine_id,
             api_type=api_type,
             base_url=str(engine_snapshot.get("baseUrl") or ""),
             model=str(engine_snapshot.get("model") or ""),
+            concurrency=snapshot_concurrency,
         )
 
         class _SnapshotEngineStore:
@@ -480,6 +496,9 @@ def ensure_plan(
                 ),
                 "base_url": str(engine.get("baseUrl") or ""),
                 "model": str(engine.get("model") or ""),
+                "concurrency": resolve_translate_concurrency(
+                    (engine.get("params") or {}).get("concurrency", 1)
+                ),
             })
             if translate["config"]["api_type"] == "local_ct2":
                 translate["config"]["credential_ref"] = None

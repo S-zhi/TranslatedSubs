@@ -502,3 +502,208 @@ def test_single_item_failure_line_index_message(fake_settings, monkeypatch):
     assert exc_info.value.code == "invalid_response"
     assert "第 1 条字幕翻译失败" in str(exc_info.value)
     assert called_count == 1
+
+
+# ---------- concurrent batch translation ----------
+
+def test_translate_texts_concurrency_one_uses_serial_path(fake_settings, monkeypatch):
+    def forbid_executor(*args, **kwargs):
+        raise AssertionError("concurrency=1 不应创建 ThreadPoolExecutor")
+
+    monkeypatch.setattr(translator, "ThreadPoolExecutor", forbid_executor)
+    monkeypatch.setattr(translator, "_call_deepseek", _echo_call)
+
+    for cfg in (
+        fake_settings.engine_config,
+        SimpleNamespace(**vars(fake_settings.engine_config), concurrency=1),
+        {"api_type": "openai_compatible", "api_key": "test-key", "base_url": "https://api.deepseek.com", "model": "deepseek-chat", "concurrency": True},
+    ):
+        out = translate_texts(["a", "b", "c"], "auto", "zh-CN", engine_config=cfg)
+        assert out == ["T-a", "T-b", "T-c"]
+
+
+def test_translate_texts_concurrent_execution_preserves_order(fake_settings, monkeypatch):
+    import threading
+    import time
+
+    barrier = threading.Barrier(2, timeout=3.0)
+    active = 0
+    max_active = 0
+    lock = threading.Lock()
+
+    def fake_call(messages, **kwargs):
+        nonlocal active, max_active
+        items = re.findall(r"^\d+\.\s*(.*)$", messages[-1]["content"], re.M)
+        with lock:
+            active += 1
+            max_active = max(max_active, active)
+        try:
+            # 让前两批同时进入执行，再让第 1 批慢于第 2 批返回，验证保序拼接
+            if items[0] in {"a", "c"}:
+                barrier.wait()
+            if items[0] == "a":
+                time.sleep(0.05)
+            return json.dumps([f"T-{x}" for x in items])
+        finally:
+            with lock:
+                active -= 1
+
+    monkeypatch.setattr(translator, "_call_deepseek", fake_call)
+    cfg = SimpleNamespace(**vars(fake_settings.engine_config), concurrency=2)
+    out = translate_texts(
+        ["a", "b", "c", "d", "e", "f"],
+        "auto",
+        "zh-CN",
+        engine_config=cfg,
+    )
+
+    assert out == ["T-a", "T-b", "T-c", "T-d", "T-e", "T-f"]
+    assert max_active == 2
+
+
+def test_translate_texts_concurrent_progress_monotonic_with_halving(fake_settings, monkeypatch):
+    import threading
+    import time
+
+    barrier = threading.Barrier(2, timeout=3.0)
+    progress = []
+
+    def fake_call(messages, **kwargs):
+        items = re.findall(r"^\d+\.\s*(.*)$", messages[-1]["content"], re.M)
+        if items == ["a", "b", "c"]:
+            barrier.wait()
+            # 第 1 批返回部分结果触发减半拆分
+            return json.dumps(["T-a"])
+        if items == ["d", "e", "f"]:
+            barrier.wait()
+            time.sleep(0.02)
+        return json.dumps([f"T-{x}" for x in items])
+
+    monkeypatch.setattr(translator, "_call_deepseek", fake_call)
+    cfg = {
+        "api_type": "openai_compatible",
+        "api_key": "test-key",
+        "base_url": "https://api.deepseek.com",
+        "model": "deepseek-chat",
+        "concurrency": 2,
+    }
+    out = translate_texts(
+        ["a", "b", "c", "d", "e", "f"],
+        "auto",
+        "zh-CN",
+        batch_size=3,
+        on_batch=lambda done, total: progress.append((done, total)),
+        engine_config=cfg,
+    )
+
+    assert out == ["T-a", "T-b", "T-c", "T-d", "T-e", "T-f"]
+    assert progress
+    assert all(total == 6 for _, total in progress)
+    dones = [done for done, _ in progress]
+    assert all(dones[i] < dones[i + 1] for i in range(len(dones) - 1))
+    assert progress[-1] == (6, 6)
+
+
+@pytest.mark.parametrize("error_code", ["unauthorized", "insufficient_quota", "rate_limited"])
+def test_translate_texts_concurrent_fatal_error_aborts_queued_and_retrying_batches(
+    fake_settings, monkeypatch, error_code
+):
+    import threading
+    import time
+
+    retrying_entered = threading.Event()
+    called_batches = []
+    lock = threading.Lock()
+
+    def fake_call(messages, **kwargs):
+        items = re.findall(r"^\d+\.\s*(.*)$", messages[-1]["content"], re.M)
+        with lock:
+            called_batches.append(items)
+        if items[0] == "a":
+            retrying_entered.set()
+            raise TranslateError("transient 502", code="upstream_error")
+        if items[0] == "c":
+            retrying_entered.wait(timeout=2.0)
+            raise TranslateError(f"fatal {error_code}", code=error_code)
+        return json.dumps([f"T-{x}" for x in items])
+
+    monkeypatch.setattr(translator, "_call_deepseek", fake_call)
+    # 加速 sleep_with_cancel 的 0.5s 轮询检查，仍保留真实并发退避循环
+    real_sleep = time.sleep
+    monkeypatch.setattr(translator.time, "sleep", lambda _s: real_sleep(0.01))
+
+    cfg = SimpleNamespace(**vars(fake_settings.engine_config), concurrency=2)
+    texts = ["a", "b", "c", "d", "e", "f", "g", "h"]
+
+    with pytest.raises(TranslateError) as exc_info:
+        translate_texts(texts, "en", "zh-CN", engine_config=cfg)
+
+    assert exc_info.value.code == error_code
+    # 第 3/4 批（"e"/"g"）应在排队阶段被取消而不再发出请求
+    assert ["e", "f"] not in called_batches
+    assert ["g", "h"] not in called_batches
+    assert not any(t.name.startswith("translate-batch") for t in threading.enumerate())
+
+
+def test_translate_texts_concurrent_external_cancellation_wins_and_cleans_threads(
+    fake_settings, monkeypatch
+):
+    import threading
+    import time
+    from src.plugin_system import PluginCancelled
+
+    cancel_flag = threading.Event()
+    batch_started = threading.Event()
+    called_batches = []
+    lock = threading.Lock()
+
+    def cancel_check():
+        if cancel_flag.is_set():
+            raise PluginCancelled("user cancelled")
+
+    def fake_call(messages, **kwargs):
+        items = re.findall(r"^\d+\.\s*(.*)$", messages[-1]["content"], re.M)
+        with lock:
+            called_batches.append(items)
+        if items[0] == "a":
+            batch_started.set()
+            raise TranslateError("transient 503", code="upstream_error")
+        if items[0] == "c":
+            batch_started.wait(timeout=2.0)
+            cancel_flag.set()
+            raise TranslateError("concurrent 401", code="unauthorized")
+        return json.dumps([f"T-{x}" for x in items])
+
+    monkeypatch.setattr(translator, "_call_deepseek", fake_call)
+    real_sleep = time.sleep
+    monkeypatch.setattr(translator.time, "sleep", lambda _s: real_sleep(0.01))
+
+    cfg = SimpleNamespace(**vars(fake_settings.engine_config), concurrency=2)
+    with pytest.raises(PluginCancelled, match="user cancelled"):
+        translate_texts(
+            ["a", "b", "c", "d", "e", "f"],
+            "en",
+            "zh-CN",
+            engine_config=cfg,
+            cancel_check=cancel_check,
+        )
+
+    assert ["e", "f"] not in called_batches
+    assert not any(t.name.startswith("translate-batch") for t in threading.enumerate())
+
+
+def test_translate_texts_concurrent_single_item_error_preserves_global_line_number(
+    fake_settings, monkeypatch
+):
+    def fake_call(messages, **kwargs):
+        items = re.findall(r"^\d+\.\s*(.*)$", messages[-1]["content"], re.M)
+        if items == ["c"]:
+            raise TranslateError("bad json", code="invalid_response")
+        return json.dumps([f"T-{x}" for x in items])
+
+    monkeypatch.setattr(translator, "_call_deepseek", fake_call)
+    cfg = SimpleNamespace(**vars(fake_settings.engine_config), concurrency=2)
+    with pytest.raises(TranslateError) as exc_info:
+        translate_texts(["a", "b", "c"], "en", "zh-CN", engine_config=cfg)
+    assert exc_info.value.code == "invalid_response"
+    assert "第 3 条字幕翻译失败" in str(exc_info.value)

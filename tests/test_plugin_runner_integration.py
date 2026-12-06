@@ -222,6 +222,64 @@ def test_v2_snapshot_materializes_missing_plan_from_frozen_routes(stores, monkey
     }
 
 
+def test_null_plan_forwards_snapshot_concurrency_to_plugin_plan(stores, monkeypatch):
+    task_store, _engine_store, _engine = stores
+    provider = get_config_provider()
+
+    def save_llm(config):
+        config["models"]["llm"] = {
+            "enabled": True,
+            "provider": "deepseek",
+            "model": "model-A",
+            "baseUrl": "https://model-a.example/v1",
+            "apiKey": "key-at-create",
+            "_runtimeManaged": True,
+            "models": [{
+                "id": "card-a", "name": "Model A", "provider": "deepseek",
+                "model": "model-A", "baseUrl": "https://model-a.example/v1",
+                "enabled": True, "isCurrent": True, "apiKey": "key-at-create",
+            }],
+        }
+
+    provider.mutate(save_llm)
+    created_config = provider.read()
+    runtime_snapshot = {
+        "schemaVersion": 2,
+        "configRevision": created_config.revision,
+        "business": runner.settings.capture_business_snapshot(config_snapshot=created_config),
+        "engine": {
+            "source": "unified_llm",
+            "id": "deepseek",
+            "cardId": "card-a",
+            "provider": "deepseek",
+            "model": "model-A",
+            "baseUrl": "https://model-a.example/v1",
+            "params": {"temperature": 0.3, "maxTokens": 4096, "timeout": 120, "concurrency": 4},
+        },
+        "whisper": {
+            "source": "request", "cardId": None, "provider": "local", "model": "local:tiny",
+        },
+        "tts": {
+            "enabled": False, "source": "request", "cardId": None, "provider": "",
+            "model": "", "voice": "auto", "speed": 1.0, "format": "wav",
+        },
+    }
+    record = task_store.create(
+        url="https://video.example/watch?v=v2-concurrency-plan",
+        source_lang="en", target_lang="zh-CN", mode="mono", burn="soft",
+        model="local:tiny", engine="deepseek", plugin_plan_json=None,
+        runtime_config_json=json.dumps(runtime_snapshot),
+    )
+
+    captured = {}
+
+    def inspect(_params, kwargs):
+        captured["concurrency"] = kwargs["plugin_plan"]["slots"]["translate"]["config"].get("concurrency")
+
+    _run_with_capture(monkeypatch, record.id, inspect)
+    assert captured["concurrency"] == 4
+
+
 def test_null_snapshot_with_existing_plan_keeps_engine_key_source_on_retry(stores, monkeypatch):
     task_store, _engine_store, engine = stores
     record, _ = _create_url_task(task_store, _engine_store, engine.id)

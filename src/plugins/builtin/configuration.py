@@ -53,6 +53,7 @@ _TRANSLATE = {
     "batch_size": _integer("翻译批量", 1, 200, 20),
     "local_batch_size": _integer("本地翻译批量", 1, 200, 8),
     "timeout_seconds": _integer("超时（秒）", default=60),
+    "concurrency": _integer("并发数", 1, 256, 1),
 }
 _TTS = {
     "voice": _string("音色"), "target_lang": _string("目标语言"),
