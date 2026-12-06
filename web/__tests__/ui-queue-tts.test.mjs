@@ -490,5 +490,36 @@ test("live preview unlocks dubbed track in-place when ttsStatus changes to SUCCE
   dubbedAfter.parentNode.listeners.get("click")[0]({ target: dubbedAfter });
   assert.ok(previewStageEl.querySelector('[data-track="dubbed"]').classList.contains("is-active"));
 
+  // 当配音状态在预览页内退化为 FAILED（如重烧重置后失败）时，自动回退到带字幕轨道并禁用 dubbed
+  globalThis.fetch = async () => jsonResponse([
+    baseTask({
+      id: "task_live_pv",
+      status: "SUCCESS",
+      progress: 100,
+      ttsStatus: "FAILED",
+      ttsError: "重烧后配音失效",
+    }),
+  ]);
+  await loadTasks();
+
+  const dubbedFailed = previewStageEl.querySelector('[data-track="dubbed"]');
+  assert.equal(dubbedFailed.disabled, true);
+  assert.equal(dubbedFailed.title, "重烧后配音失效");
+  assert.ok(previewStageEl.querySelector('[data-track="subtitled"]').classList.contains("is-active"));
+
+  // 未开启 ttsEnabled 时即使存在残留 ttsStatus=SUCCESS 也不显示配音下载按钮
+  setView("tasks");
+  globalThis.fetch = async () => jsonResponse([
+    baseTask({
+      id: "task_tts_disabled",
+      ttsEnabled: false,
+      ttsStatus: "SUCCESS",
+      status: "SUCCESS",
+      progress: 100,
+    }),
+  ]);
+  await loadTasks();
+  assert.ok(!rowActionLabels(listEl.children[0]).includes("下载配音视频"));
+
   stopAll();
 });

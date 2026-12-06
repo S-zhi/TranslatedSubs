@@ -9,6 +9,7 @@ import { toast } from "./toast.js";
 
 let stageEl, listEl;
 let lastStageId = undefined;
+let lastStageTask = null;
 let selectedTrack = "subtitled";
 const VIDEO_AVAILABILITY_TIMEOUT_MS = 5000;
 export const VIDEO_MISSING_TITLE = "视频找不到了";
@@ -43,6 +44,9 @@ export async function checkVideoAvailability(
 export function initPreview() {
   stageEl = $("#previewStage");
   listEl = $("#previewList");
+  lastStageId = undefined;
+  lastStageTask = null;
+  selectedTrack = "subtitled";
   subscribe(renderPreview);
 }
 
@@ -103,7 +107,7 @@ function applyDubbedTrackState(dubbedTrack, task) {
 
 function syncStageDubbedTrack(sel) {
   if (!stageEl) return;
-  stageEl._currentTask = sel;
+  lastStageTask = sel;
   const dubbedTrack = stageEl.querySelector?.('[data-track="dubbed"]');
   if (!dubbedTrack) return;
   applyDubbedTrackState(dubbedTrack, sel);
@@ -116,16 +120,17 @@ function renderStage(sel) {
   stageEl.replaceChildren();
 
   if (!sel) {
-    stageEl._currentTask = null;
+    lastStageTask = null;
     stageEl.append(stageEmpty("ph-monitor-play", "选择一个成品", "从右侧已完成列表挑一个开始播放。"));
     return;
   }
   if (USE_MOCK) {
+    lastStageTask = null;
     stageEl.append(stageEmpty("ph-flask", "示例模式", "当前为前端示例数据，没有真实视频可播放。"));
     return;
   }
 
-  stageEl._currentTask = sel;
+  lastStageTask = sel;
   const hasSubtitledVideo = sel.needSubtitle !== false;
   if (selectedTrack === "dubbed" && sel.ttsStatus !== "SUCCESS") {
     selectedTrack = hasSubtitledVideo ? "subtitled" : "source";
@@ -152,7 +157,7 @@ function renderStage(sel) {
   applyDubbedTrackState(dubbedTrack, sel);
   tracks.append(sourceTrack, subtitledTrack, dubbedTrack);
   tracks.addEventListener("click", (event) => {
-    const current = stageEl._currentTask || sel;
+    const current = lastStageTask || sel;
     const next = event.target.closest("[data-track]")?.dataset.track;
     if (!next || next === track || (next === "subtitled" && !hasSubtitledVideo) || (next === "dubbed" && current.ttsStatus !== "SUCCESS")) return;
     selectedTrack = next;

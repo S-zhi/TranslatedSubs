@@ -2247,6 +2247,37 @@ def test_sse_stream_pushes_when_tts_status_changes_at_same_progress(client, monk
         ("SUCCESS", 100, "FAILED", "合成超时"),
     ]
 
+    cid_ok = client.post("/api/tasks", json=_payload(ttsEnabled=True)).json()["id"]
+    client._store.update(cid_ok, status="DUBBING", progress=99, tts_status="RUNNING")
+    step_ok = 0
+
+    def fake_sleep_ok(sec):
+        nonlocal step_ok
+        step_ok += 1
+        if step_ok == 1:
+            client._store.update(cid_ok, status="DUBBING", progress=99, tts_status="SUCCESS")
+        elif step_ok >= 2:
+            client._store.update(cid_ok, status="SUCCESS", progress=100, tts_status="SUCCESS")
+
+    monkeypatch.setattr(time, "sleep", fake_sleep_ok)
+
+    with client.stream("GET", f"/api/tasks/{cid_ok}/stream") as res_ok:
+        lines_ok = [line for line in res_ok.iter_lines() if line]
+
+    assert res_ok.status_code == 200
+    assert "event: end" in lines_ok
+    payloads_ok = [
+        json.loads(line.removeprefix("data: "))
+        for line in lines_ok
+        if line.startswith("data: ")
+    ]
+    assert [(p["status"], p["progress"], p["ttsStatus"]) for p in payloads_ok] == [
+        ("DUBBING", 99, "RUNNING"),
+        ("DUBBING", 99, "SUCCESS"),
+        ("SUCCESS", 100, "SUCCESS"),
+    ]
+    assert payloads_ok[-1]["outputs"]["dubbedVideo"] == f"/api/tasks/{cid_ok}/dubbed"
+
 
 def test_create_task_duplicate_url_returns_existing_task_id(client):
     first = client.post("/api/tasks", json=_payload())

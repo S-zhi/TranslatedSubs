@@ -110,16 +110,16 @@ function ttsMetaText(t) {
 
 function metaSignature(t) {
   if (t.needSubtitle === false) return "no-sub";
-  return [
+  return JSON.stringify([
     t.sourceLang || "",
     t.targetLang || "",
     t.mode || "",
     t.burn || "",
-    t.ttsEnabled ? "1" : "0",
+    Boolean(t.ttsEnabled),
     t.ttsStatus || "",
     t.ttsError || "",
     t.model || "",
-  ].join("|");
+  ]);
 }
 
 function syncMeta(row, t) {
@@ -294,7 +294,9 @@ function buildActions(t, cat) {
       }),
       iconBtn("ph-folder-open", "打开文件夹", "", () => openFolder(t)),
       iconBtn("ph-download-simple", "下载视频", "", () => download(t, "video")),
-      ...(t.ttsStatus === "SUCCESS" ? [iconBtn("ph-speaker-high", "下载配音视频", "", () => download(t, "dubbed"))] : []),
+      ...(t.ttsEnabled && t.ttsStatus === "SUCCESS"
+        ? [iconBtn("ph-speaker-high", "下载配音视频", "", () => download(t, "dubbed"))]
+        : []),
       iconBtn("ph-closed-captioning", "下载字幕", "", () => download(t, "subtitle")),
       iconBtn("ph-trash", "删除", "iconbtn--danger", () => remove(t)),
     ];
@@ -325,7 +327,13 @@ function iconBtn(icon, label, extra, onClick) {
 
 function download(t, kind) {
   if (USE_MOCK) {
-    toast(kind === "video" ? "示例模式：成品下载占位" : "示例模式：字幕下载占位");
+    toast(
+      kind === "video"
+        ? "示例模式：成品下载占位"
+        : kind === "dubbed"
+          ? "示例模式：配音视频下载占位"
+          : "示例模式：字幕下载占位",
+    );
     return;
   }
   window.open(Api.downloadUrl(t.id, kind), "_blank");
