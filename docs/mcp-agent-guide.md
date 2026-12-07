@@ -15,11 +15,12 @@ check_subtitle_setup
         ↓ setup 就绪
 probe_video（可选，但推荐）
         ↓ URL 可解析
-start_subtitle_pipeline
+start_subtitle_pipeline（可选 engine / quality）
         ↓ 得到 task_id
-get_task_status（轮询）
-        ↓ status=SUCCESS
-get_task_artifacts
+get_task_status（轮询；运行/排队中可按需 cancel_task）
+        ↓ 字幕已生成 / status=SUCCESS
+get_task_subtitles（按 locale 与 offset/limit 分页读取字幕正文）
+get_task_artifacts（仅 status=SUCCESS，获取视频与字幕下载地址）
 ```
 
 调用 `start_subtitle_pipeline` 后，任务在后台执行。保存返回的 `task_id`，根据 `status` 和 `progress` 轮询，
@@ -53,21 +54,24 @@ Agent 不得：
 - `mode=mono`：单语字幕；
 - `burn=hard`：将字幕烧录进视频，需要 FFmpeg 的 libass；
 - `model=local:tiny`：使用本地 faster-whisper tiny 语音识别模型；
-- `need_subtitle=true`：执行识别和翻译。
+- `need_subtitle=true`：执行识别和翻译；
+- `engine=null`（可选）：显式指定翻译引擎 ID；留空时英译中默认优先本地引擎，非英译中优先自动选用 `capabilities.default_multilingual_translation_engine`（已就绪的云端引擎或统一托管 LLM）；
+- `quality=null`（可选）：视频下载画质，支持 `best`、`1080p`、`720p`、`480p`、`360p`、`audio_only` 或 `<height>p`，留空时由业务服务决定默认画质。
 
-默认翻译引擎优先使用本地 CPU 英译中；若未安装本地模型但用户已在设置中配置并验证通过云端翻译引擎或统一托管 LLM（`check_subtitle_setup` 返回 `initialized=true` 且提供 `capabilities.default_translation_engine`），`start_subtitle_pipeline` 会自动使用该就绪引擎。若两者均未就绪，不要静默切换或猜测密钥，先提示用户安装 `uv sync --extra local-translation` 并在 Web 设置中下载本地模型，或配置并检测通过云端翻译引擎。
+默认翻译引擎在英译中场景下优先使用本地 CPU 引擎；处理日语、西语、中译英等非英译中语言对且未显式传 `engine` 时，若已配置并验证通过云端翻译引擎或统一托管 LLM（`capabilities.default_multilingual_translation_engine` 非空），`start_subtitle_pipeline` 会自动切换至该多语种引擎。若未安装本地模型但已配置可用云端引擎或统一托管 LLM（`capabilities.default_translation_engine` 非空），同样会自动使用就绪引擎。若两者均未就绪，不要静默切换或猜测密钥，先提示用户安装 `uv sync --extra local-translation` 并在 Web 设置中下载本地模型，或配置并检测通过云端翻译引擎。
 
 用户没有明确指定时使用这些默认值。用户明确指定 `burn=hard` 时，不要在硬字幕不可用时悄悄改成 soft，应先说明并请求确认。
 
 ## 任务状态处理
 
-常见状态包括：`PENDING`、`DOWNLOADING`、`EXTRACTING`、`TRANSCRIBING`、`TRANSLATING`、`BURNING`、`SUCCESS`、`FAILED`。
+常见状态包括：`PENDING`、`DOWNLOADING`、`EXTRACTING`、`TRANSCRIBING`、`TRANSLATING`、`BURNING`、`SUCCESS`、`FAILED`、`CANCELLED`。
 
-- `PENDING` 到 `BURNING`：继续间隔轮询 `get_task_status`，可向用户报告当前阶段和进度；
-- `SUCCESS`：调用 `get_task_artifacts`，再把返回的下载地址和文件类型交给用户；
+- `PENDING` 到 `BURNING`：继续间隔轮询 `get_task_status`，可向用户报告当前阶段和进度；如需中止可调用 `cancel_task`；
+- `SUCCESS`：可调用 `get_task_subtitles`（按 `locale=original|translated` 与 `offset`/`limit` 分页读取，默认 `limit=50`，上限 `200`，根据 `has_more` 决定是否继续翻页）阅读字幕正文，并调用 `get_task_artifacts` 把下载地址和文件类型交给用户；
 - `FAILED`：展示错误信息，只有用户确认后才调用 `retry_task`；
+- `CANCELLED`：任务已取消，无需继续轮询或重复取消；
 - `RESOURCE_MISSING`：产物已经不存在，提示用户重新运行任务；
-- `TASK_NOT_READY`：不要把结果当作可下载产物，继续等待或先确认任务状态。
+- `TASK_NOT_READY`：不要把结果当作可下载产物或可用字幕；读取字幕时可检查返回的 `has_original`/`has_translated` 决定改查另一语种或继续等待，取消任务时说明任务已处于终态或正在保存字幕/重烧。
 - `TASK_ALREADY_RUNNING`：同一 URL 已有近 10 分钟内的运行中任务；复用返回的 `task_id` 调用 `get_task_status`，不要再次创建。
 
 ## 常见错误与下一步
@@ -82,4 +86,6 @@ Agent 不得：
 | `HARD_BURN_UNAVAILABLE` | 询问是否改用 `burn=soft`，或提示安装带 libass 的 FFmpeg。 |
 | `BUSINESS_UNAVAILABLE` | 提示用户启动业务 FastAPI，并重新检查 setup。 |
 | `TASK_NOT_FOUND` | 确认 task_id 是否正确，必要时用 `list_tasks` 查找。 |
+| `UNSUPPORTED_TRANSLATION_LANGUAGE` | 当前引擎不支持所选语言对；改传支持多语种的云端引擎 `engine` 或引导用户配置云端翻译引擎/统一托管 LLM。 |
+| `ENGINE_NOT_FOUND` / `ENGINE_DISABLED` | 指定的 `engine` 不存在或已停用；确认引擎 ID 或省略 `engine` 使用自动选择。 |
 | `RESOURCE_MISSING` | 提示用户重新运行任务。 |

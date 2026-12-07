@@ -14,13 +14,17 @@ def test_server_publishes_agent_instructions_and_tool_descriptions():
     assert mcp.description
     assert "check_subtitle_setup" in mcp.instructions
     assert "get_task_artifacts" in mcp.instructions
+    assert "get_task_subtitles" in mcp.instructions
+    assert "cancel_task" in mcp.instructions
     assert set(tools_by_name) == {
         "check_subtitle_setup",
         "probe_video",
         "start_subtitle_pipeline",
         "get_task_status",
         "get_task_artifacts",
+        "get_task_subtitles",
         "list_tasks",
+        "cancel_task",
         "retry_task",
     }
     assert all(tool.description for tool in tools)
@@ -38,11 +42,24 @@ def test_tool_schema_contains_parameter_descriptions_and_constraints():
     assert start_schema["properties"]["mode"]["enum"] == ["mono", "bilingual"]
     assert start_schema["properties"]["burn"]["enum"] == ["hard", "soft"]
     assert start_schema["properties"]["need_subtitle"]["description"]
+    assert start_schema["properties"]["engine"]["description"]
+    assert start_schema["properties"]["quality"]["description"]
     assert tools["list_tasks"].input_schema["properties"]["limit"]["minimum"] == 1
     assert tools["list_tasks"].input_schema["properties"]["limit"]["maximum"] == 200
     assert "offset" in tools["list_tasks"].input_schema["properties"]
     assert "before_id" in tools["list_tasks"].input_schema["properties"]
     assert "after_id" in tools["list_tasks"].input_schema["properties"]
+
+    subtitles_props = tools["get_task_subtitles"].input_schema["properties"]
+    assert subtitles_props["task_id"]["minLength"] == 1
+    assert subtitles_props["locale"]["enum"] == ["original", "translated"]
+    assert subtitles_props["locale"]["default"] == "translated"
+    assert subtitles_props["offset"]["minimum"] == 0
+    assert subtitles_props["limit"]["minimum"] == 1
+    assert subtitles_props["limit"]["maximum"] == 200
+
+    cancel_props = tools["cancel_task"].input_schema["properties"]
+    assert cancel_props["task_id"]["minLength"] == 1
 
 
 def test_agent_guide_is_discoverable_as_mcp_resource():

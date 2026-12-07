@@ -155,8 +155,15 @@ class BusinessApiClient:
                         status_code=response.status_code,
                         task_id=task_id,
                     )
-            message = str(detail or "业务服务返回错误")[:500]
-            if response.status_code == 404:
+            structured_code = ""
+            structured_message = ""
+            if isinstance(detail, dict):
+                structured_code = str(detail.get("code") or "").strip()
+                structured_message = str(detail.get("message") or "").strip()
+            message = (structured_message or str(detail or "业务服务返回错误"))[:500]
+            if structured_code:
+                code = structured_code
+            elif response.status_code == 404:
                 code = "TASK_NOT_FOUND" if "/tasks/" in path else "BUSINESS_NOT_FOUND"
             elif response.status_code == 409:
                 code = "TASK_NOT_READY"
@@ -199,6 +206,14 @@ class BusinessApiClient:
 
     async def get_task(self, task_id: str) -> dict[str, Any]:
         data = await self._request("GET", f"/api/tasks/{task_id}")
+        return data if isinstance(data, dict) else {}
+
+    async def get_task_subtitles(self, task_id: str) -> dict[str, Any]:
+        data = await self._request("GET", f"/api/tasks/{task_id}/subtitles")
+        return data if isinstance(data, dict) else {}
+
+    async def cancel_task(self, task_id: str) -> dict[str, Any]:
+        data = await self._request("POST", f"/api/tasks/{task_id}/cancel")
         return data if isinstance(data, dict) else {}
 
     async def retry_task(self, task_id: str) -> dict[str, Any]:
