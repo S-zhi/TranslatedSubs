@@ -588,6 +588,17 @@ def execute_cleanup(
     probes: ProbeStore,
 ) -> CleanupResponse:
     """核心清理逻辑，可由 API 端点或保留策略调度器复用。"""
+    from src.service.retention_scheduler import cleanup_lock
+
+    with cleanup_lock():
+        return _execute_cleanup_unlocked(body, store, probes)
+
+
+def _execute_cleanup_unlocked(
+    body: CleanupPreviewRequest,
+    store: TaskStore,
+    probes: ProbeStore,
+) -> CleanupResponse:
     candidates, skipped, artifacts_by_task = _collect_targets(store, body)
     skipped_storage = [
         _build_task_storage(r, _scan_artifacts(r.id), skipped=True) for r in skipped
@@ -700,7 +711,10 @@ def cleanup(
       1. RUNNING 状态任务一律跳过，并在响应中返回；
       2. 真正落盘前再次校验当前状态（防止预览后到执行之间状态变化）。
     """
-    return execute_cleanup(body, store, probes)
+    from src.service.retention_scheduler import cleanup_lock
+
+    with cleanup_lock():
+        return execute_cleanup(body, store, probes)
 
 
 @router.get("/retention", response_model=RetentionOut, dependencies=[Depends(require_api_token)])
