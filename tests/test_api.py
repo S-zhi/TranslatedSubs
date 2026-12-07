@@ -2208,3 +2208,55 @@ def test_unknown_static_path_returns_404(client):
     """未注册为 SPA 路由且不存在于 web/ 的路径应返回 404。"""
     r = client.get("/nonexistent-spa-route")
     assert r.status_code == 404
+
+
+def test_openapi_version_matches_api_version(client):
+    """默认 app 的 OpenAPI info.version 应与 _api_version() 一致。"""
+    import importlib
+
+    app_module = importlib.import_module("src.handler.app")
+    r = client.get("/openapi.json")
+    assert r.status_code == 200
+    assert r.json()["info"]["version"] == app_module._api_version()
+
+
+def test_openapi_version_reads_installed_package_metadata(monkeypatch):
+    """已安装包元数据存在时，create_app 的 OpenAPI info.version 应与包版本一致。"""
+    import importlib
+
+    app_module = importlib.import_module("src.handler.app")
+    queried: list[str] = []
+
+    def _fake_version(pkg: str) -> str:
+        queried.append(pkg)
+        return "1.0.2"
+
+    monkeypatch.setattr(app_module, "version", _fake_version)
+    assert app_module._api_version() == "1.0.2"
+
+    fresh_app = app_module.create_app()
+    assert fresh_app.version == "1.0.2"
+    r = TestClient(fresh_app).get("/openapi.json")
+    assert r.status_code == 200
+    assert r.json()["info"]["version"] == "1.0.2"
+    assert queried == ["translatedsubs-backend", "translatedsubs-backend"]
+
+
+def test_openapi_version_falls_back_when_package_metadata_missing(monkeypatch):
+    """无包元数据环境下 _api_version 与 create_app 应安全回退为 0.1.0 而不抛异常。"""
+    import importlib
+    from importlib.metadata import PackageNotFoundError
+
+    app_module = importlib.import_module("src.handler.app")
+
+    def _raise_missing(_pkg: str) -> str:
+        raise PackageNotFoundError("translatedsubs-backend")
+
+    monkeypatch.setattr(app_module, "version", _raise_missing)
+    assert app_module._api_version() == "0.1.0"
+
+    fallback_app = app_module.create_app()
+    assert fallback_app.version == "0.1.0"
+    r = TestClient(fallback_app).get("/openapi.json")
+    assert r.status_code == 200
+    assert r.json()["info"]["version"] == "0.1.0"

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+from importlib.metadata import PackageNotFoundError, version
 import logging
 import os
 from pathlib import Path
@@ -101,8 +102,15 @@ _WEB_DIR = resolve_web_dir()
 
 
 
+def _api_version() -> str:
+    try:
+        return version("translatedsubs-backend")
+    except PackageNotFoundError:
+        return "0.1.0"
+
+
 def create_app(debug: bool | None = None) -> FastAPI:
-    app = FastAPI(title="TranslatedSubs API", version="0.1.0")
+    app = FastAPI(title="TranslatedSubs API", version=_api_version())
     desktop_mode = os.environ.get("SUBTRANS_DESKTOP") == "1"
     if desktop_mode:
         from src.desktop.api import create_desktop_router, require_desktop_session
