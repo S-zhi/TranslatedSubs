@@ -16,11 +16,21 @@ from .config import settings
 # 流水线各阶段的标准产物文件名（stem，不含扩展名的固定基名）
 SOURCE_VIDEO_STEM = "source"      # 下载的原始视频 source.mp4
 AUDIO_FILENAME = "audio.wav"      # 提取的音频
+AUDIO_ARTIFACT_NAMES = (
+    AUDIO_FILENAME,
+    "tts_source.wav",
+    "vocal.wav",
+    "vocal_stem.wav",
+    "background.wav",
+    "dubbed.wav",
+    "dubbed_mix.wav",
+)
 ORIGINAL_SRT = "original.srt"     # 识别出的原文字幕
 TRANSLATED_SRT = "translated.srt"  # 翻译后的字幕
 OUTPUT_VIDEO = "output.mp4"       # 旧版烧录成品（仅用于读取兼容）
 OUTPUT_VIDEO_HARD = "output_hard.mp4"
 OUTPUT_VIDEO_SOFT = "output_soft.mp4"
+OUTPUT_VIDEO_DUBBED = "output_dubbed.mp4"
 OUTPUT_VIDEO_NAMES = (OUTPUT_VIDEO_HARD, OUTPUT_VIDEO_SOFT, OUTPUT_VIDEO)
 
 

@@ -14,9 +14,25 @@ const VIDEO_AVAILABILITY_TIMEOUT_MS = 5000;
 export const VIDEO_MISSING_TITLE = "视频找不到了";
 
 export function isVideoKnownMissing(task, videoKind) {
+  if (videoKind === "dubbed") {
+    return task?.ttsStatus === "MISSING" || task?.resourceStatus === "MISSING";
+  }
   return task?.resourceStatus === "MISSING" && (
     videoKind === "video" || task.needSubtitle === false
   );
+}
+
+export function dubbedTrackState(task) {
+  if (task?.ttsStatus === "SUCCESS") {
+    return { disabled: false, title: "" };
+  }
+  if (task?.ttsStatus === "MISSING") {
+    return { disabled: true, title: "配音视频已清理或不可用" };
+  }
+  if (task?.ttsStatus === "FAILED") {
+    return { disabled: true, title: task.ttsError || "配音生成失败" };
+  }
+  return { disabled: true, title: "配音尚未生成" };
 }
 
 export async function checkVideoAvailability(
@@ -52,10 +68,10 @@ function renderPreview() {
   renderList(completed);
 
   const sel = completed.find((t) => t.id === state.previewId) || completed[0] || null;
-  const selId = sel ? sel.id : null;
-  if (selId !== lastStageId) {
+  const selKey = sel ? `${sel.id}:${sel.ttsStatus || ""}:${sel.resourceStatus || ""}` : null;
+  if (selKey !== lastStageId) {
     renderStage(sel);
-    lastStageId = selId;
+    lastStageId = selKey;
   }
 }
 
@@ -123,9 +139,10 @@ function renderStage(sel) {
     subtitledTrack.disabled = true;
     subtitledTrack.title = "该任务未生成字幕成品";
   }
-  if (sel.ttsStatus !== "SUCCESS") {
+  const dubbedState = dubbedTrackState(sel);
+  if (dubbedState.disabled) {
     dubbedTrack.disabled = true;
-    dubbedTrack.title = sel.ttsStatus === "FAILED" ? (sel.ttsError || "配音生成失败") : "配音尚未生成";
+    dubbedTrack.title = dubbedState.title;
   }
   tracks.append(sourceTrack, subtitledTrack, dubbedTrack);
   tracks.addEventListener("click", (event) => {

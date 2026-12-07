@@ -14,11 +14,13 @@ from src.config import (
     ArtifactStore,
     AUDIO_FILENAME,
     OUTPUT_VIDEO,
+    OUTPUT_VIDEO_DUBBED,
     OUTPUT_VIDEO_NAMES,
     output_video_filename,
     SOURCE_VIDEO_STEM,
     TRANSLATED_SRT,
     ORIGINAL_SRT,
+    artifact_name,
     artifact_store,
     task_dir,
 )
@@ -398,6 +400,26 @@ class AssetResolver:
         if unreadable is not None:
             return ResourceState.UNREADABLE, unreadable, f"成品视频文件损坏或不可读: {unreadable.name}"
         return ResourceState.DELETED, None, "成品视频文件缺失，资源已删除"
+
+    @classmethod
+    def resolve_dubbed_video(
+        cls, task_id: str, filename: Optional[str] = None,
+    ) -> Tuple[ResourceState, Optional[Path], str]:
+        """解析配音成品视频，默认 output_dubbed.mp4。"""
+        d = task_dir(task_id)
+        target_name = OUTPUT_VIDEO_DUBBED
+        if filename:
+            try:
+                target_name = artifact_name(filename)
+            except ValueError:
+                return ResourceState.DELETED, None, "配音视频路径无效，资源已删除"
+        p = d / target_name
+        state = cls.check_file_state(p)
+        if state == ResourceState.DELETED:
+            return ResourceState.DELETED, None, "配音视频文件缺失，资源已删除"
+        if state == ResourceState.UNREADABLE:
+            return ResourceState.UNREADABLE, p, f"配音视频文件损坏或不可读: {target_name}"
+        return ResourceState.AVAILABLE, p, ""
 
     @classmethod
     def require_source(cls, task_id: str) -> Path:

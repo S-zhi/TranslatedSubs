@@ -102,13 +102,35 @@ def scan_missing_terminal(
 
     downgraded: list[str] = []
     for record in records:
-        if record.status != "SUCCESS" or record.resource_status == RESOURCE_STATUS_MISSING:
+        if record.status != "SUCCESS":
+            continue
+
+        dubbed_missing = False
+        if getattr(record, "tts_status", "") == "SUCCESS":
+            dubbed_state = asset_resolver.resolve_dubbed_video(
+                record.id, getattr(record, "output_dubbed_video", None)
+            )[0]
+            dubbed_missing = dubbed_state != ResourceState.AVAILABLE
+
+        if record.resource_status == RESOURCE_STATUS_MISSING:
+            if dubbed_missing:
+                store.update(
+                    record.id,
+                    output_dubbed_video=None,
+                    tts_status=RESOURCE_STATUS_MISSING,
+                )
             continue
 
         if record.need_subtitle:
             output_state = asset_resolver.resolve_output_video(record.id)[0]
             subtitle_state = asset_resolver.resolve_translated_srt(record.id)[0]
             if output_state == ResourceState.AVAILABLE and subtitle_state == ResourceState.AVAILABLE:
+                if dubbed_missing:
+                    store.update(
+                        record.id,
+                        output_dubbed_video=None,
+                        tts_status=RESOURCE_STATUS_MISSING,
+                    )
                 continue
             unreadable = (
                 output_state == ResourceState.UNREADABLE
@@ -117,6 +139,12 @@ def scan_missing_terminal(
         else:
             source_state = asset_resolver.resolve_source(record.id)[0]
             if source_state == ResourceState.AVAILABLE:
+                if dubbed_missing:
+                    store.update(
+                        record.id,
+                        output_dubbed_video=None,
+                        tts_status=RESOURCE_STATUS_MISSING,
+                    )
                 continue
             unreadable = source_state == ResourceState.UNREADABLE
 
@@ -137,14 +165,17 @@ def scan_missing_terminal(
         else:
             audit_reason = DOWNGRADE_REASON_UNKNOWN
 
-        store.update(
-            record.id,
-            resource_status=RESOURCE_STATUS_MISSING,
-            error=error_message,
-            downgrade_reason=audit_reason,
-            downgrade_errno=audit_errno,
-            downgraded_at=int(time.time() * 1000),
-        )
+        update_fields: dict[str, Any] = {
+            "resource_status": RESOURCE_STATUS_MISSING,
+            "error": error_message,
+            "downgrade_reason": audit_reason,
+            "downgrade_errno": audit_errno,
+            "downgraded_at": int(time.time() * 1000),
+        }
+        if dubbed_missing:
+            update_fields["output_dubbed_video"] = None
+            update_fields["tts_status"] = RESOURCE_STATUS_MISSING
+        store.update(record.id, **update_fields)
         downgraded.append(record.id)
     return downgraded
 
