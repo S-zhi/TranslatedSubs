@@ -128,3 +128,16 @@ test("validateRow flags invalid minutes/seconds and accepts valid HH:MM:SS times
   assert.equal(reversedRow.startInput.classList.contains("is-invalid"), false);
   assert.equal(reversedRow.endInput.classList.contains("is-invalid"), true);
 });
+
+test("validateRow rejects zero-duration rows where end equals start", () => {
+  for (const [start, end] of [
+    ["01:02:03.000", "01:02:03.000"],
+    ["0", "0"],
+    ["00:01.500", "1.5"],
+  ]) {
+    const equalRow = makeMockRow(start, end);
+    assert.equal(validateRow(equalRow), false);
+    assert.equal(equalRow.startInput.classList.contains("is-invalid"), false);
+    assert.equal(equalRow.endInput.classList.contains("is-invalid"), true);
+  }
+});

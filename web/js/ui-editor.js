@@ -308,7 +308,7 @@ export function validateRow(row) {
   const end = parseTime(endInput.value);
   const startOk = Number.isFinite(start) && start >= 0;
   const endOk = Number.isFinite(end) && end >= 0;
-  const orderOk = startOk && endOk && end >= start;
+  const orderOk = startOk && endOk && end > start;
   startInput.classList.toggle("is-invalid", !startOk);
   endInput.classList.toggle("is-invalid", !endOk || !orderOk);
   return startOk && endOk && orderOk;
