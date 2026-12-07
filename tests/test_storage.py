@@ -478,7 +478,9 @@ def test_retention_roundtrip(client):
 
     got = client.get("/api/storage/retention").json()
     assert got["days"] == 7
-    assert got["updatedAt"] == out["updatedAt"]
+    # PUT 会异步触发 _record_retention_run 回写 retention_last_run_at 并刷新 snapshot.updated_at，
+    # 单例 Store 复用后异步清理可能先于 GET 完成，故允许 updatedAt 单调不减。
+    assert got["updatedAt"] >= out["updatedAt"]
 
     # None 仍表示用户明确选择不限，而不是默认值。
     unlimited = client.put("/api/storage/retention", json={"days": None})
