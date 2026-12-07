@@ -2,6 +2,7 @@ import asyncio
 
 import pytest
 
+from src.mcp_server.business_client import BusinessApiError
 from src.mcp_server.tools import SubtitleMcpTools
 from src.store import DEFAULT_TRANSLATION_ENGINE_ID
 
@@ -51,6 +52,28 @@ class FakeBusinessApi:
 
     async def retry_task(self, task_id):
         return {"id": task_id, "status": "PENDING"}
+
+    async def get_task_subtitles(self, task_id):
+        return {
+            "taskId": task_id,
+            "title": "Demo Video",
+            "burn": "hard",
+            "hasOriginal": True,
+            "hasTranslated": True,
+            "original": [
+                {"index": 1, "start": 0.0, "end": 1.5, "text": "Hello"},
+                {"index": 2, "start": 1.5, "end": 3.0, "text": "World"},
+                {"index": 3, "start": 3.0, "end": 4.5, "text": "Bye"},
+            ],
+            "translated": [
+                {"index": 1, "start": 0.0, "end": 1.5, "text": "你好"},
+                {"index": 2, "start": 1.5, "end": 3.0, "text": "世界"},
+                {"index": 3, "start": 3.0, "end": 4.5, "text": "再见"},
+            ],
+        }
+
+    async def cancel_task(self, task_id):
+        return {"id": task_id, "status": "CANCELLED", "engine": "deepseek", "quality": "720p"}
 
     def absolute_url(self, path):
         return f"http://business.test/{path.lstrip('/')}"
@@ -227,3 +250,150 @@ def test_start_pipeline_works_with_real_build_readiness_on_cloud_only_setup(monk
 
     assert result["ok"] is True
     assert api.created_payload["engine"] == "cloud-anthropic"
+
+
+def test_start_pipeline_passes_explicit_engine_and_quality():
+    api = FakeBusinessApi()
+    tools = SubtitleMcpTools(api)
+
+    result = _run(
+        tools.start_subtitle_pipeline(
+            "https://example.test/video",
+            source_lang="ja",
+            target_lang="zh-CN",
+            engine="openai-main",
+            quality="720p",
+        )
+    )
+
+    assert result["ok"] is True
+    assert api.created_payload["engine"] == "openai-main"
+    assert api.created_payload["quality"] == "720p"
+
+    blank_quality = _run(
+        tools.start_subtitle_pipeline("https://example.test/video", quality="   ")
+    )
+    assert blank_quality["ok"] is False
+    assert blank_quality["error_code"] == "INVALID_ARGUMENT"
+
+
+def test_start_pipeline_auto_selects_multilingual_engine_for_non_en_zh():
+    class DualEngineApi(FakeBusinessApi):
+        async def readiness(self):
+            return {
+                "ok": True,
+                "capabilities": {
+                    "download": True,
+                    "full_pipeline": True,
+                    "hard_burn": True,
+                    "default_translation_engine": DEFAULT_TRANSLATION_ENGINE_ID,
+                    "default_multilingual_translation_engine": "deepseek",
+                },
+            }
+
+    api = DualEngineApi()
+    tools = SubtitleMcpTools(api)
+
+    ja_result = _run(
+        tools.start_subtitle_pipeline(
+            "https://example.test/ja-video",
+            source_lang="ja",
+            target_lang="zh-CN",
+        )
+    )
+    assert ja_result["ok"] is True
+    assert api.created_payload["engine"] == "deepseek"
+    assert "quality" not in api.created_payload
+
+    en_zh_result = _run(
+        tools.start_subtitle_pipeline(
+            "https://example.test/en-video",
+            source_lang="en",
+            target_lang="zh-CN",
+        )
+    )
+    assert en_zh_result["ok"] is True
+    assert api.created_payload["engine"] == DEFAULT_TRANSLATION_ENGINE_ID
+
+
+def test_get_task_subtitles_pagination_and_locale_switching():
+    tools = SubtitleMcpTools(FakeBusinessApi())
+
+    page1 = _run(tools.get_task_subtitles("task_1", locale="translated", offset=0, limit=2))
+    assert page1 == {
+        "ok": True,
+        "task_id": "task_1",
+        "title": "Demo Video",
+        "burn": "hard",
+        "locale": "translated",
+        "has_original": True,
+        "has_translated": True,
+        "total": 3,
+        "offset": 0,
+        "limit": 2,
+        "count": 2,
+        "has_more": True,
+        "entries": [
+            {"index": 1, "start": 0.0, "end": 1.5, "text": "你好"},
+            {"index": 2, "start": 1.5, "end": 3.0, "text": "世界"},
+        ],
+    }
+
+    page2 = _run(tools.get_task_subtitles("task_1", locale="original", offset=2, limit=2))
+    assert page2["ok"] is True
+    assert page2["locale"] == "original"
+    assert page2["count"] == 1
+    assert page2["has_more"] is False
+    assert page2["entries"] == [{"index": 3, "start": 3.0, "end": 4.5, "text": "Bye"}]
+
+
+def test_get_task_subtitles_handles_missing_locale_and_invalid_arguments():
+    class OriginalOnlyApi(FakeBusinessApi):
+        async def get_task_subtitles(self, task_id):
+            return {
+                "taskId": task_id,
+                "title": "Demo",
+                "burn": "soft",
+                "hasOriginal": True,
+                "hasTranslated": False,
+                "original": [{"index": 1, "start": 0.0, "end": 1.0, "text": "Hi"}],
+                "translated": [],
+            }
+
+    tools = SubtitleMcpTools(OriginalOnlyApi())
+
+    not_ready = _run(tools.get_task_subtitles("task_1", locale="translated"))
+    assert not_ready["ok"] is False
+    assert not_ready["error_code"] == "TASK_NOT_READY"
+    assert not_ready["has_original"] is True
+    assert not_ready["has_translated"] is False
+
+    assert _run(tools.get_task_subtitles("  "))["error_code"] == "INVALID_ARGUMENT"
+    assert _run(tools.get_task_subtitles("task_1", locale="fr"))["error_code"] == "INVALID_ARGUMENT"
+    assert _run(tools.get_task_subtitles("task_1", offset=-1))["error_code"] == "INVALID_ARGUMENT"
+    assert _run(tools.get_task_subtitles("task_1", limit=0))["error_code"] == "INVALID_ARGUMENT"
+    assert _run(tools.get_task_subtitles("task_1", limit=201))["error_code"] == "INVALID_ARGUMENT"
+
+
+def test_cancel_task_success_and_error_cases():
+    tools = SubtitleMcpTools(FakeBusinessApi())
+
+    res = _run(tools.cancel_task("task_1"))
+    assert res["ok"] is True
+    assert res["task_id"] == "task_1"
+    assert res["status"] == "CANCELLED"
+    assert res["engine"] == "deepseek"
+    assert res["quality"] == "720p"
+
+    blank_err = _run(tools.cancel_task("   "))
+    assert blank_err["ok"] is False
+    assert blank_err["error_code"] == "INVALID_ARGUMENT"
+
+    class TerminalCancelApi(FakeBusinessApi):
+        async def cancel_task(self, task_id):
+            raise BusinessApiError("TASK_NOT_READY", "任务非运行状态，无法取消", status_code=409)
+
+    conflict_res = _run(SubtitleMcpTools(TerminalCancelApi()).cancel_task("task_done"))
+    assert conflict_res["ok"] is False
+    assert conflict_res["error_code"] == "TASK_NOT_READY"
+    assert "无法取消" in conflict_res["message"]

@@ -24,14 +24,17 @@ SERVER_INSTRUCTIONS = """你是 TranslatedSubs 的字幕处理助手。
 3. 如果返回 error_code=NOT_INITIALIZED 或 agent_action=ask_user_to_configure，使用返回的 config_file 和 missing
    告诉用户在业务设置或 API 中完成配置。不要要求用户把 API Key 作为工具参数传入，
    不要输出或生成 API Key。
-4. setup 就绪后，可先调用 probe_video 验证 URL，再调用 start_subtitle_pipeline。
-5. start_subtitle_pipeline 成功只代表任务已入队；保存 task_id，并使用 get_task_status 轮询。
-6. 只有 get_task_status 返回 status=SUCCESS 时，才调用 get_task_artifacts。
+4. setup 就绪后，可先调用 probe_video 验证 URL，再调用 start_subtitle_pipeline；
+   可按需传入 engine（翻译引擎 ID）与 quality（画质，如 best/1080p/720p/480p/360p/audio_only）。
+5. start_subtitle_pipeline 成功只代表任务已入队；保存 task_id，并使用 get_task_status 轮询；
+   如需中止排队或运行中的任务，可调用 cancel_task。
+6. 任务生成字幕或完成后，可使用 get_task_subtitles 按 locale（original/translated）与 offset/limit 分页读取结构化字幕正文；
+   只有 get_task_status 返回 status=SUCCESS 时，才调用 get_task_artifacts 获取下载地址。
 7. status=FAILED 时先向用户说明错误；用户确认后才调用 retry_task，随后重新轮询。
 8. 如果 setup 提示 agent_action=use_soft_burn_or_install_libass，优先询问用户是否接受外挂字幕，
    或提示安装带 libass 的 FFmpeg；不要擅自改变用户明确指定的 burn=hard。
 
-默认参数是 source_lang=en、target_lang=zh-CN、mode=mono、burn=hard、model=local:tiny，优先使用本地 CPU 英译中（未安装本地模型时若已配置可用云端翻译引擎或统一托管 LLM，将自动使用就绪的默认路径）。
+默认参数是 source_lang=en、target_lang=zh-CN、mode=mono、burn=hard、model=local:tiny，英译中优先使用本地 CPU 引擎；处理非英译中语言对且未显式指定 engine 时，将优先自动选用就绪的多语种云端引擎或统一托管 LLM。
 MCP 只负责调用业务 API，不直接访问业务数据库、文件或底层下载/翻译实现。"""
 
 AGENT_GUIDE_PATH = Path(__file__).resolve().parents[2] / "docs" / "mcp-agent-guide.md"

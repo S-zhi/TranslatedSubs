@@ -463,3 +463,80 @@ def test_readiness_prefers_local_default_engine_when_both_local_and_cloud_ready(
 
     assert result["initialized"] is True
     assert result["capabilities"]["default_translation_engine"] == DEFAULT_TRANSLATION_ENGINE_ID
+    assert result["capabilities"]["default_multilingual_translation_engine"] == "deepseek"
+
+
+def test_readiness_multilingual_engine_is_none_when_only_local_ready(monkeypatch, tmp_path):
+    import src.handler.deps as deps
+    from src.store import DEFAULT_TRANSLATION_ENGINE_ID
+
+    monkeypatch.setattr(runtime_check, "settings", _settings(tmp_path))
+    local_rec = SimpleNamespace(id=DEFAULT_TRANSLATION_ENGINE_ID, api_type="local_ct2", enabled=1)
+    monkeypatch.setattr(
+        deps,
+        "get_translation_engine_store",
+        lambda: SimpleNamespace(get=lambda _: local_rec, list=lambda: [local_rec]),
+    )
+    monkeypatch.setattr(
+        runtime_check,
+        "get_translation_model_manager",
+        lambda: SimpleNamespace(is_ready=lambda: True, dependency_status=lambda: {"ready": True, "missing": []}),
+    )
+    monkeypatch.setattr(runtime_check.shutil, "which", lambda command: f"/usr/bin/{command}")
+    monkeypatch.setattr(runtime_check.importlib.util, "find_spec", lambda _: object())
+    monkeypatch.setattr(runtime_check, "has_subtitles_filter", lambda _: True)
+
+    result = runtime_check.build_readiness()
+
+    assert result["initialized"] is True
+    assert result["capabilities"]["default_translation_engine"] == DEFAULT_TRANSLATION_ENGINE_ID
+    assert result["capabilities"]["default_multilingual_translation_engine"] is None
+
+
+def test_readiness_multilingual_engine_uses_unified_llm_even_with_local_ready(monkeypatch, tmp_path):
+    import src.handler.deps as deps
+    from src.store import DEFAULT_TRANSLATION_ENGINE_ID
+    from src.store.model_settings_store import ModelSettingsStore
+
+    current = _settings(tmp_path)
+    monkeypatch.setattr(runtime_check, "settings", current)
+    ModelSettingsStore(current.db_path).update(
+        {
+            "llm": {
+                "provider": "openai",
+                "model": "gpt-4o-mini",
+                "apiKey": "sk-unified-test",
+                "enabled": True,
+                "models": [
+                    {
+                        "id": "card-openai",
+                        "provider": "openai",
+                        "model": "gpt-4o-mini",
+                        "apiKey": "sk-unified-test",
+                        "isCurrent": True,
+                        "enabled": True,
+                    }
+                ],
+            }
+        }
+    )
+    local_rec = SimpleNamespace(id=DEFAULT_TRANSLATION_ENGINE_ID, api_type="local_ct2", enabled=1)
+    monkeypatch.setattr(
+        deps,
+        "get_translation_engine_store",
+        lambda: SimpleNamespace(get=lambda _: local_rec, list=lambda: [local_rec]),
+    )
+    monkeypatch.setattr(
+        runtime_check,
+        "get_translation_model_manager",
+        lambda: SimpleNamespace(is_ready=lambda: True, dependency_status=lambda: {"ready": True, "missing": []}),
+    )
+    monkeypatch.setattr(runtime_check.shutil, "which", lambda command: f"/usr/bin/{command}")
+    monkeypatch.setattr(runtime_check.importlib.util, "find_spec", lambda _: object())
+    monkeypatch.setattr(runtime_check, "has_subtitles_filter", lambda _: True)
+
+    result = runtime_check.build_readiness()
+
+    assert result["initialized"] is True
+    assert result["capabilities"]["default_translation_engine"] == DEFAULT_TRANSLATION_ENGINE_ID
+    assert result["capabilities"]["default_multilingual_translation_engine"] == "deepseek"

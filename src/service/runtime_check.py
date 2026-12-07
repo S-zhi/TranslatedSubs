@@ -233,6 +233,13 @@ def build_readiness() -> dict[str, Any]:
         default_translation_engine = preferred_cloud_engine.id
     else:
         default_translation_engine = DEFAULT_TRANSLATION_ENGINE_ID
+
+    if unified_llm_ready:
+        default_multilingual_translation_engine: str | None = "deepseek"
+    elif preferred_cloud_engine is not None:
+        default_multilingual_translation_engine = preferred_cloud_engine.id
+    else:
+        default_multilingual_translation_engine = None
     ffmpeg_status = _check_binary(settings.ffmpeg_bin)
     ffprobe_status = _check_binary(settings.ffprobe_bin)
     yt_dlp_status = "available" if importlib.util.find_spec("yt_dlp") else "missing"
@@ -363,6 +370,7 @@ def build_readiness() -> dict[str, Any]:
             "hard_burn": hard_burn_ready,
             "soft_burn": full_pipeline_ready,
             "default_translation_engine": default_translation_engine,
+            "default_multilingual_translation_engine": default_multilingual_translation_engine,
             "max_concurrent_tasks": settings.pipeline_workers,
             "max_concurrent_downloads": getattr(
                 settings,
