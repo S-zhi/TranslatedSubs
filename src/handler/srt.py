@@ -14,25 +14,25 @@ router = APIRouter(prefix="/api/srt", tags=["srt"])
 LOCAL_VIDEO_LANGUAGES = ["en", "zh", "hi", "es", "ar", "fr", "pt", "ru", "de", "ko", "ja"]
 
 
-@router.get("/languages", response_model=list[str])
+@router.get("/languages", response_model=list[str], dependencies=[Depends(require_api_token)])
 def list_video_languages() -> list[str]:
     """返回本地 Whisper 支持的视频源语言列表。"""
     return list(LOCAL_VIDEO_LANGUAGES)
 
 
-@router.get("/model-weights", response_model=list[str])
+@router.get("/model-weights", response_model=list[str], dependencies=[Depends(require_api_token)])
 def list_model_weights() -> list[str]:
     """返回已就绪的本地 Whisper 模型。"""
     return [f"local:{item['name']}" for item in model_manager.list_models() if item["status"] == "READY"]
 
 
-@router.get("/model-options", response_model=list[str])
+@router.get("/model-options", response_model=list[str], dependencies=[Depends(require_api_token)])
 def list_model_options() -> list[str]:
     """返回带本地后端标识的 Whisper 模型选项。"""
     return list_model_weights()
 
 
-@router.get("/local-models")
+@router.get("/local-models", dependencies=[Depends(require_api_token)])
 def list_local_models() -> list[dict]:
     """返回已安装和可导入的本地模型。"""
     return model_manager.list_models()
@@ -155,7 +155,7 @@ def delete_local_model(model_name: str, store: TaskStore = Depends(get_store)) -
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@router.get("/target-languages", response_model=list[str])
+@router.get("/target-languages", response_model=list[str], dependencies=[Depends(require_api_token)])
 def list_target_languages() -> list[str]:
     """返回支持的翻译目标语言列表。"""
     from src.config import settings

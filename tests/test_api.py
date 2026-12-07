@@ -211,6 +211,38 @@ def test_api_token_auth_read_and_download_endpoints(client, monkeypatch):
     assert client.get(f"/api/tasks/{cid}/subtitle?api_token=secret-token-123").status_code == 200
 
 
+def test_api_token_auth_settings_and_srt_get_endpoints(client):
+    """配置 api_token 后，模型设置、翻译引擎、音频设置和 SRT 只读接口均受保护，健康检查保持公开。"""
+    get_config_provider().mutate(lambda document: document["business"].update(
+        {"api_token": "secret-token-123"},
+    ))
+
+    protected_get = [
+        "/api/settings/models",
+        "/api/settings/translation-engines",
+        "/api/settings/audio",
+        "/api/srt/languages",
+        "/api/srt/model-weights",
+        "/api/srt/model-options",
+        "/api/srt/local-models",
+        "/api/srt/target-languages",
+    ]
+
+    for ep in protected_get:
+        no_auth = client.get(ep)
+        assert no_auth.status_code == 401, f"{ep} 未拦截匿名请求"
+        assert "未提供有效的 API Token" in no_auth.json()["detail"]
+        bad_auth = client.get(ep, headers={"Authorization": "Bearer wrong-token"})
+        assert bad_auth.status_code == 401, f"{ep} 未拦截错误 Token"
+        bearer_ok = client.get(ep, headers={"Authorization": "Bearer secret-token-123"})
+        assert bearer_ok.status_code == 200, f"{ep} Bearer 鉴权失败"
+        header_ok = client.get(ep, headers={"X-API-Token": "secret-token-123"})
+        assert header_ok.status_code == 200, f"{ep} X-API-Token 鉴权失败"
+
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/health/ready").status_code == 200
+
+
 def test_api_token_auth_when_token_unset(client, monkeypatch):
     """未配置 SUBTRANS_API_TOKEN 时，读取和修改接口无须鉴权直接通过。"""
     monkeypatch.delenv("SUBTRANS_API_TOKEN", raising=False)
@@ -224,6 +256,17 @@ def test_api_token_auth_when_token_unset(client, monkeypatch):
 
     assert client.get("/api/tasks").status_code == 200
     assert client.get(f"/api/tasks/{cid}").status_code == 200
+    for ep in (
+        "/api/settings/models",
+        "/api/settings/translation-engines",
+        "/api/settings/audio",
+        "/api/srt/languages",
+        "/api/srt/model-weights",
+        "/api/srt/model-options",
+        "/api/srt/local-models",
+        "/api/srt/target-languages",
+    ):
+        assert client.get(ep).status_code == 200, f"{ep} 未设 Token 时应免密放行"
 
 
 def test_create_defaults_when_minimal(client, monkeypatch):

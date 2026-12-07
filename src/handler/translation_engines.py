@@ -108,7 +108,7 @@ def _require(store: TranslationEngineStore, engine_id: str) -> TranslationEngine
     return rec
 
 
-@router.get("", response_model=List[EngineOut])
+@router.get("", response_model=List[EngineOut], dependencies=[Depends(require_api_token)])
 def list_engines(store: TranslationEngineStore = Depends(get_translation_engine_store)) -> List[EngineOut]:
     records = store.list()
     # 页面需要明确显示默认运行配置：优先使用已检测可用的引擎，否则回退到首个启用项。

@@ -76,7 +76,7 @@ def _out() -> AudioSettingsOut:
     )
 
 
-@router.get("", response_model=AudioSettingsOut)
+@router.get("", response_model=AudioSettingsOut, dependencies=[Depends(require_api_token)])
 def get_audio_settings() -> AudioSettingsOut:
     return _out()
 

@@ -101,7 +101,7 @@ def _normalise_payload(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
     raise HTTPException(status_code=422, detail="请求必须包含 llm、whisper 或 tts 配置")
 
 
-@router.get("", response_model=dict[str, dict[str, Any]])
+@router.get("", response_model=dict[str, dict[str, Any]], dependencies=[Depends(require_api_token)])
 def get_model_settings() -> dict[str, dict[str, Any]]:
     return _public_all(_store())
 
