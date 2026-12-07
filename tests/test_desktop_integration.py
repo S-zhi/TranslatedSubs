@@ -89,7 +89,8 @@ assert not provider.db_path.exists()
 home = Path(os.environ["SUBTRANS_DESKTOP_HOME"])
 assert settings.db_path == home / "db" / "app.db"
 assert settings.data_dir == home / "data"
-assert runner._store.db_path == settings.db_path
+assert runner._store is None
+assert runner._get_store().db_path == settings.db_path
 store = deps.get_store()
 old = store.create(url="https://www.youtube.com/watch?v=interrupted", source_lang="en",
     target_lang="zh-CN", mode="bilingual", burn="hard", model="local:base.en",

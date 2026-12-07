@@ -336,13 +336,193 @@ def test_old_database_without_plugin_plan_column_migrates_to_null(tmp_path):
     record = _create(store)
     with sqlite3.connect(db_path) as conn:
         conn.execute("ALTER TABLE tasks DROP COLUMN plugin_plan_json")
+        conn.execute("PRAGMA user_version = 0")
 
     migrated = TaskStore(db_path).get(record.id)
     assert migrated is not None
     assert migrated.id == record.id
     assert migrated.plugin_plan_json is None
-    columns = {row[1] for row in sqlite3.connect(db_path).execute("PRAGMA table_info(tasks)")}
+    with sqlite3.connect(db_path) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
     assert "plugin_plan_json" in columns
+    assert version == TaskStore.SCHEMA_VERSION
+
+
+def test_legacy_database_migrates_absolute_paths_and_bumps_user_version(tmp_path):
+    db_path = tmp_path / "legacy_paths.db"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE tasks (
+                id TEXT PRIMARY KEY,
+                url TEXT NOT NULL,
+                source_lang TEXT NOT NULL,
+                target_lang TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                burn TEXT NOT NULL,
+                model TEXT NOT NULL,
+                engine TEXT NOT NULL,
+                status TEXT NOT NULL,
+                progress INTEGER NOT NULL,
+                current_step TEXT,
+                title TEXT,
+                error TEXT,
+                output_video TEXT,
+                output_subtitle TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO tasks (
+                id, url, source_lang, target_lang, mode, burn, model, engine,
+                status, progress, output_video, output_subtitle, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "task-legacy-1",
+                "https://youtu.be/legacy",
+                "en",
+                "zh-CN",
+                "bilingual",
+                "hard",
+                "small",
+                "deepseek",
+                "SUCCESS",
+                100,
+                "/old/data/task-legacy-1/final.mp4",
+                "/old/data/task-legacy-1/sub.srt",
+                1000,
+                2000,
+            ),
+        )
+        conn.execute("PRAGMA user_version = 0")
+
+    store = TaskStore(db_path)
+    migrated = store.get("task-legacy-1")
+    assert migrated is not None
+    assert migrated.output_video == "final.mp4"
+    assert migrated.output_subtitle == "sub.srt"
+    assert migrated.url_hash is not None
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == TaskStore.SCHEMA_VERSION
+
+
+def test_migrated_database_skips_legacy_scan_and_table_info_on_reinit(tmp_path, monkeypatch):
+    db_path = tmp_path / "migrated.db"
+    store = TaskStore(db_path)
+    record = _create(store)
+    sentinel_video = f"/sentinel/{record.id}/should-not-be-rewritten.mp4"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE tasks SET output_video = ? WHERE id = ?",
+            (sentinel_video, record.id),
+        )
+
+    traced_sql: list[str] = []
+    orig_connect = TaskStore._connect
+
+    def traced_connect(self):
+        conn = orig_connect(self)
+        conn.set_trace_callback(traced_sql.append)
+        return conn
+
+    monkeypatch.setattr(TaskStore, "_connect", traced_connect)
+    reopened = TaskStore(db_path)
+
+    normalized = [" ".join(sql.lower().split()) for sql in traced_sql]
+    assert not any("pragma table_info(tasks)" in sql for sql in normalized)
+    assert not any(
+        "select id, output_video, output_subtitle from tasks" in sql for sql in normalized
+    )
+    assert reopened.get(record.id).output_video == sentinel_video
+
+
+def test_schema_migration_is_idempotent_under_concurrent_init(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    db_path = tmp_path / "concurrent.db"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE tasks (
+                id TEXT PRIMARY KEY,
+                url TEXT NOT NULL,
+                source_lang TEXT NOT NULL,
+                target_lang TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                burn TEXT NOT NULL,
+                model TEXT NOT NULL,
+                engine TEXT NOT NULL,
+                status TEXT NOT NULL,
+                progress INTEGER NOT NULL,
+                current_step TEXT,
+                title TEXT,
+                error TEXT,
+                output_video TEXT,
+                output_subtitle TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO tasks (
+                id, url, source_lang, target_lang, mode, burn, model, engine,
+                status, progress, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "task-conc-1",
+                "https://youtu.be/conc",
+                "en",
+                "zh-CN",
+                "bilingual",
+                "hard",
+                "small",
+                "deepseek",
+                "PENDING",
+                0,
+                1000,
+                1000,
+            ),
+        )
+        conn.execute("PRAGMA user_version = 0")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        stores = list(pool.map(lambda _: TaskStore(db_path), range(4)))
+
+    rec = stores[0].get("task-conc-1")
+    assert rec is not None
+    assert rec.url_hash is not None
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == TaskStore.SCHEMA_VERSION
+
+
+def test_schema_migration_rolls_back_user_version_on_failure(tmp_path, monkeypatch):
+    import pytest
+
+    db_path = tmp_path / "rollback.db"
+    orig_migrate = TaskStore._migrate_legacy_schema
+
+    def fail_migrate(self, conn):
+        raise RuntimeError("migration failed")
+
+    monkeypatch.setattr(TaskStore, "_migrate_legacy_schema", fail_migrate)
+    with pytest.raises(RuntimeError, match="migration failed"):
+        TaskStore(db_path)
+
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 0
+
+    monkeypatch.setattr(TaskStore, "_migrate_legacy_schema", orig_migrate)
+    TaskStore(db_path)
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == TaskStore.SCHEMA_VERSION
 
 
 def test_ensure_plugin_plan_compare_and_set_preserves_existing_winner(store):
