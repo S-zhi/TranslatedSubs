@@ -163,7 +163,7 @@ def create_app(debug: bool | None = None) -> FastAPI:
     # /tasks、/preview 等深链接时 StaticFiles 会按目录查找并返回 404。
     if _WEB_DIR.is_dir():
         spa_routes = (
-            "/tasks", "/preview", "/editor", "/probe", "/storage",
+            "/tasks", "/mcp", "/preview", "/editor", "/probe", "/storage",
             "/drive", "/settings", "/model-settings",
         )
         for route_path in spa_routes:
