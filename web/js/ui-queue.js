@@ -251,7 +251,7 @@ function buildActions(t, cat) {
       iconBtn("ph-folder-open", "打开文件夹", "", () => openFolder(t)),
       iconBtn("ph-download-simple", "下载视频", "", () => download(t, "video")),
       ...(t.ttsStatus === "SUCCESS" ? [iconBtn("ph-speaker-high", "下载配音视频", "", () => download(t, "dubbed"))] : []),
-      iconBtn("ph-closed-captioning", "下载字幕", "", () => download(t, "subtitle")),
+      subtitleBtn(t),
       iconBtn("ph-trash", "删除", "iconbtn--danger", () => remove(t)),
     ];
   }
@@ -269,6 +269,17 @@ function buildActions(t, cat) {
   ];
 }
 
+// 「下载字幕」按钮：仅下载视频任务（needSubtitle=false）保留占位但禁用，
+// 与 ui-preview.js 的 hasSubtitledVideo 处理对齐，避免误触打开错误响应的新标签页。
+export function subtitleBtn(t) {
+  const b = iconBtn("ph-closed-captioning", "下载字幕", "", () => download(t, "subtitle"));
+  if (t.needSubtitle === false) {
+    b.disabled = true;
+    b.title = "该任务未生成字幕";
+  }
+  return b;
+}
+
 function iconBtn(icon, label, extra, onClick) {
   const b = el("button", "iconbtn" + (extra ? " " + extra : ""));
   b.type = "button";
@@ -279,7 +290,11 @@ function iconBtn(icon, label, extra, onClick) {
   return b;
 }
 
-function download(t, kind) {
+export function download(t, kind) {
+  if (kind === "subtitle" && t.needSubtitle === false) {
+    toast("该任务未生成字幕", "ph-closed-captioning");
+    return;
+  }
   if (USE_MOCK) {
     toast(kind === "video" ? "示例模式：成品下载占位" : "示例模式：字幕下载占位");
     return;

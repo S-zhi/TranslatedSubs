@@ -281,8 +281,9 @@ h1, h2, h3 { margin: 0; font-weight: 600; letter-spacing: -0.01em; }
   color: var(--text-2); font-size: 17px; cursor: pointer;
   transition: background var(--dur), color var(--dur), border-color var(--dur), transform 0.06s;
 }
-.iconbtn:hover { background: var(--surface-3); color: var(--text); }
+.iconbtn:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
 .iconbtn:active { transform: translateY(1px); }
+.iconbtn:disabled { opacity: 0.5; cursor: not-allowed; }
 .iconbtn--danger:hover { background: var(--danger-soft); color: var(--danger); }
 .iconbtn--accent { color: var(--accent); }
 .iconbtn--accent:hover { background: var(--accent-soft); color: var(--accent-text); }
