@@ -287,13 +287,16 @@ def test_overlong_fake_kokoro_audio_is_compressed_without_losing_tail(tmp_path, 
         target = Path(command[-1])
         with tts.wave.open(str(source), "rb") as wav:
             values = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
-        # Simulate the expected 4x duration reduction from chained atempo.
-        tts._write_wav(target, values[::4].astype(np.float32) / 32768)
+        # Simulate the single bounded atempo pass (MAX_TEMPO=2.0).
+        factor = float(
+            command[command.index("-filter:a") + 1].split("atempo=")[1]
+        )
+        tts._write_wav(target, values[:: int(factor)].astype(np.float32) / 32768)
 
     monkeypatch.setattr(tts, "_pipeline", lambda language: FakePipeline())
     monkeypatch.setattr(tts, "run_ffmpeg", fake_atempo)
     source = _srt(tmp_path / "original.srt", "source")
-    target = _srt(tmp_path / "translated.srt", "A long translated sentence.")
+    target = _srt(tmp_path / "translated.srt", "A long translated sentence")
     output = tmp_path / "compressed.wav"
 
     tts.generate_timeline_audio(
@@ -301,14 +304,124 @@ def test_overlong_fake_kokoro_audio_is_compressed_without_losing_tail(tmp_path, 
         duration=2.0,
     )
 
-    assert commands
+    # Exactly one FFmpeg subprocess with a single capped atempo factor.
+    assert len(commands) == 1
     atempo_filter = commands[0][commands[0].index("-filter:a") + 1]
-    assert atempo_filter == "atempo=2.0000,atempo=2.0000"
+    assert atempo_filter == f"atempo={96000 / 36000:.4f}"  # unified 2.6667x
     with tts.wave.open(str(output), "rb") as wav:
         samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
     assert len(samples) == 2 * 24000
-    # The generated segment's final samples survived the time compression.
-    assert samples[12000 + 23900] > 10000
+    # The elastic window borrows up to the media duration (2 s), so the
+    # compressed speech (96000 -> 36000 samples at one 2.6667x pass) fills
+    # 0.5 s..2.0 s and its final samples survive — no unbounded atempo
+    # chain, no clipped tail. Previously this needed atempo=2.0,atempo=2.0
+    # (4x within the 1 s subtitle window) and lost the tail.
+    assert np.max(np.abs(samples[:12000])) == 0
+    assert np.max(np.abs(samples[12000:])) > 10000
+    assert samples[12000 + 35900] > 5000
+
+
+def test_overlong_audio_borrows_silent_gap_without_atempo(tmp_path, monkeypatch):
+    class FakePipeline:
+        def __call__(self, text, **kwargs):
+            # 2.4 s of speech inside a 1 s subtitle whose gap runs to 3 s.
+            yield SimpleNamespace(audio=np.linspace(-0.5, 0.5, 57600, dtype=np.float32))
+
+    commands = []
+
+    def fake_atempo(command, **kwargs):
+        commands.append(command)
+        source = Path(command[command.index("-i") + 1])
+        target = Path(command[-1])
+        with tts.wave.open(str(source), "rb") as wav:
+            values = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
+        factor = float(command[command.index("-filter:a") + 1].split("atempo=")[1])
+        resampled = values[np.linspace(0, len(values) - 1, int(len(values) / factor), dtype=int)]
+        tts._write_wav(target, resampled.astype(np.float32) / 32768)
+
+    monkeypatch.setattr(tts, "_pipeline", lambda language: FakePipeline())
+    monkeypatch.setattr(tts, "run_ffmpeg", fake_atempo)
+    original = _srt(tmp_path / "original.srt", "source")
+    translated = tmp_path / "translated.srt"
+    translated.write_text(
+        "1\n00:00:00,500 --> 00:00:01,500\nfirst line\n\n"
+        "2\n00:00:03,000 --> 00:00:04,000\nsecond line\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / "borrowed.wav"
+
+    tts.generate_timeline_audio(
+        translated, original, output, target_lang="en", voice="af_maple",
+        duration=5.0,
+    )
+
+    # The silent gap absorbed the first subtitle's overflow without any
+    # compression; the second subtitle's own overflow (2.4 s speech in a
+    # 2.0 s window) triggered exactly one unified-ratio pass — the old code
+    # would have spent one pass per overlong sentence instead.
+    assert len(commands) == 1
+    atempo_filter = commands[0][commands[0].index("-filter:a") + 1]
+    assert atempo_filter == f"atempo={57600 / 48000:.4f}"  # 1.2x for #2
+    with tts.wave.open(str(output), "rb") as wav:
+        samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
+    # First subtitle's speech extended into the borrowed gap (2.4 s > 1 s
+    # subtitle window) without any compression: the ramp is loud at both
+    # ends (|0.5| at the start, |0.5| again near the 3.0 s clip) and crosses
+    # zero mid-window — loud samples appear well past the 1 s subtitle
+    # window (sample 36000) and stop at the next subtitle's start (72000).
+    assert np.max(np.abs(samples[24000:36000])) > 5000
+    assert np.max(np.abs(samples[36000:72000])) > 10000
+    # Second subtitle's compressed speech (48000 samples from the 1.2x pass)
+    # starts at 3.0 s and stays inside the media tail (5.0 s -> sample 120000).
+    assert np.max(np.abs(samples[72000:])) > 10000
+    assert np.max(np.abs(samples[119900:])) > 10000
+
+
+def test_multi_sentence_subtitle_triggers_at_most_one_ffmpeg_pass(tmp_path, monkeypatch):
+    class FakePipeline:
+        def __call__(self, text, **kwargs):
+            # Each sentence overflows its share of the 2 s window.
+            yield SimpleNamespace(audio=np.full(38400, 0.1, dtype=np.float32))
+
+    commands = []
+
+    def fake_atempo(command, **kwargs):
+        commands.append(command)
+        source = Path(command[command.index("-i") + 1])
+        target = Path(command[-1])
+        with tts.wave.open(str(source), "rb") as wav:
+            values = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
+        factor = float(command[command.index("-filter:a") + 1].split("atempo=")[1])
+        resampled = values[np.linspace(0, len(values) - 1, int(len(values) / factor), dtype=int)]
+        tts._write_wav(target, resampled.astype(np.float32) / 32768)
+
+    monkeypatch.setattr(tts, "_pipeline", lambda language: FakePipeline())
+    monkeypatch.setattr(tts, "run_ffmpeg", fake_atempo)
+    original = _srt(tmp_path / "original.srt", "source")
+    target = _srt(
+        tmp_path / "translated.srt",
+        "First sentence is quite long. Second sentence is also quite long.",
+    )
+    output = tmp_path / "single-pass.wav"
+
+    tts.generate_timeline_audio(
+        target, original, output, target_lang="en", voice="af_maple",
+        duration=2.0,
+    )
+
+    # Two overlong sentences used to spawn two FFmpeg passes; now one
+    # unified-ratio pass (76800 samples into a 36000-sample window = 2.1333x,
+    # within the MAX_TEMPO=3.0 cap).
+    assert len(commands) == 1
+    atempo_filter = commands[0][commands[0].index("-filter:a") + 1]
+    assert atempo_filter == f"atempo={76800 / 36000:.4f}"
+    with tts.wave.open(str(output), "rb") as wav:
+        samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
+    assert len(samples) == 2 * 24000
+    # Compressed speech fits the window and the tail survives compression.
+    # Constant 0.1 speech at 0.85 mix gain quantizes to ~2785.
+    assert 2500 < np.max(np.abs(samples)) < 3000
+    assert np.max(np.abs(samples[47900])) > 0
 
 
 @pytest.mark.skipif(not shutil.which(settings.ffmpeg_bin), reason="FFmpeg not installed")
