@@ -14,6 +14,11 @@ _MODEL_LOCK = threading.Lock()
 _PIPELINES = {}
 SAMPLE_RATE = 24000
 MODEL_ID = "hexgrad/Kokoro-82M-v1.1-zh"
+# Upper bound for the unified per-subtitle compression ratio. Heavier needs
+# used to stack unbounded atempo=2.0 chains and degrade pitch fidelity; the
+# elastic window absorbs most overflow, and 3.0 covers the residual cases
+# (e.g. a single caption whose speech is ~2.7x its window) in one pass.
+MAX_TEMPO = 3.0
 
 
 class TTSError(RuntimeError):
@@ -150,6 +155,16 @@ def generate_timeline_audio(
         timeline_path.unlink(missing_ok=True)
         timeline_open = False
 
+    def right_bound(i: int) -> float:
+        """Elastic window: borrow the silent gap up to the next subtitle."""
+        own_end = translated[i][1]
+        next_starts = [
+            nxt[0] for nxt in translated[i + 1:] if nxt[0] > own_end
+        ]
+        return max(own_end, min(next_starts) if next_starts else total)
+
+    next_start_bounds = [right_bound(index) for index in range(len(translated))]
+
     for index, (start, end, raw_text) in enumerate(translated):
         if cancel_check is not None:
             try:
@@ -165,20 +180,21 @@ def generate_timeline_audio(
             raise
         if not text or end <= start:
             continue
+        window = next_start_bounds[index]
+        budget = max(1, int((window - start) * SAMPLE_RATE))
+        borrowed = window > end
         try:
             # Keep each sentence within its own time budget. Kokoro returns
             # result objects with `.audio`; sentence splitting bounds memory
             # and avoids feeding very long paragraphs into the model.
             sentences = _split_sentences(text, lang)
             chunks = []
-            weights = [max(1, len(sentence)) for sentence in sentences]
-            for sentence, weight in zip(sentences, weights):
+            for sentence in sentences:
                 if cancel_check is not None:
                     try:
                         cancel_check()
                     except Exception:
                         raise
-                sentence_budget = max(1, int((end - start) * SAMPLE_RATE * weight / sum(weights)))
                 generated = []
                 for result in pipeline(sentence, voice=voice, speed=speed, split_pattern=r"\n+"):
                     audio_piece = getattr(result, "audio", None)
@@ -193,39 +209,48 @@ def generate_timeline_audio(
                     np.concatenate(generated)
                     if generated else np.empty(0, dtype=np.float32)
                 )
-                if len(audio_piece) > sentence_budget:
-                    ratio = len(audio_piece) / sentence_budget
-                    # Pitch-preserving time compression through FFmpeg.
-                    source = path.with_name(f".tts-segment-{index}.in.wav")
-                    target = path.with_name(f".tts-segment-{index}.out.wav")
-                    try:
-                        _write_wav(source, audio_piece)
-                        from src.config import settings
-                        speed_factors = []
-                        remaining = ratio
-                        while remaining > 2:
-                            speed_factors.append(2.0)
-                            remaining /= 2
-                        speed_factors.append(max(1.0, remaining))
-                        filters = ",".join(f"atempo={factor:.4f}" for factor in speed_factors)
-                        run_ffmpeg([
-                            settings.ffmpeg_bin, "-v", "error", "-y", "-i", str(source),
-                            "-filter:a", filters, "-progress", "pipe:1",
-                            "-nostats", "-loglevel", "error", str(target),
-                        ], task_id=task_id)
-                        with wave.open(str(target), "rb") as wav:
-                            compressed = np.frombuffer(
-                                wav.readframes(wav.getnframes()), dtype="<i2"
-                            )
-                        audio_piece = compressed.astype(np.float32) / 32768.0
-                    finally:
-                        source.unlink(missing_ok=True)
-                        target.unlink(missing_ok=True)
-                chunks.append((audio_piece, sentence_budget))
+                chunks.append(audio_piece)
             audio = (
-                np.concatenate([item[0] for item in chunks])
-                if chunks else np.empty(0, dtype=np.float32)
+                np.concatenate(chunks) if chunks else np.empty(0, dtype=np.float32)
             )
+            if len(audio) > budget:
+                # One FFmpeg pass per subtitle instead of one per sentence:
+                # compress the whole segment with a unified ratio capped at
+                # MAX_TEMPO, then re-split the compressed stream at the
+                # sentence boundaries so per-sentence alignment is preserved.
+                ratio = len(audio) / budget
+                factor = min(MAX_TEMPO, ratio)
+                source = path.with_name(f".tts-segment-{index}.in.wav")
+                target = path.with_name(f".tts-segment-{index}.out.wav")
+                try:
+                    _write_wav(source, audio)
+                    from src.config import settings
+                    run_ffmpeg([
+                        settings.ffmpeg_bin, "-v", "error", "-y", "-i", str(source),
+                        "-filter:a", f"atempo={factor:.4f}", "-progress", "pipe:1",
+                        "-nostats", "-loglevel", "error", str(target),
+                    ], task_id=task_id)
+                    with wave.open(str(target), "rb") as wav:
+                        compressed = np.frombuffer(
+                            wav.readframes(wav.getnframes()), dtype="<i2"
+                        )
+                    compressed_audio = compressed.astype(np.float32) / 32768.0
+                    rebuilt = []
+                    cursor = 0
+                    for piece in chunks:
+                        piece_length = max(1, int(round(len(piece) / factor)))
+                        segment = compressed_audio[cursor:cursor + piece_length]
+                        if len(segment) < piece_length:
+                            segment = np.concatenate([
+                                segment,
+                                np.zeros(piece_length - len(segment), dtype=np.float32),
+                            ])
+                        rebuilt.append(segment)
+                        cursor += piece_length
+                    audio = np.concatenate(rebuilt) if rebuilt else audio
+                finally:
+                    source.unlink(missing_ok=True)
+                    target.unlink(missing_ok=True)
         except Exception as exc:
             discard_timeline()
             # Imported lazily to avoid a module cycle during orchestrator setup.
@@ -235,13 +260,21 @@ def generate_timeline_audio(
             raise TTSError(f"第 {index + 1} 条字幕配音失败：{exc}") from exc
         if not audio.size:
             continue
-        # Clip rare cases that remain over budget after the bounded atempo pass.
-        budget = max(1, int((end - start) * SAMPLE_RATE))
+        # Clip rare cases that remain over budget after borrowing the gap
+        # and the bounded single-pass atempo.
         if len(audio) > budget:
             discard_timeline()
-            raise TTSError(f"第 {index + 1} 条字幕无法在时间窗内对齐")
+            borrow_hint = (
+                f"（已借用至下一条字幕前的空隙）" if borrowed else ""
+            )
+            raise TTSError(
+                f"第 {index + 1} 条字幕无法在时间窗内对齐{borrow_hint}"
+            )
         offset = max(0, int(start * SAMPLE_RATE))
         stop = min(len(mixed), offset + len(audio))
+        if window > end:
+            # Never overlap the next subtitle's own window.
+            stop = min(stop, int(window * SAMPLE_RATE))
         if stop > offset:
             mixed[offset:stop] += audio[:stop - offset] * 0.85
         if on_progress is not None:
