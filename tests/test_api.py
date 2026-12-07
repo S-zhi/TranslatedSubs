@@ -2179,3 +2179,32 @@ def test_create_task_duplicate_url_returns_existing_task_id(client):
     assert duplicate.status_code == 409
     assert duplicate.json()["detail"]["code"] == "TASK_ALREADY_RUNNING"
     assert duplicate.json()["detail"]["taskId"] == first.json()["id"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/tasks",
+        "/mcp",
+        "/preview",
+        "/editor",
+        "/probe",
+        "/storage",
+        "/drive",
+        "/settings",
+        "/model-settings",
+    ],
+)
+def test_spa_routes_fallback_returns_index_html(client, path):
+    """前端 SPA 深链接刷新或直访应回退到 web/index.html 并返回 200。"""
+    index_html = (pathlib.Path(__file__).resolve().parents[1] / "web" / "index.html").read_bytes()
+    r = client.get(path)
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/html")
+    assert r.content == index_html
+
+
+def test_unknown_static_path_returns_404(client):
+    """未注册为 SPA 路由且不存在于 web/ 的路径应返回 404。"""
+    r = client.get("/nonexistent-spa-route")
+    assert r.status_code == 404
