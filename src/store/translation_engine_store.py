@@ -58,6 +58,17 @@ def _to_engine(value: dict | None) -> TranslationEngine | None:
     return TranslationEngine(**fields)
 
 
+def _ensure_engine_not_bound(document: dict, engine_id: str) -> None:
+    instances = document.get("plugins", {}).get("byId", {}).values()
+    if any(
+        isinstance(instance, dict)
+        and isinstance(instance.get("engine_ref"), dict)
+        and instance["engine_ref"].get("id") == engine_id
+        for instance in instances
+    ):
+        raise PluginInstanceConflict("翻译引擎被插件实例引用，请先解除绑定")
+
+
 class TranslationEngineStore:
     def __init__(self, db_path: Path | str | None = None, *, provider=None,
                  snapshot: ConfigSnapshot | None = None):
@@ -203,6 +214,8 @@ class TranslationEngineStore:
         candidate.update(copy.deepcopy(allowed))
         validate_engines({engine_id: candidate})
         def apply(document: dict) -> None:
+            if "enabled" in allowed and not allowed["enabled"]:
+                _ensure_engine_not_bound(document, engine_id)
             current = document.setdefault("engines", {}).setdefault("byId", {}).get(engine_id)
             if current is None:
                 return
@@ -215,13 +228,7 @@ class TranslationEngineStore:
         if not existed:
             return False
         def apply(document: dict) -> None:
-            instances = document.get("plugins", {}).get("byId", {}).values()
-            if any(
-                instance.get("engine_ref") is not None
-                and instance["engine_ref"].get("id") == engine_id
-                for instance in instances
-            ):
-                raise PluginInstanceConflict("翻译引擎被插件实例引用，请先解除绑定")
+            _ensure_engine_not_bound(document, engine_id)
             by_id = document.setdefault("engines", {}).setdefault("byId", {})
             item = by_id.get(engine_id)
             if item is not None:

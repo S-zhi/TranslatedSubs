@@ -29,6 +29,7 @@ def _bound_document(*, enabled=True):
     document["engines"]["byId"]["engine"] = {
         "id": "engine", "name": "Remote", "api_type": "openai_compatible",
         "base_url": "https://example.com", "model": "chat", "api_key": "keep-secret",
+        "enabled": 1, "availability": "AVAILABLE", "created_at": 1, "updated_at": 1,
     }
     instances = document["plugins"]["byId"]
     for instance_id, stage, ref in (
@@ -101,7 +102,9 @@ def test_bound_engine_delete_uses_app_conflict_response(tmp_path):
     set_config_provider(provider)
     app = create_app()
     store = TranslationEngineStore(provider=provider)
+    task_store = TaskStore(tmp_path / "tasks.db")
     app.dependency_overrides[deps.get_translation_engine_store] = lambda: store
+    app.dependency_overrides[deps.get_store] = lambda: task_store
     client = TestClient(app)
     try:
         response = client.delete("/api/settings/translation-engines/engine")
@@ -110,6 +113,119 @@ def test_bound_engine_delete_uses_app_conflict_response(tmp_path):
         assert "绑定" in response.json()["detail"]["message"]
         assert "keep-secret" not in response.text
         assert store.get("engine").api_key == "keep-secret"
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_engine_disable_callback_rejects_while_bound(enabled):
+    provider = MemoryConfigProvider(_bound_document(enabled=enabled))
+    store = TranslationEngineStore(provider=provider)
+    before = provider.read()
+    with pytest.raises(PluginInstanceConflict, match="引用"):
+        store.update("engine", enabled=False)
+    assert provider.read() == before
+    assert store.get("engine").api_key == "keep-secret"
+    assert store.get("engine").enabled == 1
+
+    # Keeping enabled=True while updating metadata is allowed.
+    renamed = store.update("engine", name="Remote Renamed", enabled=True)
+    assert renamed is not None
+    assert renamed.name == "Remote Renamed"
+    assert renamed.enabled == 1
+
+    PluginInstanceStore(provider=provider).update(
+        "bound-engine", {"engine_ref": None}, expected_revision=provider.read().revision,
+    )
+    disabled = store.update("engine", enabled=False)
+    assert disabled is not None
+    assert bool(disabled.enabled) is False
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_bound_engine_disable_uses_app_conflict_response(tmp_path, enabled):
+    provider = MemoryConfigProvider(_bound_document(enabled=enabled))
+    set_config_provider(provider)
+    app = create_app()
+    store = TranslationEngineStore(provider=provider)
+    task_store = TaskStore(tmp_path / "tasks.db")
+    app.dependency_overrides[deps.get_translation_engine_store] = lambda: store
+    app.dependency_overrides[deps.get_store] = lambda: task_store
+    client = TestClient(app)
+    try:
+        response = client.put(
+            "/api/settings/translation-engines/engine",
+            json={
+                "name": "Remote",
+                "apiType": "openai_compatible",
+                "baseUrl": "https://example.com",
+                "model": "chat",
+                "enabled": False,
+            },
+        )
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "PLUGIN_INSTANCE_CONFLICT"
+        assert "绑定" in response.json()["detail"]["message"]
+        assert "keep-secret" not in response.text
+        assert store.get("engine").api_key == "keep-secret"
+        assert bool(store.get("engine").enabled) is True
+
+        PluginInstanceStore(provider=provider).update(
+            "bound-engine", {"engine_ref": None}, expected_revision=provider.read().revision,
+        )
+        ok = client.put(
+            "/api/settings/translation-engines/engine",
+            json={
+                "name": "Remote",
+                "apiType": "openai_compatible",
+                "baseUrl": "https://example.com",
+                "model": "chat",
+                "enabled": False,
+            },
+        )
+        assert ok.status_code == 200
+        assert ok.json()["enabled"] is False
+    finally:
+        client.close()
+
+
+def test_bound_local_engine_disable_rejected_until_unbound(tmp_path):
+    from src.store.translation_engine_store import (
+        LOCAL_TRANSLATION_ENGINE_ID,
+        LOCAL_TRANSLATION_ENGINE_NAME,
+        LOCAL_TRANSLATION_MODEL,
+    )
+
+    document = _bound_document()
+    document["plugins"]["byId"]["bound-engine"]["engine_ref"] = {"id": LOCAL_TRANSLATION_ENGINE_ID}
+    provider = MemoryConfigProvider(document)
+    set_config_provider(provider)
+    store = TranslationEngineStore(provider=provider)
+    store.ensure_local_ct2()
+    task_store = TaskStore(tmp_path / "tasks.db")
+    app = create_app()
+    app.dependency_overrides[deps.get_translation_engine_store] = lambda: store
+    app.dependency_overrides[deps.get_store] = lambda: task_store
+    payload = {
+        "name": LOCAL_TRANSLATION_ENGINE_NAME,
+        "apiType": "local_ct2",
+        "baseUrl": "",
+        "model": LOCAL_TRANSLATION_MODEL,
+        "enabled": False,
+    }
+    client = TestClient(app)
+    try:
+        blocked = client.put(f"/api/settings/translation-engines/{LOCAL_TRANSLATION_ENGINE_ID}", json=payload)
+        assert blocked.status_code == 409
+        assert blocked.json()["detail"]["code"] == "PLUGIN_INSTANCE_CONFLICT"
+        assert bool(store.get(LOCAL_TRANSLATION_ENGINE_ID).enabled) is True
+
+        PluginInstanceStore(provider=provider).update(
+            "bound-engine", {"engine_ref": None}, expected_revision=provider.read().revision,
+        )
+        ok = client.put(f"/api/settings/translation-engines/{LOCAL_TRANSLATION_ENGINE_ID}", json=payload)
+        assert ok.status_code == 200
+        assert ok.json()["enabled"] is False
     finally:
         client.close()
 
