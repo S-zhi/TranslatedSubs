@@ -7,10 +7,11 @@
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Tuple, Union
+from typing import List, Optional, Tuple, Union
 
 
 @dataclass
@@ -35,11 +36,50 @@ def format_timestamp(seconds: float) -> str:
 
 
 def parse_timestamp(ts: str) -> float:
-    """SRT 时间戳 -> 秒。兼容逗号或点作为毫秒分隔符。"""
-    ts = ts.strip().replace(".", ",")
-    hms, _, millis = ts.partition(",")
-    hours, minutes, secs = hms.split(":")
-    return int(hours) * 3600 + int(minutes) * 60 + int(secs) + int(millis or 0) / 1000
+    """SRT 时间戳 -> 秒。兼容逗号或点作为毫秒分隔符及尾随扩展属性。"""
+    stripped = ts.strip()
+    if not stripped:
+        raise ValueError("时间戳为空")
+    token = stripped.split()[0].replace(".", ",")
+    if "-" in token:
+        raise ValueError(f"非法负时间戳: {ts}")
+    hms, _, millis = token.partition(",")
+    parts = hms.split(":")
+    if len(parts) != 3 or any(not (p.isascii() and p.isdigit()) for p in parts):
+        raise ValueError(f"非法时间戳: {ts}")
+    if millis and not (millis.isascii() and millis.isdigit()):
+        raise ValueError(f"非法毫秒部分: {ts}")
+    hours, minutes, secs = parts
+    ms = int(millis[:3].ljust(3, "0")) if millis else 0
+    return int(hours) * 3600 + int(minutes) * 60 + int(secs) + ms / 1000
+
+
+def find_valid_timing(lines: List[str]) -> Optional[Tuple[int, float, float]]:
+    """在字幕块行列表中查找首条合法时间轴行，返回 (line_idx, start, end)。"""
+    for i, ln in enumerate(lines):
+        if "-->" not in ln:
+            continue
+        start_s, _, end_s = ln.partition("-->")
+        if not start_s.strip() or not end_s.strip():
+            continue
+        try:
+            start = parse_timestamp(start_s)
+            end = parse_timestamp(end_s)
+        except (ValueError, IndexError):
+            continue
+        if math.isfinite(start) and math.isfinite(end) and 0 <= start < end:
+            return i, start, end
+    return None
+
+
+def _extract_block_index(leading_lines: List[str], fallback: int) -> int:
+    for line in reversed(leading_lines):
+        stripped = line.strip()
+        if stripped.isascii() and stripped.isdigit():
+            val = int(stripped)
+            if val > 0:
+                return val
+    return fallback
 
 
 def decode_srt_bytes(content: bytes) -> Tuple[str, str]:
@@ -116,30 +156,22 @@ def write_srt(
 
 
 def parse_srt(path_or_input: Union[Path, str, bytes]) -> List[Subtitle]:
-    """解析 SRT 文件/文本/字节为字幕列表。自动探测编码，容忍 CRLF/缺序号/多行文本/点逗号毫秒。"""
+    """解析 SRT 文件/文本/字节为字幕列表。自动探测编码，容忍 CRLF/CR/缺序号/多行文本/点逗号毫秒，并过滤空白或无效时间轴块。"""
     raw, _ = read_srt_content(path_or_input)
-    raw = raw.replace("\r\n", "\n")
+    raw = raw.replace("\r\n", "\n").replace("\r", "\n")
+    if not raw.strip():
+        return []
     subs: List[Subtitle] = []
     for block in re.split(r"\n\s*\n", raw.strip()):
-        lines = [ln for ln in block.splitlines()]
+        lines = block.splitlines()
         if not lines:
             continue
-        # 找到包含 --> 的时间行
-        time_idx = next((i for i, ln in enumerate(lines) if "-->" in ln), None)
-        if time_idx is None:
+        timing = find_valid_timing(lines)
+        if timing is None:
             continue
-        start_s, _, end_s = lines[time_idx].partition("-->")
-        try:
-            start = parse_timestamp(start_s)
-            end = parse_timestamp(end_s)
-        except (ValueError, IndexError):
-            continue
+        time_idx, start, end = timing
         text = "\n".join(lines[time_idx + 1 :]).strip()
-        index = len(subs) + 1
-        if time_idx == 1:  # 时间行前一行通常是序号
-            try:
-                index = int(lines[0].strip())
-            except ValueError:
-                pass
+        fallback_index = len(subs) + 1
+        index = _extract_block_index(lines[:time_idx], fallback_index) if time_idx > 0 else fallback_index
         subs.append(Subtitle(index=index, start=start, end=end, text=text))
     return subs
