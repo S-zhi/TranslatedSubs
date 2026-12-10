@@ -450,3 +450,115 @@ def test_ffmpeg_dubbed_mux_keeps_soft_subtitle_stream(tmp_path):
         "-of", "csv=p=0", str(output),
     ], check=True, capture_output=True, text=True)
     assert sorted(probe.stdout.splitlines()) == ["audio", "subtitle", "video"]
+
+
+def test_tts_module_no_longer_defines_private_blocks_parser():
+    assert not hasattr(tts, "_blocks")
+
+
+@pytest.mark.parametrize(
+    "encoding",
+    ["utf-8", "utf-8-sig", "gbk", "utf-16", "utf-16-le", "utf-16-be"],
+)
+@pytest.mark.parametrize("bilingual", [False, True])
+def test_generate_timeline_audio_supports_multi_encoding_srt(
+    tmp_path, monkeypatch, encoding, bilingual,
+):
+    seen = []
+
+    class FakePipeline:
+        def __call__(self, text, **kwargs):
+            seen.append(text)
+            yield SimpleNamespace(audio=np.full(2400, 0.1, dtype=np.float32))
+
+    monkeypatch.setattr(tts, "_pipeline", lambda language: FakePipeline())
+    original_content = "1\r\n00:00:00,500 --> 00:00:01,500\r\nHello world\r\n"
+    translated_body = "Hello world\r\n你好世界" if bilingual else "你好世界"
+    translated_content = f"1\r\n00:00:00,500 --> 00:00:01,500\r\n{translated_body}\r\n"
+
+    original = tmp_path / f"original_{encoding}.srt"
+    translated = tmp_path / f"translated_{encoding}.srt"
+    original.write_bytes(original_content.encode(encoding))
+    translated.write_bytes(translated_content.encode(encoding))
+    output = tmp_path / f"dubbed_{encoding}_{bilingual}.wav"
+
+    tts.generate_timeline_audio(
+        translated, original, output, target_lang="zh-CN", voice="zf_001",
+        bilingual=bilingual, duration=2.0,
+    )
+
+    assert seen == ["你好世界"]
+    with tts.wave.open(str(output), "rb") as wav:
+        samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
+        assert wav.getframerate() == 24000
+        assert len(samples) == 2 * 24000
+    assert np.max(np.abs(samples[12000:36000])) > 0
+
+
+def test_generate_timeline_audio_supports_trailing_timing_attributes(tmp_path, monkeypatch):
+    seen = []
+
+    class FakePipeline:
+        def __call__(self, text, **kwargs):
+            seen.append(text)
+            yield SimpleNamespace(audio=np.full(2400, 0.1, dtype=np.float32))
+
+    monkeypatch.setattr(tts, "_pipeline", lambda language: FakePipeline())
+    original = tmp_path / "original_styled.srt"
+    translated = tmp_path / "translated_styled.srt"
+    original.write_text(
+        "1\n00:00:00,500 --> 00:00:01,500 X1:100 Y1:200\nHello world\n",
+        encoding="utf-8",
+    )
+    translated.write_text(
+        "1\n00:00:00,500 --> 00:00:01,500 X1:100 Y1:200\n你好世界\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / "styled.wav"
+
+    tts.generate_timeline_audio(
+        translated, original, output, target_lang="zh-CN", voice="zf_001",
+        duration=2.0,
+    )
+
+    assert seen == ["你好世界"]
+    with tts.wave.open(str(output), "rb") as wav:
+        assert wav.getframerate() == 24000
+        assert wav.getnframes() == 2 * 24000
+
+
+def test_generate_timeline_audio_wraps_missing_and_unreadable_srt_as_tts_error(
+    tmp_path, monkeypatch,
+):
+    valid = _srt(tmp_path / "valid.srt", "你好世界")
+    missing_path = tmp_path / "does_not_exist.srt"
+    directory_path = tmp_path / "not_a_file"
+    directory_path.mkdir()
+
+    with pytest.raises(tts.TTSError, match="译文字幕文件不存在"):
+        tts.generate_timeline_audio(
+            missing_path, valid, tmp_path / "out1.wav",
+            target_lang="zh-CN", voice="zf_001",
+        )
+
+    with pytest.raises(tts.TTSError, match="原文字幕文件不存在"):
+        tts.generate_timeline_audio(
+            valid, str(missing_path), tmp_path / "out2.wav",
+            target_lang="zh-CN", voice="zf_001",
+        )
+
+    with pytest.raises(tts.TTSError, match="译文字幕文件不存在"):
+        tts.generate_timeline_audio(
+            directory_path, valid, tmp_path / "out3.wav",
+            target_lang="zh-CN", voice="zf_001",
+        )
+
+    def fake_read_bytes(self):
+        raise PermissionError("permission denied")
+
+    monkeypatch.setattr(Path, "read_bytes", fake_read_bytes)
+    with pytest.raises(tts.TTSError, match="读取译文字幕失败"):
+        tts.generate_timeline_audio(
+            valid, valid, tmp_path / "out4.wav",
+            target_lang="zh-CN", voice="zf_001",
+        )

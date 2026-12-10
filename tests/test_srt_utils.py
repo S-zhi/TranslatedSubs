@@ -31,6 +31,26 @@ def test_parse_timestamp_comma_and_dot():
     assert parse_timestamp("01:01:01,123") == 3661.123
 
 
+def test_parse_timestamp_strips_trailing_attributes():
+    assert parse_timestamp("00:00:01,500 X1:100 Y1:200") == 1.5
+    assert parse_timestamp("00:00:02.250 align:center position:50%") == 2.25
+    with pytest.raises(ValueError, match="时间戳为空"):
+        parse_timestamp("   ")
+
+
+def test_parse_srt_with_trailing_timing_attributes(tmp_path):
+    p = tmp_path / "styled.srt"
+    p.write_text(
+        "1\n00:00:00,500 --> 00:00:01,500 X1:100 Y1:200\n带坐标字幕\n",
+        encoding="utf-8",
+    )
+    subs = parse_srt(p)
+    assert len(subs) == 1
+    assert subs[0].start == 0.5
+    assert subs[0].end == 1.5
+    assert subs[0].text == "带坐标字幕"
+
+
 def test_roundtrip(tmp_path):
     subs = [
         Subtitle(1, 0.0, 1.5, "Hello"),

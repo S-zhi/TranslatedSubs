@@ -35,9 +35,12 @@ def format_timestamp(seconds: float) -> str:
 
 
 def parse_timestamp(ts: str) -> float:
-    """SRT 时间戳 -> 秒。兼容逗号或点作为毫秒分隔符。"""
-    ts = ts.strip().replace(".", ",")
-    hms, _, millis = ts.partition(",")
+    """SRT 时间戳 -> 秒。兼容逗号或点作为毫秒分隔符，并忽略尾随样式/坐标属性。"""
+    stripped = ts.strip()
+    if not stripped:
+        raise ValueError("时间戳为空")
+    token = stripped.split()[0].replace(".", ",")
+    hms, _, millis = token.partition(",")
     hours, minutes, secs = hms.split(":")
     return int(hours) * 3600 + int(minutes) * 60 + int(secs) + int(millis or 0) / 1000
 
