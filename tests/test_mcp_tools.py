@@ -227,3 +227,113 @@ def test_start_pipeline_works_with_real_build_readiness_on_cloud_only_setup(monk
 
     assert result["ok"] is True
     assert api.created_payload["engine"] == "cloud-anthropic"
+
+
+def test_artifacts_include_dubbed_video_with_mp4_extension():
+    class DubbedApi(FakeBusinessApi):
+        async def get_task(self, task_id):
+            return {
+                "id": task_id,
+                "status": "SUCCESS",
+                "progress": 100,
+                "resourceStatus": "AVAILABLE",
+                "burn": "hard",
+                "needSubtitle": True,
+                "outputs": {
+                    "video": f"/api/tasks/{task_id}/download",
+                    "subtitle": f"/api/tasks/{task_id}/subtitle",
+                    "dubbedVideo": f"/api/tasks/{task_id}/dubbed",
+                },
+            }
+
+    result = _run(SubtitleMcpTools(DubbedApi()).get_task_artifacts("task_tts"))
+
+    assert result == {
+        "ok": True,
+        "task_id": "task_tts",
+        "artifacts": [
+            {
+                "type": "video",
+                "filename": "output_hard.mp4",
+                "download_url": "http://business.test/api/tasks/task_tts/download",
+            },
+            {
+                "type": "subtitle",
+                "filename": "task_tts.srt",
+                "download_url": "http://business.test/api/tasks/task_tts/subtitle",
+            },
+            {
+                "type": "dubbedVideo",
+                "filename": "output_dubbed.mp4",
+                "download_url": "http://business.test/api/tasks/task_tts/dubbed",
+            },
+        ],
+    }
+
+
+@pytest.mark.parametrize("burn", ["hard", "soft", None])
+def test_artifacts_video_only_task_uses_task_id_mp4(burn):
+    class VideoOnlyApi(FakeBusinessApi):
+        async def get_task(self, task_id):
+            return {
+                "id": task_id,
+                "status": "SUCCESS",
+                "progress": 100,
+                "resourceStatus": "AVAILABLE",
+                "burn": burn,
+                "needSubtitle": False,
+                "outputs": {
+                    "video": f"/api/tasks/{task_id}/download",
+                },
+            }
+
+    result = _run(SubtitleMcpTools(VideoOnlyApi()).get_task_artifacts("task_raw"))
+
+    assert result == {
+        "ok": True,
+        "task_id": "task_raw",
+        "artifacts": [
+            {
+                "type": "video",
+                "filename": "task_raw.mp4",
+                "download_url": "http://business.test/api/tasks/task_raw/download",
+            },
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("burn", "expected_filename"),
+    [("hard", "output_hard.mp4"), ("soft", "output_soft.mp4")],
+)
+def test_artifacts_subtitle_task_preserves_burn_filename_and_unknown_fallback(burn, expected_filename):
+    class SubtitleTaskApi(FakeBusinessApi):
+        async def get_task(self, task_id):
+            return {
+                "id": task_id,
+                "status": "SUCCESS",
+                "progress": 100,
+                "resourceStatus": "AVAILABLE",
+                "burn": burn,
+                "needSubtitle": True,
+                "outputs": {
+                    "video": f"/api/tasks/{task_id}/download",
+                    "custom": f"/api/tasks/{task_id}/custom",
+                },
+            }
+
+    result = _run(SubtitleMcpTools(SubtitleTaskApi()).get_task_artifacts("task_sub"))
+
+    assert result["ok"] is True
+    assert result["artifacts"] == [
+        {
+            "type": "video",
+            "filename": expected_filename,
+            "download_url": "http://business.test/api/tasks/task_sub/download",
+        },
+        {
+            "type": "custom",
+            "filename": "task_sub-custom",
+            "download_url": "http://business.test/api/tasks/task_sub/custom",
+        },
+    ]
