@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import shutil
+import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -28,9 +30,81 @@ from src.service.model_runtime import (
 )
 
 
+_JS_RUNTIME_TIMEOUT_SEC = 3
+_MIN_NODE_MAJOR = 22
+
+
 def _check_binary(command: str) -> str:
     """返回可执行文件状态，不暴露命令行参数或环境变量。"""
     return "available" if shutil.which(command) else "missing"
+
+
+def _run_runtime_version(binary_path: str) -> str | None:
+    """执行运行时 --version 并返回首行输出，异常或超时安全降级为 None。"""
+    try:
+        proc = subprocess.run(
+            [binary_path, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=_JS_RUNTIME_TIMEOUT_SEC,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    lines = [line.strip() for line in (proc.stdout or "").splitlines() if line.strip()]
+    return lines[0] if lines else None
+
+
+def detect_js_runtime() -> dict[str, Any]:
+    """探测后端 PATH 中的 YouTube EJS JavaScript 运行时（优先 Deno，其次 Node.js >= 22）。
+
+    仅返回脱敏后的运行时名称、版本号和可用状态，不暴露可执行文件绝对路径或环境变量。
+    """
+    deno_path = shutil.which("deno")
+    if deno_path:
+        first_line = _run_runtime_version(deno_path)
+        if first_line:
+            match = re.search(r"deno\s+([0-9]+(?:\.[0-9]+)*)", first_line, re.IGNORECASE)
+            if not match:
+                match = re.search(r"([0-9]+\.[0-9]+(?:\.[0-9]+)*)", first_line)
+            if match:
+                return {
+                    "available": True,
+                    "runtime": "deno",
+                    "version": match.group(1),
+                    "status": "available",
+                }
+
+    node_path = shutil.which("node")
+    if node_path:
+        first_line = _run_runtime_version(node_path)
+        if first_line:
+            match = re.search(r"v?([0-9]+(?:\.[0-9]+)*)", first_line)
+            if match:
+                version = match.group(1)
+                major = int(version.split(".", 1)[0])
+                if major >= _MIN_NODE_MAJOR:
+                    return {
+                        "available": True,
+                        "runtime": "node",
+                        "version": version,
+                        "status": "available",
+                    }
+                return {
+                    "available": False,
+                    "runtime": "node",
+                    "version": version,
+                    "status": "unsupported_version",
+                }
+
+    return {
+        "available": False,
+        "runtime": None,
+        "version": None,
+        "status": "missing",
+    }
 
 
 def _check_writable_directory(path: Path) -> str:
@@ -236,6 +310,7 @@ def build_readiness() -> dict[str, Any]:
     ffmpeg_status = _check_binary(settings.ffmpeg_bin)
     ffprobe_status = _check_binary(settings.ffprobe_bin)
     yt_dlp_status = "available" if importlib.util.find_spec("yt_dlp") else "missing"
+    js_runtime_info = detect_js_runtime()
     data_dir_status = _check_writable_directory(settings.data_dir)
     db_dir_status = _check_writable_directory(settings.db_path.parent)
 
@@ -351,6 +426,7 @@ def build_readiness() -> dict[str, Any]:
             "ffmpeg": ffmpeg_status,
             "ffprobe": ffprobe_status,
             "yt_dlp": yt_dlp_status,
+            "js_runtime": js_runtime_info["status"],
             "data_directory": data_dir_status,
             "database_directory": db_dir_status,
             "subtitle_filter": "available" if hard_burn_ready else "missing",
@@ -359,6 +435,7 @@ def build_readiness() -> dict[str, Any]:
         "capabilities": {
             "download": download_ready,
             "ffprobe_available": ffprobe_status == "available",
+            "youtube_ejs": bool(js_runtime_info["available"]),
             "full_pipeline": full_pipeline_ready,
             "hard_burn": hard_burn_ready,
             "soft_burn": full_pipeline_ready,

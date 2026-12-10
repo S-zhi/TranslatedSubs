@@ -179,9 +179,9 @@ SQLite 先原子预留名额，再调用 InstaBox。创建请求、幂等键、�
 
 “工作台已就绪”表示 Web、API、Redis 和实例鉴权通过检查，不等于字幕模型和所有插件已准备好。
 
-- 基础 Dockerfile 提供 Python 依赖与 FFmpeg，不预填云端 API Key或下载模型权重。
+- 基础 Dockerfile 提供 Python 依赖、FFmpeg 与轻量 Deno（`/usr/local/bin/deno`），不预填云端 API Key 或下载模型权重。
 - Whisper 需要在设置中下载所选模型；本地英译中需要相应可选依赖和模型，或自行配置云端兼容翻译服务。见[本地英译中](./local-translation.md)。
-- YouTube 下载还需要在后端镜像中安装 Deno / Node.js 22+；基础 Dockerfile 未包含该运行时，见 [YouTube 下载检查](./local-quick-start.md#youtube-下载检查)。
+- YouTube 下载所需的 Deno 运行时已内置在基础 Dockerfile 中，可配合 `yt-dlp-ejs` 直接运行；可通过 `/api/tasks/probe/ytdlp-info` 与 `/api/health/ready` 核对状态，见 [YouTube 下载检查](./local-quick-start.md#youtube-下载检查)。
 - TTS、人声分离和 Drive 按需另行配置。短期体验不要上传需要长期保留的工作文件。
 
 ## 验证与上线验收

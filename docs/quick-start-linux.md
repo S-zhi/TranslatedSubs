@@ -38,7 +38,7 @@ curl http://127.0.0.1:8000/api/health
 - `uv`
 - 正在运行的 Redis 服务。Python 依赖 `redis>=5` 只是客户端库，不会安装或启动 Redis。
 - FFmpeg、FFprobe；硬字幕还要求 FFmpeg 含 `subtitles`/libass 滤镜
-- 下载 YouTube 还需要后端服务的 `PATH` 中有 Deno 或 Node.js 22 及以上版本；`uv sync` 安装配套 EJS Python 组件，但不会安装 JavaScript 运行时，见[下载检查](./local-quick-start.md#youtube-下载检查)
+- 下载 YouTube 还需要后端服务的 `PATH` 中有 Deno 或 Node.js 22 及以上版本；一键安装脚本 `install.sh` 默认检测并在缺失时自动安装轻量 Deno 到 `/usr/local/bin/deno`（可设 `SUBTRANS_INSTALL_DENO=0` 跳过），手动源码部署时需自行准备并确认服务 `PATH` 可见，见[下载检查](./local-quick-start.md#youtube-下载检查)
 - 首次下载本地翻译/识别模型时需要网络；服务启动本身不需要云端 API Key
 - 建议至少 2 核 CPU、4 GB 内存，并为视频产物预留足够磁盘空间
 

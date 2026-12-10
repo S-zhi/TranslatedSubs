@@ -8,6 +8,7 @@ import {
 } from "../js/developer-sites-data.js";
 import {
   findLatestProbeRecord,
+  formatJsRuntimeBadge,
   deriveSiteStats,
   isHttpUrl,
   normalizeHostname,
@@ -156,4 +157,42 @@ test("HTTP URL validation rejects unsupported and malformed values", () => {
   assert.equal(isHttpUrl("ftp://example.com/video"), false);
   assert.equal(isHttpUrl("not a URL"), false);
   assert.equal(isHttpUrl(""), false);
+});
+
+test("formatJsRuntimeBadge formats deno, node>=22, outdated node, missing, and error states", () => {
+  const deno = formatJsRuntimeBadge({
+    jsRuntimeAvailable: true,
+    jsRuntime: "deno",
+    jsRuntimeVersion: "2.3.3",
+  });
+  assert.equal(deno.text, "deno 2.3.3");
+  assert.equal(deno.state, "active");
+
+  const nodeOk = formatJsRuntimeBadge({
+    jsRuntimeAvailable: true,
+    jsRuntime: "node",
+    jsRuntimeVersion: "22.14.0",
+  });
+  assert.equal(nodeOk.text, "node 22.14.0");
+  assert.equal(nodeOk.state, "active");
+
+  const nodeOld = formatJsRuntimeBadge({
+    jsRuntimeAvailable: false,
+    jsRuntime: "node",
+    jsRuntimeVersion: "20.11.1",
+  });
+  assert.equal(nodeOld.text, "node 20.11.1 (需 >=22)");
+  assert.equal(nodeOld.state, "warn");
+
+  const missing = formatJsRuntimeBadge({
+    jsRuntimeAvailable: false,
+    jsRuntime: null,
+    jsRuntimeVersion: null,
+  });
+  assert.equal(missing.text, "未安装（YouTube 受限）");
+  assert.equal(missing.state, "warn");
+
+  const unknown = formatJsRuntimeBadge(null);
+  assert.equal(unknown.text, "环境未知");
+  assert.equal(unknown.state, "unknown");
 });

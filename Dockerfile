@@ -1,3 +1,6 @@
+ARG DENO_VERSION=2.3.3
+FROM denoland/deno:bin-${DENO_VERSION} AS deno-bin
+
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -9,6 +12,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates ffmpeg fontconfig fonts-noto-cjk libgomp1 \
     && rm -rf /var/lib/apt/lists/*
+
+COPY --from=deno-bin --chmod=0755 /deno /usr/local/bin/deno
 
 RUN python -m pip install --no-cache-dir uv
 
