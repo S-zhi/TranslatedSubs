@@ -8,6 +8,7 @@ import threading
 import wave
 from pathlib import Path
 from src.core.ffmpeg_utils import run_ffmpeg
+from src.core.srt_utils import Subtitle, parse_srt
 
 logger = logging.getLogger(__name__)
 _MODEL_LOCK = threading.Lock()
@@ -25,23 +26,17 @@ class TTSError(RuntimeError):
     code = "tts_error"
 
 
-def _blocks(path: Path) -> list[tuple[float, float, str]]:
-    content = path.read_text(encoding="utf-8-sig")
-    result = []
-    for block in re.split(r"\n\s*\n", content.strip()):
-        lines = block.splitlines()
-        timing = next((line for line in lines if "-->" in line), None)
-        if timing is None:
-            continue
-        start, end = timing.split("-->", 1)
-        def seconds(value: str) -> float:
-            value = value.strip().split()[0].replace(",", ".")
-            hours, minutes, sec = value.split(":")
-            return int(hours) * 3600 + int(minutes) * 60 + float(sec)
-        index = lines.index(timing)
-        text = "\n".join(lines[index + 1:]).strip()
-        result.append((seconds(start), seconds(end), text))
-    return result
+def _load_subtitles(path: Path, label: str) -> list[Subtitle]:
+    if not path.is_file():
+        raise TTSError(f"{label}文件不存在：{path}")
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise TTSError(f"读取{label}失败：{exc}") from exc
+    try:
+        return parse_srt(raw)
+    except (ValueError, OSError) as exc:
+        raise TTSError(f"解析{label}失败：{exc}") from exc
 
 
 def _text_for_translation(translated: str, original: str | None, bilingual: bool) -> str:
@@ -126,11 +121,11 @@ def generate_timeline_audio(
     if speed <= 0 or speed > 4:
         raise TTSError("Kokoro 语速必须在 0 到 4 之间")
     lang = "zh" if target_lang.lower().startswith("zh") else "en"
-    translated = _blocks(Path(translated_srt))
-    originals = _blocks(Path(original_srt))
+    translated = _load_subtitles(Path(translated_srt), "译文字幕")
+    originals = _load_subtitles(Path(original_srt), "原文字幕")
     if not translated:
         raise TTSError("译文字幕中没有可配音的文本")
-    total = max(duration or 0, max(end for _, end, _ in translated))
+    total = max(duration or 0, max(sub.end for sub in translated))
     # Keep the one-argument hook contract used by existing integrations and
     # tests when no custom model was requested.
     pipeline = _pipeline(lang) if model_id is None else _pipeline(lang, model_id=model_id)
@@ -157,15 +152,16 @@ def generate_timeline_audio(
 
     def right_bound(i: int) -> float:
         """Elastic window: borrow the silent gap up to the next subtitle."""
-        own_end = translated[i][1]
+        own_end = translated[i].end
         next_starts = [
-            nxt[0] for nxt in translated[i + 1:] if nxt[0] > own_end
+            nxt.start for nxt in translated[i + 1:] if nxt.start > own_end
         ]
         return max(own_end, min(next_starts) if next_starts else total)
 
     next_start_bounds = [right_bound(index) for index in range(len(translated))]
 
-    for index, (start, end, raw_text) in enumerate(translated):
+    for index, sub in enumerate(translated):
+        start, end, raw_text = sub.start, sub.end, sub.text
         if cancel_check is not None:
             try:
                 cancel_check()
@@ -173,7 +169,7 @@ def generate_timeline_audio(
                 discard_timeline()
                 raise
         try:
-            original_text = originals[index][2] if index < len(originals) else None
+            original_text = originals[index].text if index < len(originals) else None
             text = _text_for_translation(raw_text, original_text, bilingual)
         except Exception:
             discard_timeline()
