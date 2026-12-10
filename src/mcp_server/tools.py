@@ -212,8 +212,19 @@ class SubtitleMcpTools:
             }
 
         burn = status.get("burn")
-        video_name = "output_hard.mp4" if burn == "hard" else "output_soft.mp4" if burn == "soft" else f"{task_id}.mp4"
-        filenames = {"video": video_name, "subtitle": f"{task_id}.srt"}
+        if status.get("need_subtitle") is False:
+            video_name = f"{task_id}.mp4"
+        elif burn == "hard":
+            video_name = "output_hard.mp4"
+        elif burn == "soft":
+            video_name = "output_soft.mp4"
+        else:
+            video_name = f"{task_id}.mp4"
+        filenames = {
+            "video": video_name,
+            "subtitle": f"{task_id}.srt",
+            "dubbedVideo": "output_dubbed.mp4",
+        }
         artifacts = [
             {
                 "type": kind,
