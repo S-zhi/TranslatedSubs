@@ -146,8 +146,128 @@ def test_start_retention_scheduler(tmp_path):
     assert not retention_scheduler._scheduler_thread.is_alive()
 
 
-def test_stop_retention_scheduler_without_thread_is_safe():
+def test_stop_retention_scheduler_without_thread_is_safe(monkeypatch, caplog):
+    monkeypatch.setattr(retention_scheduler, "_scheduler_thread", None)
+    with caplog.at_level("WARNING", logger="src.service.retention_scheduler"):
+        stop_retention_scheduler()
+    assert caplog.records == []
+
+
+def test_start_retention_scheduler_is_idempotent(monkeypatch, caplog):
+    cleanup_entered = threading.Event()
+    monkeypatch.setattr(
+        retention_scheduler,
+        "execute_retention_cleanup",
+        lambda *_args, **_kwargs: cleanup_entered.set(),
+    )
     stop_retention_scheduler()
+
+    try:
+        start_retention_scheduler(check_interval_sec=3600.0)
+        assert cleanup_entered.wait(timeout=5.0)
+        first_thread = retention_scheduler._scheduler_thread
+        assert first_thread is not None and first_thread.is_alive()
+
+        start_retention_scheduler(check_interval_sec=3600.0)
+        assert retention_scheduler._scheduler_thread is first_thread
+        assert first_thread.is_alive()
+
+        with caplog.at_level("WARNING", logger="src.service.retention_scheduler"):
+            stop_retention_scheduler()
+        assert not first_thread.is_alive()
+        assert caplog.records == []
+    finally:
+        stop_retention_scheduler()
+
+
+def test_stop_retention_scheduler_timeout_logs_warning_and_exits_after_unblock(
+    monkeypatch, caplog
+):
+    entered = threading.Event()
+    release = threading.Event()
+
+    def blocked_cleanup(*_args, **_kwargs):
+        entered.set()
+        release.wait(timeout=5.0)
+        return None
+
+    monkeypatch.setattr(retention_scheduler, "execute_retention_cleanup", blocked_cleanup)
+    stop_retention_scheduler()
+
+    thread = None
+    try:
+        start_retention_scheduler(check_interval_sec=3600.0)
+        assert entered.wait(timeout=5.0)
+        thread = retention_scheduler._scheduler_thread
+        assert thread is not None and thread.is_alive()
+
+        with caplog.at_level("WARNING", logger="src.service.retention_scheduler"):
+            stop_retention_scheduler(timeout_sec=0.05)
+
+        assert retention_scheduler._stop_event.is_set()
+        assert thread.is_alive()
+        assert any("保留策略调度线程" in record.message for record in caplog.records)
+
+        release.set()
+        thread.join(timeout=5.0)
+        assert not thread.is_alive()
+    finally:
+        release.set()
+        if thread is not None:
+            thread.join(timeout=5.0)
+
+
+def test_normal_api_lifespan_starts_and_stops_real_retention_scheduler(
+    monkeypatch, caplog
+):
+    import importlib
+    from fastapi.testclient import TestClient
+
+    app_module = importlib.import_module("src.handler.app")
+    cleanup_entered = threading.Event()
+
+    class FakeManager:
+        def start_warmup(self):
+            return False
+
+        def cancel_warmup(self):
+            return True
+
+    monkeypatch.delenv("SUBTRANS_DESKTOP", raising=False)
+    monkeypatch.setattr(app_module, "initialize_config_document", lambda: None)
+    monkeypatch.setattr(app_module, "get_store", lambda: object())
+    monkeypatch.setattr(app_module.tasks, "scan_missing_terminal", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(app_module, "get_translation_model_manager", lambda: FakeManager())
+    monkeypatch.setattr(app_module, "recover_interrupted_tasks", lambda: [])
+    monkeypatch.setattr(app_module, "start_config_subscription", lambda: None)
+    monkeypatch.setattr(app_module, "stop_config_subscription", lambda: None)
+    monkeypatch.setattr(app_module, "get_probe_store", lambda: object())
+    monkeypatch.setattr(app_module, "start_startup_probe", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(app_module, "stop_startup_probe", lambda: None)
+    monkeypatch.setattr(app_module, "shutdown_executor", lambda **_kwargs: None)
+    monkeypatch.setattr(
+        retention_scheduler,
+        "execute_retention_cleanup",
+        lambda *_args, **_kwargs: cleanup_entered.set(),
+    )
+
+    stop_retention_scheduler()
+    thread = None
+    try:
+        with caplog.at_level("WARNING", logger="src.service.retention_scheduler"):
+            with TestClient(app_module.create_app()) as client:
+                assert cleanup_entered.wait(timeout=5.0)
+                thread = retention_scheduler._scheduler_thread
+                assert thread is not None
+                assert thread.is_alive()
+                assert client.get("/api/health").status_code == 200
+
+        assert thread is not None
+        assert not thread.is_alive()
+        assert retention_scheduler._stop_event.is_set()
+        assert caplog.records == []
+    finally:
+        stop_retention_scheduler()
 
 
 def test_execute_retention_cleanup_reuses_deps_singleton_stores(tmp_path, monkeypatch):

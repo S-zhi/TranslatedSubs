@@ -95,10 +95,20 @@ def stop_retention_scheduler(timeout_sec: float = 2.0) -> None:
     thread = _scheduler_thread
     if thread is not None:
         thread.join(timeout=timeout_sec)
+        if thread.is_alive():
+            logger.warning(
+                "保留策略调度线程在 %.2fs 内未退出，应用将继续关闭",
+                timeout_sec,
+            )
     with _async_state_lock:
         async_thread = _async_worker_thread
     if async_thread is not None and async_thread is not threading.current_thread():
         async_thread.join(timeout=timeout_sec)
+        if async_thread.is_alive():
+            logger.warning(
+                "保留策略异步清理线程在 %.2fs 内未退出，应用将继续关闭",
+                timeout_sec,
+            )
 
 
 def _async_cleanup_worker() -> None:
