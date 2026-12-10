@@ -819,3 +819,32 @@ test("console upload shows real-time progress, cancels cleanly, and supports ret
     globalThis.requestAnimationFrame = prevRaf;
   }
 });
+
+test("Api.getSubtitles omits query string by default and encodes version when provided", async () => {
+  const requestedUrls = [];
+  mockFetchHandler = async (url) => {
+    requestedUrls.push(url);
+    return {
+      ok: true,
+      json: async () => ({
+        taskId: "task_1",
+        hasOriginal: true,
+        hasTranslated: true,
+        original: [],
+        translated: [],
+        currentVersion: null,
+        versions: ["v1", "v2"],
+      }),
+    };
+  };
+
+  await Api.getSubtitles("task_1");
+  await Api.getSubtitles("task_1", "v1");
+  await Api.getSubtitles("task_1", "backup 1/2");
+
+  assert.deepEqual(requestedUrls, [
+    "http://localhost:8000/api/tasks/task_1/subtitles",
+    "http://localhost:8000/api/tasks/task_1/subtitles?version=v1",
+    "http://localhost:8000/api/tasks/task_1/subtitles?version=backup%201%2F2",
+  ]);
+});

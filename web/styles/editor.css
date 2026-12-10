@@ -111,13 +111,17 @@
 .editor__sep { width: 1px; height: 18px; background: var(--border); margin: 0 2px; }
 
 .editor__version { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); }
-.editor__versioninput {
+.editor__versioninput,
+.editor__versionselect {
   font: inherit; font-size: 12px;
-  width: 92px; padding: 5px 8px;
+  padding: 5px 8px;
   background: var(--surface-2); color: var(--text);
   border: 1px solid var(--border); border-radius: var(--r-control);
 }
-.editor__versioninput:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.editor__versioninput { width: 92px; }
+.editor__versionselect { min-width: 108px; max-width: 150px; cursor: pointer; }
+.editor__versioninput:focus,
+.editor__versionselect:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .editor__versioninput::placeholder { color: var(--text-3); }
 
 .btn--reburn { background: var(--amber-soft); color: var(--amber-text); border-color: color-mix(in srgb, var(--amber) 36%, var(--border)); }

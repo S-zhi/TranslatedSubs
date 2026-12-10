@@ -112,6 +112,22 @@ def _require(store: TaskStore, task_id: str):
 
 _Locale = Literal["original", "translated"]
 _LOCALE_TO_FILENAME = {"original": ORIGINAL_SRT, "translated": TRANSLATED_SRT}
+_VERSION_RE = re.compile(r"[A-Za-z0-9._-]{1,16}")
+_VERSION_FILE_PATTERNS = tuple(
+    re.compile(
+        rf"^{re.escape(Path(filename).stem)}\.(?P<version>[A-Za-z0-9._-]{{1,16}}){re.escape(Path(filename).suffix)}$"
+    )
+    for filename in (ORIGINAL_SRT, TRANSLATED_SRT)
+)
+
+
+def _normalize_version(v: Optional[str]) -> Optional[str]:
+    """校验并规范化字幕版本号。None / 空串代表当前主字幕；拒绝路径穿越与非法字符。"""
+    if v is None or v == "":
+        return None
+    if ".." in v or v.startswith(".") or v.endswith(".") or not _VERSION_RE.fullmatch(v):
+        raise ValueError("version 仅支持字母/数字/点/下划线/连字符，长度 1-16，且不能以点开头/结尾或包含 ..")
+    return v
 
 
 # ---------- Pydantic 模型 ----------
@@ -146,11 +162,7 @@ class SubtitleDocument(BaseModel):
     @field_validator("version")
     @classmethod
     def _validate_version(cls, v: Optional[str]) -> Optional[str]:
-        if v is None or v == "":
-            return None
-        if not re.fullmatch(r"[A-Za-z0-9._-]{1,16}", v):
-            raise ValueError("version 仅支持字母/数字/点/下划线/连字符，长度 1-16")
-        return v
+        return _normalize_version(v)
 
 
 class SubtitleUpdateOut(BaseModel):
@@ -169,6 +181,8 @@ class SubtitlesOut(BaseModel):
     hasTranslated: bool
     original: List[SubtitleEntry] = Field(default_factory=list)
     translated: List[SubtitleEntry] = Field(default_factory=list)
+    currentVersion: Optional[str] = None
+    versions: List[str] = Field(default_factory=list)
 
 
 class ReburnOut(BaseModel):
@@ -180,11 +194,48 @@ class ReburnOut(BaseModel):
 
 # ---------- 辅助 ----------
 
-def _read_locale_entries(d: Path, locale: _Locale) -> tuple[bool, List[SubtitleEntry]]:
-    """读取任务目录对应 locale 的 SRT，返回 (是否存在, 结构化条目)。"""
-    filename = _LOCALE_TO_FILENAME[locale]
-    path = d / filename
-    if not path.exists():
+def _list_subtitle_versions(d: Path) -> List[str]:
+    """扫描任务目录下合法的字幕历史版本（original.<ver>.srt / translated.<ver>.srt），去重排序。"""
+    if not d.is_dir():
+        return []
+    resolved_dir = d.resolve()
+    versions: set[str] = set()
+    for p in d.iterdir():
+        if p.is_symlink() or not p.is_file():
+            continue
+        try:
+            if p.resolve().parent != resolved_dir:
+                continue
+        except OSError:
+            continue
+        for pattern in _VERSION_FILE_PATTERNS:
+            match = pattern.fullmatch(p.name)
+            if not match:
+                continue
+            candidate = match.group("version")
+            try:
+                normalized = _normalize_version(candidate)
+            except ValueError:
+                continue
+            if normalized is not None:
+                versions.add(normalized)
+            break
+    return sorted(versions)
+
+
+def _read_locale_entries(
+    d: Path,
+    locale: _Locale,
+    version: Optional[str] = None,
+) -> tuple[bool, List[SubtitleEntry]]:
+    """读取任务目录对应 locale（及可选 version）的 SRT，返回 (是否存在, 结构化条目)。"""
+    path, _ = _resolve_target_path(d, locale, version)
+    if path.is_symlink() or not path.is_file():
+        return False, []
+    try:
+        if path.resolve().parent != d.resolve():
+            return False, []
+    except OSError:
         return False, []
     subs = parse_srt(path)
     return True, [_to_entry(s, i) for i, s in enumerate(subs)]
@@ -214,17 +265,31 @@ def _resolve_target_path(d: Path, locale: _Locale, version: Optional[str]) -> tu
 # ---------- 路由 ----------
 
 @router.get("/{task_id}/subtitles", response_model=SubtitlesOut, dependencies=[Depends(require_api_token)])
-def get_subtitles(task_id: str, store: TaskStore = Depends(get_store)) -> SubtitlesOut:
-    """读取任务当前 ORIGINAL_SRT / TRANSLATED_SRT，解析为结构化 JSON 供前端编辑。
+def get_subtitles(
+    task_id: str,
+    version: Optional[str] = None,
+    store: TaskStore = Depends(get_store),
+) -> SubtitlesOut:
+    """读取任务当前或指定版本的 ORIGINAL_SRT / TRANSLATED_SRT，解析为结构化 JSON 供前端编辑。
 
     没有生成的 locale 返回空数组 + hasX=False，前端据此隐藏对应面板。
     """
     rec = _require(store, task_id)
+    try:
+        normalized_version = _normalize_version(version)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     d = task_dir(task_id)
-    has_o, originals = _read_locale_entries(d, "original")
-    has_t, translateds = _read_locale_entries(d, "translated")
+    has_o, originals = _read_locale_entries(d, "original", normalized_version)
+    has_t, translateds = _read_locale_entries(d, "translated", normalized_version)
 
     if not has_o and not has_t:
+        if normalized_version is not None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"字幕版本 {normalized_version} 不存在",
+            )
         raise HTTPException(
             status_code=409,
             detail="该任务尚未生成字幕，请先运行一次完整流水线",
@@ -238,6 +303,8 @@ def get_subtitles(task_id: str, store: TaskStore = Depends(get_store)) -> Subtit
         hasTranslated=has_t,
         original=originals,
         translated=translateds,
+        currentVersion=normalized_version,
+        versions=_list_subtitle_versions(d),
     )
 
 

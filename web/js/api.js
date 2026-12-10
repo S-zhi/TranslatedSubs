@@ -865,9 +865,10 @@ const RealApi = {
     return res.json();
   },
 
-  // 拉取任务 current subtitles（original + translated），解析为前端可编辑结构
-  async getSubtitles(id) {
-    const res = await request(this.base, `/api/tasks/${id}/subtitles`);
+  // 拉取任务 current subtitles（original + translated）或指定历史版本，解析为前端可编辑结构
+  async getSubtitles(id, version = null) {
+    const query = version ? `?version=${encodeURIComponent(version)}` : "";
+    const res = await request(this.base, `/api/tasks/${id}/subtitles${query}`);
     if (!res.ok) throw await readError(res, "读取字幕失败");
     return res.json();
   },
@@ -1628,26 +1629,67 @@ const MockApi = (() => {
     },
 
     // 示例模式下的字幕编辑：内存中维护一份，供前端 UI 调试
-    async getSubtitles(id) {
+    async getSubtitles(id, version = null) {
       await delay(120);
       const t = find(id);
       if (!t) throw new Error("任务不存在");
       const seed = MockApi._subtitles[id] || MockApi._seedSubs(t);
       MockApi._subtitles[id] = seed;
-      return { taskId: id, title: t.title, burn: t.burn || "hard", ...seed };
+      const versions = Object.keys(seed._versions || {}).sort();
+      if (version) {
+        const verDoc = seed._versions?.[version];
+        if (!verDoc || (!verDoc.original && !verDoc.translated)) {
+          throw new Error(`字幕版本 ${version} 不存在`);
+        }
+        return {
+          taskId: id,
+          title: t.title,
+          burn: t.burn || "hard",
+          hasOriginal: Boolean(verDoc.original),
+          hasTranslated: Boolean(verDoc.translated),
+          original: (verDoc.original || []).map((e) => ({ ...e })),
+          translated: (verDoc.translated || []).map((e) => ({ ...e })),
+          currentVersion: version,
+          versions,
+        };
+      }
+      return {
+        taskId: id,
+        title: t.title,
+        burn: t.burn || "hard",
+        hasOriginal: Boolean(seed.hasOriginal),
+        hasTranslated: Boolean(seed.hasTranslated),
+        original: (seed.original || []).map((e) => ({ ...e })),
+        translated: (seed.translated || []).map((e) => ({ ...e })),
+        currentVersion: null,
+        versions,
+      };
     },
     async saveSubtitles(id, payload) {
       await delay(160);
-      const cur = MockApi._subtitles[id] || {};
-      cur[payload.locale] = payload.entries;
-      if (payload.version) cur[`__v__${payload.locale}__${payload.version}`] = payload.entries;
+      const cur = MockApi._subtitles[id] || {
+        hasOriginal: false,
+        hasTranslated: false,
+        original: [],
+        translated: [],
+      };
+      const cloned = (payload.entries || []).map((e) => ({ ...e }));
+      if (payload.version) {
+        cur._versions = cur._versions || {};
+        cur._versions[payload.version] = cur._versions[payload.version] || {};
+        cur._versions[payload.version][payload.locale] = cloned;
+      } else {
+        cur[payload.locale] = cloned;
+        if (payload.locale === "original") cur.hasOriginal = true;
+        if (payload.locale === "translated") cur.hasTranslated = true;
+      }
       MockApi._subtitles[id] = cur;
       return {
         ok: true,
         taskId: id,
         locale: payload.locale,
         path: payload.version ? `${payload.locale}.${payload.version}.srt` : `${payload.locale}.srt`,
-        count: payload.entries.length,
+        count: cloned.length,
       };
     },
     async reburnSubtitles(id /* , payload */) {

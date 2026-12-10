@@ -374,6 +374,12 @@
                     <i class="ph ph-plus"></i><span>新增条目</span>
                   </button>
                   <span class="editor__sep" aria-hidden="true"></span>
+                  <label class="editor__version" title="选择要预览或恢复的字幕版本">
+                    <span>查看</span>
+                    <select class="editor__versionselect" id="editorVersionSelect" aria-label="切换字幕版本">
+                      <option value="">当前主字幕</option>
+                    </select>
+                  </label>
                   <label class="editor__version" title="不填则覆盖原文件；填了则保存为版本文件">
                     <span>版本</span>
                     <input class="editor__versioninput" id="editorVersion" type="text" placeholder="不填=覆盖" maxlength="16" />
