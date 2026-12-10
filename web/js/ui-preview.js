@@ -12,8 +12,19 @@ let stageEl, listEl;
 let lastStageId = undefined;
 let selectedTrack = "subtitled";
 let currentStage = null;
+let stageMenuAbort = null;
 const VIDEO_AVAILABILITY_TIMEOUT_MS = 5000;
 export const VIDEO_MISSING_TITLE = "视频找不到了";
+export const SUBTITLE_EXPORT_OPTIONS = [
+  { id: "translated-srt", label: "译文字幕（SRT）", locale: "translated", format: "srt" },
+  { id: "translated-vtt", label: "译文字幕（VTT）", locale: "translated", format: "vtt" },
+  { id: "original-srt", label: "原文字幕（SRT）", locale: "original", format: "srt" },
+  { id: "original-vtt", label: "原文字幕（VTT）", locale: "original", format: "vtt" },
+];
+
+export function subtitleExportUrl(taskId, option = null) {
+  return Api.downloadUrl(taskId, "subtitle", option);
+}
 
 export function isVideoKnownMissing(task, videoKind) {
   if (videoKind === "dubbed") {
@@ -92,6 +103,10 @@ export function initPreview() {
   lastStageId = undefined;
   selectedTrack = "subtitled";
   currentStage = null;
+  if (stageMenuAbort) {
+    stageMenuAbort.abort();
+    stageMenuAbort = null;
+  }
   subscribe(renderPreview);
   if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
     if (typeof document.removeEventListener === "function") {
@@ -239,7 +254,9 @@ function applyStageCopy(stageRef) {
     modeTag,
     burnTag,
     folder,
-    dlSub,
+    dlSubTrigger,
+    dlSubMenu,
+    dlSubItems,
   } = stageRef;
 
   const displayTitle = sel.title || translate("成品视频");
@@ -268,13 +285,16 @@ function applyStageCopy(stageRef) {
   applyDownloadVideoButton(stageRef);
 
   const dlSubLabel = translate("下载字幕");
-  dlSub.disabled = !hasSubtitledVideo;
-  setButtonLabel(
-    dlSub,
-    "ph-closed-captioning",
-    dlSubLabel,
-    hasSubtitledVideo ? dlSubLabel : translate("该任务未生成字幕"),
-  );
+  dlSubTrigger.disabled = !hasSubtitledVideo;
+  dlSubTrigger.title = hasSubtitledVideo ? dlSubLabel : translate("该任务未生成字幕");
+  dlSubTrigger.setAttribute("aria-label", dlSubLabel);
+  dlSubTrigger.innerHTML = `<i class="ph ph-closed-captioning" aria-hidden="true"></i><span>${escapeHtml(dlSubLabel)}</span><i class="ph ph-caret-down stage__menu-caret" aria-hidden="true"></i>`;
+  if (dlSubMenu) {
+    dlSubMenu.setAttribute("aria-label", dlSubLabel);
+  }
+  for (const { item, opt } of dlSubItems) {
+    item.textContent = translate(opt.label);
+  }
 
   if (stageRef.screenState === "ready") {
     stageRef.video?.setAttribute("aria-label", displayTitle);
@@ -287,6 +307,10 @@ function applyStageCopy(stageRef) {
 }
 
 function renderStage(sel) {
+  if (stageMenuAbort) {
+    stageMenuAbort.abort();
+    stageMenuAbort = null;
+  }
   stageEl.replaceChildren();
 
   if (!sel) {
@@ -327,10 +351,6 @@ function renderStage(sel) {
   folder.type = "button";
   const dlVideo = el("button", "btn btn--primary btn--sm");
   dlVideo.type = "button";
-  const dlSub = el("button", "btn btn--ghost btn--sm");
-  dlSub.type = "button";
-  actions.append(folder, dlVideo, dlSub);
-
   const stageRef = {
     kind: "task",
     locale: getLocale(),
@@ -353,8 +373,18 @@ function renderStage(sel) {
     burnTag,
     folder,
     dlVideo,
-    dlSub,
+    dlSubTrigger: null,
+    dlSubMenu: null,
+    dlSubItems: [],
   };
+  const dlSubControl = buildSubtitleExportMenu(
+    hasSubtitledVideo,
+    (opt) => open(stageRef.task, "subtitle", { locale: opt.locale, format: opt.format }),
+  );
+  stageRef.dlSubTrigger = dlSubControl.trigger;
+  stageRef.dlSubMenu = dlSubControl.menu;
+  stageRef.dlSubItems = dlSubControl.items;
+  actions.append(folder, dlVideo, dlSubControl.wrap);
   currentStage = stageRef;
 
   tracks.addEventListener("click", (event) => {
@@ -365,7 +395,6 @@ function renderStage(sel) {
   });
   folder.addEventListener("click", () => openFolder(stageRef.task));
   dlVideo.addEventListener("click", () => open(stageRef.task, videoKind));
-  dlSub.addEventListener("click", () => open(stageRef.task, "subtitle"));
 
   applyStageCopy(stageRef);
 
@@ -412,18 +441,79 @@ function showStageVideoMissing(stageRef) {
   applyDownloadVideoButton(stageRef);
 }
 
-function open(sel, kind) {
+function buildSubtitleExportMenu(hasSubtitledVideo, onSelect) {
+  const wrap = el("div", "stage__menu");
+  const trigger = el("button", "btn btn--ghost btn--sm stage__menu-trigger");
+  trigger.type = "button";
+  trigger.setAttribute("aria-haspopup", "menu");
+  trigger.setAttribute("aria-expanded", "false");
+  if (!hasSubtitledVideo) {
+    trigger.disabled = true;
+    wrap.append(trigger);
+    return { wrap, trigger, menu: null, items: [] };
+  }
+
+  const menu = el("div", "stage__menu-list");
+  menu.setAttribute("role", "menu");
+  menu.hidden = true;
+
+  const setOpen = (opened) => {
+    menu.hidden = !opened;
+    wrap.classList.toggle?.("is-open", opened);
+    trigger.setAttribute("aria-expanded", String(opened));
+  };
+
+  const items = [];
+  for (const opt of SUBTITLE_EXPORT_OPTIONS) {
+    const item = el("button", "stage__menu-item");
+    item.type = "button";
+    item.setAttribute("role", "menuitem");
+    item.dataset.locale = opt.locale;
+    item.dataset.format = opt.format;
+    item.addEventListener("click", () => {
+      setOpen(false);
+      onSelect(opt);
+    });
+    menu.append(item);
+    items.push({ item, opt });
+  }
+
+  trigger.addEventListener("click", (event) => {
+    event?.stopPropagation?.();
+    setOpen(menu.hidden);
+  });
+
+  stageMenuAbort = new AbortController();
+  const { signal } = stageMenuAbort;
+  if (typeof document !== "undefined" && document.addEventListener) {
+    document.addEventListener("click", (event) => {
+      if (!menu.hidden && !wrap.contains(event.target)) {
+        setOpen(false);
+      }
+    }, { signal });
+    document.addEventListener("keydown", (event) => {
+      if (!menu.hidden && event.key === "Escape") {
+        setOpen(false);
+      }
+    }, { signal });
+  }
+
+  wrap.append(trigger, menu);
+  return { wrap, trigger, menu, items };
+}
+
+function open(sel, kind, options = null) {
   if (USE_MOCK) {
     toast(translate("示例模式：下载占位"));
     return;
   }
   try {
-    if (exportDesktopArtifact(sel.id, kind)) return;
+    if (exportDesktopArtifact(sel.id, kind, globalThis.window, options)) return;
   } catch (_) {
     toast(translate("无法打开保存对话框，请重试。"), "ph-warning-circle");
     return;
   }
-  window.open(Api.downloadUrl(sel.id, kind), "_blank");
+  window.open(Api.downloadUrl(sel.id, kind, options), "_blank");
 }
 
 // 打开当前预览视频对应的本地产物文件夹。

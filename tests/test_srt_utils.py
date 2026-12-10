@@ -8,6 +8,8 @@ from src.core.srt_utils import (
     Subtitle,
     decode_srt_bytes,
     format_timestamp,
+    format_vtt,
+    format_vtt_timestamp,
     parse_srt,
     parse_timestamp,
     read_srt_content,
@@ -239,3 +241,30 @@ def test_parse_srt_leading_fake_arrow_cr_endings_and_trailing_attrs():
 def test_parse_timestamp_rejects_invalid_values(bad_ts):
     with pytest.raises(ValueError):
         parse_timestamp(bad_ts)
+
+
+def test_format_vtt_timestamp_basic_and_clamp():
+    assert format_vtt_timestamp(0) == "00:00:00.000"
+    assert format_vtt_timestamp(1.5) == "00:00:01.500"
+    assert format_vtt_timestamp(3661.123) == "01:01:01.123"
+    assert format_vtt_timestamp(-2.5) == "00:00:00.000"
+
+
+def test_format_vtt_empty():
+    assert format_vtt([]) == "WEBVTT\n"
+
+
+def test_format_vtt_single_and_multiline_bilingual():
+    subs = [
+        Subtitle(1, 0.0, 1.5, "Hello"),
+        Subtitle(2, 3661.123, 3665.5, "Good morning\n早上好"),
+    ]
+    vtt = format_vtt(subs)
+    assert vtt == (
+        "WEBVTT\n\n"
+        "00:00:00.000 --> 00:00:01.500\n"
+        "Hello\n\n"
+        "01:01:01.123 --> 01:01:05.500\n"
+        "Good morning\n"
+        "早上好\n"
+    )

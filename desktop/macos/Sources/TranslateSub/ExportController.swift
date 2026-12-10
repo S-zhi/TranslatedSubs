@@ -9,7 +9,7 @@ final class ExportController {
     private var progress: NSPanel?
     private var busy = false
 
-    func export(taskID: String, kind: ExportKind, client: BackendClient, window: NSWindow) {
+    func export(taskID: String, kind: ExportKind, subtitle: SubtitleExportOptions = .default, client: BackendClient, window: NSWindow) {
         guard !busy else { return }
         busy = true
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: 110),
@@ -28,13 +28,14 @@ final class ExportController {
             var downloaded: URL?
             defer { if let downloaded { try? FileManager.default.removeItem(at: downloaded) } }
             do {
-                downloaded = try await client.download(taskID: taskID, kind: kind)
+                downloaded = try await client.download(taskID: taskID, kind: kind, subtitle: subtitle)
                 try Task.checkCancellation()
                 self.endProgress(window: window)
                 let save = NSSavePanel()
                 save.title = "导出\(kind == .video ? "视频" : "字幕")"
-                save.nameFieldStringValue = "\(taskID).\(kind.fileExtension)"
-                save.allowedContentTypes = [kind == .video ? .mpeg4Movie : (UTType(filenameExtension: "srt") ?? .plainText)]
+                save.nameFieldStringValue = BridgeCommand.defaultFilename(taskID: taskID, kind: kind, subtitle: subtitle)
+                let ext = kind == .video ? kind.fileExtension : subtitle.format.rawValue
+                save.allowedContentTypes = [kind == .video ? .mpeg4Movie : (UTType(filenameExtension: ext) ?? .plainText)]
                 save.canCreateDirectories = true
                 self.savePanel = save
                 let response = await withCheckedContinuation { continuation in

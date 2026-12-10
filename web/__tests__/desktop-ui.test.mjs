@@ -62,6 +62,45 @@ test('native exports use real task IDs and fixed kinds; browser fallback is left
   assert.equal(exportDesktopArtifact('task', 'video', { SUBTRANS_DESKTOP: { enabled: true } }), false);
 });
 
+test('native subtitle exports support all locale/format variants and reject invalid options', () => {
+  const win = fakeWindow();
+  assert.equal(exportDesktopArtifact('task_sub', 'subtitle', win, { locale: 'translated', format: 'srt' }), true);
+  assert.equal(exportDesktopArtifact('task_sub', 'subtitle', win, { locale: 'translated', format: 'vtt' }), true);
+  assert.equal(exportDesktopArtifact('task_sub', 'subtitle', win, { locale: 'original', format: 'srt' }), true);
+  assert.equal(exportDesktopArtifact('task_sub', 'subtitle', win, { locale: 'original', format: 'vtt' }), true);
+  assert.deepEqual(win.messages, [
+    { action: 'export', taskId: 'task_sub', kind: 'subtitle' },
+    { action: 'export', taskId: 'task_sub', kind: 'subtitle', format: 'vtt' },
+    { action: 'export', taskId: 'task_sub', kind: 'subtitle', locale: 'original' },
+    { action: 'export', taskId: 'task_sub', kind: 'subtitle', locale: 'original', format: 'vtt' },
+  ]);
+
+  // Also supports passing options as 3rd arg using globalThis.window
+  const prevWin = globalThis.window;
+  globalThis.window = win;
+  try {
+    assert.equal(exportDesktopArtifact('task_sub', 'subtitle', { locale: 'original', format: 'vtt' }), true);
+    assert.deepEqual(win.messages.at(-1), {
+      action: 'export', taskId: 'task_sub', kind: 'subtitle', locale: 'original', format: 'vtt',
+    });
+  } finally {
+    globalThis.window = prevWin;
+  }
+
+  const countBeforeInvalid = win.messages.length;
+  for (const [kind, opts] of [
+    ['subtitle', { locale: 'ja' }],
+    ['subtitle', { format: 'ass' }],
+    ['subtitle', { locale: 'original', extra: 'bad' }],
+    ['video', { locale: 'original' }],
+    ['video', { format: 'vtt' }],
+    ['subtitle', 'vtt'],
+  ]) {
+    assert.equal(exportDesktopArtifact('task_sub', kind, win, opts), false);
+  }
+  assert.equal(win.messages.length, countBeforeInvalid);
+});
+
 test('update navigation accepts credential-free HTTPS only', () => {
   const win = fakeWindow();
   for (const url of ['http://example.org/app.dmg', 'javascript:alert(1)', 'file:///etc/passwd', '/relative',

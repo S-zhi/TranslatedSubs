@@ -31,6 +31,14 @@ function makeElement(tag) {
         names.forEach((n) => current.delete(n));
         element.className = [...current].join(" ");
       },
+      toggle(name, force) {
+        const current = new Set(element.className.split(/\s+/).filter(Boolean));
+        const shouldAdd = force === undefined ? !current.has(name) : Boolean(force);
+        if (shouldAdd) current.add(name);
+        else current.delete(name);
+        element.className = [...current].join(" ");
+        return shouldAdd;
+      },
     },
     setAttribute(name, value) {
       element.attributes[name] = String(value);
@@ -135,11 +143,13 @@ globalThis.document = {
 };
 
 const {
+  SUBTITLE_EXPORT_OPTIONS,
   VIDEO_MISSING_TITLE,
   checkVideoAvailability,
   dubbedTrackState,
   initPreview,
   isVideoKnownMissing,
+  subtitleExportUrl,
 } = await import("../js/ui-preview.js");
 const { setLocale, translate, UI_LOCALES } = await import("../js/i18n.js");
 const { state, setView, setPreviewId } = await import("../js/store.js");
@@ -303,6 +313,10 @@ test("preview empty and populated states localize cleanly in every supported loc
       assert.ok(allCheckingText.includes(translate("下载带字幕视频", loc)), loc);
       assert.ok(allCheckingText.includes(translate("打开文件夹", loc)), loc);
       assert.ok(allCheckingText.includes(translate("下载字幕", loc)), loc);
+      assert.ok(allCheckingText.includes(translate("译文字幕（SRT）", loc)), loc);
+      assert.ok(allCheckingText.includes(translate("译文字幕（VTT）", loc)), loc);
+      assert.ok(allCheckingText.includes(translate("原文字幕（SRT）", loc)), loc);
+      assert.ok(allCheckingText.includes(translate("原文字幕（VTT）", loc)), loc);
       assert.ok(allCheckingText.includes(translate("双语", loc)), loc);
       assert.ok(allCheckingText.includes(translate("硬字幕", loc)), loc);
       assert.ok(allCheckingText.includes(translate("视频轨道", loc)), loc);
@@ -481,6 +495,10 @@ test("switching locale preserves mounted video element, playback state, and avoi
     assert.ok(allEnText.includes(translate("打开文件夹", "en")));
     assert.ok(allEnText.includes(translate("下载带字幕视频", "en")));
     assert.ok(allEnText.includes(translate("下载字幕", "en")));
+    assert.ok(allEnText.includes(translate("译文字幕（SRT）", "en")));
+    assert.ok(allEnText.includes(translate("译文字幕（VTT）", "en")));
+    assert.ok(allEnText.includes(translate("原文字幕（SRT）", "en")));
+    assert.ok(allEnText.includes(translate("原文字幕（VTT）", "en")));
     assert.equal(/[\u4e00-\u9fff]/.test(allEnText), false, `en leaked CJK: ${allEnText}`);
 
     // Switch locale while away from preview, then return — player must still be preserved and copy updated
@@ -501,6 +519,7 @@ test("switching locale preserves mounted video element, playback state, and avoi
     ].join(" | ");
     assert.ok(allFrText.includes(translate("打开文件夹", "fr")));
     assert.ok(allFrText.includes(translate("下载带字幕视频", "fr")));
+    assert.ok(allFrText.includes(translate("原文字幕（VTT）", "fr")));
     assert.equal(/[\u4e00-\u9fff]/.test(allFrText), false, `fr leaked CJK: ${allFrText}`);
   } finally {
     globalThis.fetch = originalFetch;
@@ -565,6 +584,119 @@ test("switching locale updates unavailable fallback copy in place without re-che
     assert.equal(/[\u4e00-\u9fff]/.test(allEnText), false, `unavailable fallback leaked CJK: ${allEnText}`);
   } finally {
     globalThis.fetch = originalFetch;
+    state.tasks = [];
+    state.previewId = null;
+    state.view = "tasks";
+    setLocale("zh-CN", { persist: false });
+  }
+});
+
+test("subtitle export options cover translated/original SRT and VTT URLs", () => {
+  assert.deepEqual(
+    SUBTITLE_EXPORT_OPTIONS.map(({ locale, format }) => `${locale}:${format}`),
+    ["translated:srt", "translated:vtt", "original:srt", "original:vtt"],
+  );
+  assert.equal(
+    subtitleExportUrl("task_99", SUBTITLE_EXPORT_OPTIONS[0]),
+    "http://localhost:8000/api/tasks/task_99/subtitle",
+  );
+  assert.equal(
+    subtitleExportUrl("task_99", SUBTITLE_EXPORT_OPTIONS[1]),
+    "http://localhost:8000/api/tasks/task_99/subtitle?format=vtt",
+  );
+  assert.equal(
+    subtitleExportUrl("task_99", SUBTITLE_EXPORT_OPTIONS[2]),
+    "http://localhost:8000/api/tasks/task_99/subtitle?locale=original",
+  );
+  assert.equal(
+    subtitleExportUrl("task_99", SUBTITLE_EXPORT_OPTIONS[3]),
+    "http://localhost:8000/api/tasks/task_99/subtitle?locale=original&format=vtt",
+  );
+});
+
+test("desktop preview routes all 4 subtitle variants through native export bridge without window.open fallback", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalOpen = globalThis.window.open;
+  const prevDesktop = globalThis.window.SUBTRANS_DESKTOP;
+  const prevWebkit = globalThis.window.webkit;
+  const desktopMessages = [];
+  const openedUrls = [];
+
+  globalThis.fetch = async () => ({ ok: true, status: 204 });
+  globalThis.window.open = (url, target) => {
+    openedUrls.push([url, target]);
+    return {};
+  };
+  globalThis.window.SUBTRANS_DESKTOP = { enabled: true };
+  globalThis.window.webkit = {
+    messageHandlers: {
+      desktop: {
+        postMessage(payload) {
+          desktopMessages.push(payload);
+        },
+      },
+    },
+  };
+
+  try {
+    state.tasks = [
+      {
+        id: "task_desktop_sub",
+        title: "Desktop Export Demo",
+        status: "SUCCESS",
+        sourceLang: "en",
+        targetLang: "zh-CN",
+        mode: "bilingual",
+        burn: "hard",
+        needSubtitle: true,
+        ttsStatus: "PENDING",
+        resourceStatus: "AVAILABLE",
+      },
+    ];
+    state.previewId = "task_desktop_sub";
+    setLocale("zh-CN", { persist: false });
+    setView("preview");
+
+    const stageNode = stageEl.children[0];
+    const barNode = stageNode.children[1];
+    const actionsNode = barNode.children[2];
+    const menuWrap = actionsNode.children[2];
+    const [trigger, menu] = menuWrap.children;
+
+    assert.equal(menu.children.length, 4);
+    for (const item of menu.children) {
+      trigger.click();
+      assert.equal(menu.hidden, false);
+      item.click();
+      assert.equal(menu.hidden, true);
+    }
+
+    assert.deepEqual(desktopMessages, [
+      { action: "export", taskId: "task_desktop_sub", kind: "subtitle" },
+      { action: "export", taskId: "task_desktop_sub", kind: "subtitle", format: "vtt" },
+      { action: "export", taskId: "task_desktop_sub", kind: "subtitle", locale: "original" },
+      { action: "export", taskId: "task_desktop_sub", kind: "subtitle", locale: "original", format: "vtt" },
+    ]);
+    assert.deepEqual(openedUrls, [], "desktop mode must never fall back to window.open for any subtitle variant");
+
+    // In browser mode (non-desktop), all 4 subtitle variants fall back to window.open with the matching URL
+    globalThis.window.SUBTRANS_DESKTOP = { enabled: false };
+    for (const item of menu.children) {
+      item.click();
+    }
+    assert.deepEqual(openedUrls, [
+      ["http://localhost:8000/api/tasks/task_desktop_sub/subtitle", "_blank"],
+      ["http://localhost:8000/api/tasks/task_desktop_sub/subtitle?format=vtt", "_blank"],
+      ["http://localhost:8000/api/tasks/task_desktop_sub/subtitle?locale=original", "_blank"],
+      ["http://localhost:8000/api/tasks/task_desktop_sub/subtitle?locale=original&format=vtt", "_blank"],
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.window.open = originalOpen;
+    if (prevDesktop === undefined) delete globalThis.window.SUBTRANS_DESKTOP;
+    else globalThis.window.SUBTRANS_DESKTOP = prevDesktop;
+    if (prevWebkit === undefined) delete globalThis.window.webkit;
+    else globalThis.window.webkit = prevWebkit;
     state.tasks = [];
     state.previewId = null;
     state.view = "tasks";

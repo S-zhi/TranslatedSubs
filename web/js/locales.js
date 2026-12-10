@@ -696,7 +696,11 @@ export const LOCALIZED_TEXT = {
     "正在确认配音视频": "Checking dubbed video",
     "源视频文件可能已被清理或移动。": "The source video file may have been cleaned up or moved.",
     "带字幕视频文件可能已被清理或移动。": "The subtitled video file may have been cleaned up or moved.",
-    "配音视频文件可能已被清理或移动。": "The dubbed video file may have been cleaned up or moved."
+    "配音视频文件可能已被清理或移动。": "The dubbed video file may have been cleaned up or moved.",
+    "译文字幕（SRT）": "Translated subtitles (SRT)",
+    "译文字幕（VTT）": "Translated subtitles (VTT)",
+    "原文字幕（SRT）": "Original subtitles (SRT)",
+    "原文字幕（VTT）": "Original subtitles (VTT)"
   },
   "hi": {
     "创作工作台": "रचनात्मक कार्यक्षेत्र",
@@ -1394,7 +1398,11 @@ export const LOCALIZED_TEXT = {
     "正在确认配音视频": "डब किए गए वीडियो की पुष्टि की जा रही है",
     "源视频文件可能已被清理或移动。": "स्रोत वीडियो फ़ाइल शायद साफ़ कर दी गई है या स्थानांतरित की गई है।",
     "带字幕视频文件可能已被清理或移动。": "उपशीर्षक वाली वीडियो फ़ाइल शायद साफ़ कर दी गई है या स्थानांतरित की गई है।",
-    "配音视频文件可能已被清理或移动。": "डब की गई वीडियो फ़ाइल शायद साफ़ कर दी गई है या स्थानांतरित की गई है।"
+    "配音视频文件可能已被清理或移动。": "डब की गई वीडियो फ़ाइल शायद साफ़ कर दी गई है या स्थानांतरित की गई है।",
+    "译文字幕（SRT）": "अनुवादित उपशीर्षक (SRT)",
+    "译文字幕（VTT）": "अनुवादित उपशीर्षक (VTT)",
+    "原文字幕（SRT）": "मूल उपशीर्षक (SRT)",
+    "原文字幕（VTT）": "मूल उपशीर्षक (VTT)"
   },
   "es": {
     "创作工作台": "Espacio creativo",
@@ -2092,7 +2100,11 @@ export const LOCALIZED_TEXT = {
     "正在确认配音视频": "Verificando el vídeo doblado",
     "源视频文件可能已被清理或移动。": "Es posible que el archivo del vídeo de origen se haya limpiado o movido.",
     "带字幕视频文件可能已被清理或移动。": "Es posible que el archivo del vídeo con subtítulos se haya limpiado o movido.",
-    "配音视频文件可能已被清理或移动。": "Es posible que el archivo del vídeo doblado se haya limpiado o movido."
+    "配音视频文件可能已被清理或移动。": "Es posible que el archivo del vídeo doblado se haya limpiado o movido.",
+    "译文字幕（SRT）": "Subtítulos traducidos (SRT)",
+    "译文字幕（VTT）": "Subtítulos traducidos (VTT)",
+    "原文字幕（SRT）": "Subtítulos originales (SRT)",
+    "原文字幕（VTT）": "Subtítulos originales (VTT)"
   },
   "ar": {
     "创作工作台": "مساحة الإبداع",
@@ -2790,7 +2802,11 @@ export const LOCALIZED_TEXT = {
     "正在确认配音视频": "جارٍ التحقق من الفيديو المدبلج",
     "源视频文件可能已被清理或移动。": "ربما تم تنظيف ملف الفيديو الأصلي أو نقله.",
     "带字幕视频文件可能已被清理或移动。": "ربما تم تنظيف ملف الفيديو المترجم أو نقله.",
-    "配音视频文件可能已被清理或移动。": "ربما تم تنظيف ملف الفيديو المدبلج أو نقله."
+    "配音视频文件可能已被清理或移动。": "ربما تم تنظيف ملف الفيديو المدبلج أو نقله.",
+    "译文字幕（SRT）": "ترجمات مترجمة (SRT)",
+    "译文字幕（VTT）": "ترجمات مترجمة (VTT)",
+    "原文字幕（SRT）": "ترجمات أصلية (SRT)",
+    "原文字幕（VTT）": "ترجمات أصلية (VTT)"
   },
   "fr": {
     "创作工作台": "Espace de création",
@@ -3488,7 +3504,11 @@ export const LOCALIZED_TEXT = {
     "正在确认配音视频": "Vérification de la vidéo doublée",
     "源视频文件可能已被清理或移动。": "Le fichier vidéo source a peut-être été nettoyé ou déplacé.",
     "带字幕视频文件可能已被清理或移动。": "Le fichier vidéo sous-titrée a peut-être été nettoyé ou déplacé.",
-    "配音视频文件可能已被清理或移动。": "Le fichier vidéo doublée a peut-être été nettoyé ou déplacé."
+    "配音视频文件可能已被清理或移动。": "Le fichier vidéo doublée a peut-être été nettoyé ou déplacé.",
+    "译文字幕（SRT）": "Sous-titres traduits (SRT)",
+    "译文字幕（VTT）": "Sous-titres traduits (VTT)",
+    "原文字幕（SRT）": "Sous-titres originaux (SRT)",
+    "原文字幕（VTT）": "Sous-titres originaux (VTT)"
   },
   "pt": {
     "创作工作台": "Espaço de criação",
@@ -4186,7 +4206,11 @@ export const LOCALIZED_TEXT = {
     "正在确认配音视频": "Verificando o vídeo dublado",
     "源视频文件可能已被清理或移动。": "O arquivo de vídeo fonte pode ter sido limpo ou movido.",
     "带字幕视频文件可能已被清理或移动。": "O arquivo de vídeo legendado pode ter sido limpo ou movido.",
-    "配音视频文件可能已被清理或移动。": "O arquivo de vídeo dublado pode ter sido limpo ou movido."
+    "配音视频文件可能已被清理或移动。": "O arquivo de vídeo dublado pode ter sido limpo ou movido.",
+    "译文字幕（SRT）": "Legendas traduzidas (SRT)",
+    "译文字幕（VTT）": "Legendas traduzidas (VTT)",
+    "原文字幕（SRT）": "Legendas originais (SRT)",
+    "原文字幕（VTT）": "Legendas originais (VTT)"
   },
   "ru": {
     "创作工作台": "Творческая студия",
@@ -4884,7 +4908,11 @@ export const LOCALIZED_TEXT = {
     "正在确认配音视频": "Проверка озвученного видео",
     "源视频文件可能已被清理或移动。": "Файл исходного видео мог быть удалён или перемещён.",
     "带字幕视频文件可能已被清理或移动。": "Файл видео с субтитрами мог быть удалён или перемещён.",
-    "配音视频文件可能已被清理或移动。": "Файл озвученного видео мог быть удалён или перемещён."
+    "配音视频文件可能已被清理或移动。": "Файл озвученного видео мог быть удалён или перемещён.",
+    "译文字幕（SRT）": "Переведенные субтитры (SRT)",
+    "译文字幕（VTT）": "Переведенные субтитры (VTT)",
+    "原文字幕（SRT）": "Оригинальные субтитры (SRT)",
+    "原文字幕（VTT）": "Оригинальные субтитры (VTT)"
   }
 };
 export const LOCALIZED_TEMPLATES = {

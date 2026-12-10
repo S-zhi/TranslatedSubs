@@ -138,7 +138,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
               trusted(message.frameInfo), let client,
               let command = try? BridgeCommand.parse(message.body) else { return }
         switch command {
-        case let .export(taskID, kind): exporter.export(taskID: taskID, kind: kind, client: client, window: window)
+        case let .export(taskID, kind, subtitle):
+            exporter.export(taskID: taskID, kind: kind, subtitle: subtitle, client: client, window: window)
         case let .openExternal(url): NSWorkspace.shared.open(url)
         }
     }
