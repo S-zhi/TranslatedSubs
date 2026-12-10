@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from src.core.translation_engines import EngineClient
+import pytest
+
+from src.core.translation_engines import EngineClient, TranslationEngineError
 from src.store.translation_engine_store import TranslationEngineStore
 
 
@@ -139,6 +141,85 @@ def test_anthropic_compatible_payload(monkeypatch):
     assert seen["url"].endswith("/v1/messages")
     assert seen["headers"]["x-api-key"] == "key"
     assert seen["json"]["system"] == "sys"
+
+
+@pytest.mark.parametrize("status_code,expected_code", [
+    (401, "unauthorized"),
+    (403, "unauthorized"),
+    (429, "rate_limited"),
+    (500, "upstream_error"),
+    (502, "upstream_error"),
+])
+def test_engine_client_complete_http_errors(monkeypatch, status_code, expected_code):
+    import httpx
+
+    def fake_post(url, **kwargs):
+        request = httpx.Request("POST", url)
+        response = httpx.Response(status_code, request=request)
+        raise httpx.HTTPStatusError(f"HTTP {status_code}", request=request, response=response)
+
+    monkeypatch.setattr("httpx.post", fake_post)
+    client = EngineClient("openai_compatible", "https://example.test/v1", "demo", "key")
+    with pytest.raises(TranslationEngineError) as exc_info:
+        client.complete("sys", "user")
+    assert exc_info.value.code == expected_code
+    assert f"HTTP {status_code}" in str(exc_info.value)
+
+
+def test_engine_client_complete_network_error(monkeypatch):
+    import httpx
+
+    def fake_post(url, **kwargs):
+        raise httpx.RequestError("connection failed")
+
+    monkeypatch.setattr("httpx.post", fake_post)
+    client = EngineClient("openai_compatible", "https://example.test/v1", "demo", "key")
+    with pytest.raises(TranslationEngineError) as exc_info:
+        client.complete("sys", "user")
+    assert exc_info.value.code == "network_error"
+
+
+@pytest.mark.parametrize("payload", [
+    {},
+    {"choices": []},
+    {"choices": [{}]},
+    "not-a-dict",
+])
+def test_engine_client_complete_invalid_response(monkeypatch, payload):
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return payload
+
+    monkeypatch.setattr("httpx.post", lambda url, **kwargs: Response())
+    client = EngineClient("openai_compatible", "https://example.test/v1", "demo", "key")
+    with pytest.raises(TranslationEngineError) as exc_info:
+        client.complete("sys", "user")
+    assert exc_info.value.code == "invalid_response"
+
+
+def test_engine_client_complete_json_decode_error(monkeypatch):
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            raise ValueError("invalid json")
+
+    monkeypatch.setattr("httpx.post", lambda url, **kwargs: Response())
+    client = EngineClient("openai_compatible", "https://example.test/v1", "demo", "key")
+    with pytest.raises(TranslationEngineError) as exc_info:
+        client.complete("sys", "user")
+    assert exc_info.value.code == "invalid_response"
+
+
+def test_engine_client_complete_unsupported_api_type():
+    client = EngineClient("unknown_protocol", "https://example.test/v1", "demo", "key")
+    with pytest.raises(TranslationEngineError) as exc_info:
+        client.complete("sys", "user")
+    assert exc_info.value.code == "unsupported_api_type"
 
 
 def test_make_engine_client_custom_timeout():

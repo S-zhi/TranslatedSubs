@@ -1,4 +1,4 @@
-"""④ 翻译 单测。mock DeepSeek 的 _call_deepseek，不依赖网络 / httpx。"""
+"""④ 翻译 单测。mock make_engine_client 隔离网络，不依赖真实 httpx 请求。"""
 
 from __future__ import annotations
 
@@ -10,12 +10,19 @@ import pytest
 
 from src.core import translator
 from src.core.srt_utils import Subtitle, parse_srt, write_srt
+from src.core.translation_engines import TranslationEngineError
 from src.core.translator import (
     TranslateError,
     translate_srt,
     translate_texts,
     _parse_translation_response,
 )
+
+
+def _echo_complete(system: str, user: str) -> str:
+    """假的翻译引擎：从用户消息里抽出编号行，按数量返回 JSON 数组。"""
+    items = re.findall(r"^\d+\.\s*(.*)$", user, re.M)
+    return json.dumps([f"T-{x}" for x in items])
 
 
 @pytest.fixture
@@ -32,25 +39,19 @@ def fake_settings(monkeypatch):
         api_type="openai_compatible", api_key="test-key",
         base_url="https://api.deepseek.com", model="deepseek-chat", timeout=10,
     )
+    complete_fn = [_echo_complete]
 
     class FakeEngineClient:
         def complete(self, system, user):
-            return translator._call_deepseek(
-                [{"role": "system", "content": system}, {"role": "user", "content": user}],
-                api_key=engine.api_key, base_url=engine.base_url,
-                model=engine.model, timeout=engine.timeout,
-            )
+            return complete_fn[0](system, user)
+
+    def set_complete(fn):
+        complete_fn[0] = fn
 
     monkeypatch.setattr(translator, "make_engine_client", lambda _config: FakeEngineClient())
     s.engine_config = engine
+    s.set_complete = set_complete
     return s
-
-
-def _echo_call(messages, **kwargs):
-    """假的 DeepSeek：从用户消息里抽出编号行，按数量返回 JSON 数组。"""
-    user = messages[-1]["content"]
-    items = re.findall(r"^\d+\.\s*(.*)$", user, re.M)
-    return json.dumps([f"T-{x}" for x in items])
 
 
 # ---------- _parse_translation_response ----------
@@ -85,8 +86,8 @@ def test_parse_numbered_fallback():
 
 # ---------- translate_texts ----------
 
-def test_translate_texts_batches(fake_settings, monkeypatch):
-    monkeypatch.setattr(translator, "_call_deepseek", _echo_call)
+def test_translate_texts_batches(fake_settings):
+    fake_settings.set_complete(_echo_complete)
     seen = []
     out = translate_texts(
         ["a", "b", "c"], "auto", "zh-CN",
@@ -111,27 +112,26 @@ def test_translate_texts_missing_key(monkeypatch):
         translate_texts(["a"], "auto", "zh-CN")
 
 
-def test_translate_texts_retry_on_mismatch_then_fail(fake_settings, monkeypatch):
+def test_translate_texts_retry_on_mismatch_then_fail(fake_settings):
     """数量不匹配时自动减半重试；即使单条也失败时才抛错。"""
-    monkeypatch.setattr(translator, "_call_deepseek", lambda *a, **k: json.dumps([]))
+    fake_settings.set_complete(lambda _system, _user: json.dumps([]))
     with pytest.raises(TranslateError, match="单条"):
         translate_texts(["a", "b"], "auto", "zh-CN", engine_config=fake_settings.engine_config)
 
 
-def test_translate_texts_retry_succeeds_after_halving(fake_settings, monkeypatch):
+def test_translate_texts_retry_succeeds_after_halving(fake_settings):
     """批量2失败但单条成功时，应自动减半并合并结果。"""
     called_batches = []
 
-    def fake(messages, **kw):
+    def fake(_system, user):
         # 从 user message 里数编号
-        user = messages[1]["content"]
         count = len([ln for ln in user.splitlines() if ln.strip() and ln[0].isdigit()])
         called_batches.append(count)
         if count == 2:
             return json.dumps(["only-one"])  # 不够
         return json.dumps(["ok"] * count)
 
-    monkeypatch.setattr(translator, "_call_deepseek", fake)
+    fake_settings.set_complete(fake)
     result = translate_texts(["a", "b"], "auto", "zh-CN", engine_config=fake_settings.engine_config)
     # 第一一次调用 (batch size 2) 返回了 ["only-one"]，对齐到了 index 0 ("a")，
     # 拆分后 right 子批 ("b") 仅调用 1 次，left 子批 ("a") 命中了 partial 缓存无需再次调用 LLM！
@@ -143,8 +143,7 @@ def test_translate_texts_dedup_partial_hit(fake_settings, monkeypatch):
     """测试部分命中 partial 缓存时，已成功项不再调用 LLM。"""
     called_items = []
 
-    def fake(messages, **kw):
-        user = messages[1]["content"]
+    def fake(_system, user):
         items = re.findall(r"^\d+\.\s*(.*)$", user, re.M)
         called_items.append(items)
         if len(items) == 4:
@@ -152,7 +151,7 @@ def test_translate_texts_dedup_partial_hit(fake_settings, monkeypatch):
             return json.dumps(["T-1", "T-2"])
         return json.dumps([f"T-{x}" for x in items])
 
-    monkeypatch.setattr(translator, "_call_deepseek", fake)
+    fake_settings.set_complete(fake)
     # batch_size 为 4
     monkeypatch.setattr(translator.settings, "translate_batch_size", 4)
     result = translate_texts(["item1", "item2", "item3", "item4"], "auto", "zh-CN", engine_config=fake_settings.engine_config)
@@ -170,8 +169,7 @@ def test_translate_texts_partial_response_falls_back_without_losing_results(fake
     """截断批次留下空槽时，保留已翻译项并回填原文。"""
     called_batches = []
 
-    def fake(messages, **kw):
-        user = messages[1]["content"]
+    def fake(_system, user):
         items = re.findall(r"^\d+\.\s*(.*)$", user, re.M)
         called_batches.append(items)
         if len(items) == 4:
@@ -180,7 +178,7 @@ def test_translate_texts_partial_response_falls_back_without_losing_results(fake
             return json.dumps(["translated-3"])
         return json.dumps([])
 
-    monkeypatch.setattr(translator, "_call_deepseek", fake)
+    fake_settings.set_complete(fake)
     monkeypatch.setattr(translator.settings, "translate_batch_size", 4)
     progress = []
 
@@ -350,42 +348,32 @@ def test_lang_name_lookup_and_config_override(monkeypatch):
 
 # ---------- error code mapping & fast fail tests ----------
 
-def test_call_deepseek_http_errors(fake_settings, monkeypatch):
-    import httpx
+def test_engine_error_unauthorized_maps_to_translate_error(fake_settings):
+    def fail_401(_system, _user):
+        raise TranslationEngineError("上游接口返回 HTTP 401", code="unauthorized")
 
-    def mock_post_401(*a, **k):
-        request = httpx.Request("POST", "https://api.deepseek.com")
-        response = httpx.Response(401, request=request)
-        raise httpx.HTTPStatusError("Unauthorized", request=request, response=response)
-
-    monkeypatch.setattr(httpx, "post", mock_post_401)
+    fake_settings.set_complete(fail_401)
     with pytest.raises(TranslateError) as exc_info:
         translate_texts(["hello"], "en", "zh-CN", engine_config=fake_settings.engine_config)
     assert exc_info.value.code == "unauthorized"
     assert "HTTP 401" in str(exc_info.value)
 
 
-def test_call_deepseek_rate_limit(fake_settings, monkeypatch):
-    import httpx
+def test_engine_error_rate_limit_maps_to_translate_error(fake_settings):
+    def fail_429(_system, _user):
+        raise TranslationEngineError("上游接口返回 HTTP 429", code="rate_limited")
 
-    def mock_post_429(*a, **k):
-        request = httpx.Request("POST", "https://api.deepseek.com")
-        response = httpx.Response(429, request=request)
-        raise httpx.HTTPStatusError("Rate Limit", request=request, response=response)
-
-    monkeypatch.setattr(httpx, "post", mock_post_429)
+    fake_settings.set_complete(fail_429)
     with pytest.raises(TranslateError) as exc_info:
         translate_texts(["hello"], "en", "zh-CN", engine_config=fake_settings.engine_config)
     assert exc_info.value.code == "rate_limited"
 
 
-def test_call_deepseek_network_error(fake_settings, monkeypatch):
-    import httpx
+def test_engine_error_network_error_maps_to_translate_error(fake_settings):
+    def fail_network(_system, _user):
+        raise TranslationEngineError("连接翻译引擎超时或失败", code="network_error")
 
-    def mock_post_network(*a, **k):
-        raise httpx.RequestError("Network connection failed")
-
-    monkeypatch.setattr(httpx, "post", mock_post_network)
+    fake_settings.set_complete(fail_network)
     with pytest.raises(TranslateError) as exc_info:
         translate_texts(["hello"], "en", "zh-CN", engine_config=fake_settings.engine_config)
     assert exc_info.value.code == "network_error"
@@ -396,18 +384,15 @@ def test_call_deepseek_network_error(fake_settings, monkeypatch):
     (403, "unauthorized"),
     (429, "rate_limited"),
 ])
-def test_fast_fail_on_permanent_errors(fake_settings, monkeypatch, status_code, expected_code):
-    import httpx
+def test_fast_fail_on_permanent_errors(fake_settings, status_code, expected_code):
     called_count = 0
 
-    def mock_post_err(*a, **k):
+    def fail_permanent(_system, _user):
         nonlocal called_count
         called_count += 1
-        request = httpx.Request("POST", "https://api.deepseek.com")
-        response = httpx.Response(status_code, request=request)
-        raise httpx.HTTPStatusError(f"HTTP {status_code}", request=request, response=response)
+        raise TranslationEngineError(f"上游接口返回 HTTP {status_code}", code=expected_code)
 
-    monkeypatch.setattr(httpx, "post", mock_post_err)
+    fake_settings.set_complete(fail_permanent)
     with pytest.raises(TranslateError) as exc_info:
         translate_texts(["a", "b", "c", "d"], "en", "zh-CN", engine_config=fake_settings.engine_config)
     assert exc_info.value.code == expected_code
@@ -415,15 +400,15 @@ def test_fast_fail_on_permanent_errors(fake_settings, monkeypatch, status_code, 
     assert called_count == 1
 
 
-def test_fast_fail_on_insufficient_quota_error(fake_settings, monkeypatch):
+def test_fast_fail_on_insufficient_quota_error(fake_settings):
     called_count = 0
 
-    def fake_call(*a, **k):
+    def fake_call(_system, _user):
         nonlocal called_count
         called_count += 1
-        raise TranslateError("Quota exceeded", code="insufficient_quota")
+        raise TranslationEngineError("Quota exceeded", code="insufficient_quota")
 
-    monkeypatch.setattr(translator, "_call_deepseek", fake_call)
+    fake_settings.set_complete(fake_call)
     with pytest.raises(TranslateError) as exc_info:
         translate_texts(["a", "b", "c", "d"], "en", "zh-CN", engine_config=fake_settings.engine_config)
     assert exc_info.value.code == "insufficient_quota"
@@ -434,12 +419,12 @@ def test_transient_error_continues_to_halve(fake_settings, monkeypatch):
     called_count = 0
     sleeps = []
 
-    def fake_call(*a, **k):
+    def fake_call(_system, _user):
         nonlocal called_count
         called_count += 1
-        raise TranslateError("Transient upstream error", code="upstream_error")
+        raise TranslationEngineError("Transient upstream error", code="upstream_error")
 
-    monkeypatch.setattr(translator, "_call_deepseek", fake_call)
+    fake_settings.set_complete(fake_call)
     monkeypatch.setattr(translator.time, "sleep", sleeps.append)
     with pytest.raises(TranslateError) as exc_info:
         translate_texts(["a", "b"], "en", "zh-CN", engine_config=fake_settings.engine_config)
@@ -472,15 +457,15 @@ def test_upstream_retry_sleep_honors_cancellation(fake_settings, monkeypatch):
     assert checks == 2
 
 
-def test_network_error_retries_without_batch_fallback(fake_settings, monkeypatch):
+def test_network_error_retries_without_batch_fallback(fake_settings):
     called_count = 0
 
-    def fake_call(*a, **k):
+    def fake_call(_system, _user):
         nonlocal called_count
         called_count += 1
-        raise TranslateError("network down", code="network_error")
+        raise TranslationEngineError("network down", code="network_error")
 
-    monkeypatch.setattr(translator, "_call_deepseek", fake_call)
+    fake_settings.set_complete(fake_call)
     with pytest.raises(TranslateError) as exc_info:
         translate_texts(["a", "b"], "en", "zh-CN", engine_config=fake_settings.engine_config)
     assert exc_info.value.code == "network_error"
@@ -488,15 +473,15 @@ def test_network_error_retries_without_batch_fallback(fake_settings, monkeypatch
     assert called_count == 4
 
 
-def test_single_item_failure_line_index_message(fake_settings, monkeypatch):
+def test_single_item_failure_line_index_message(fake_settings):
     called_count = 0
 
-    def fake_call(*a, **k):
+    def fake_call(_system, _user):
         nonlocal called_count
         called_count += 1
-        raise TranslateError("JSON decode error", code="invalid_response")
+        raise TranslationEngineError("JSON decode error", code="invalid_response")
 
-    monkeypatch.setattr(translator, "_call_deepseek", fake_call)
+    fake_settings.set_complete(fake_call)
     with pytest.raises(TranslateError) as exc_info:
         translate_texts(["a"], "en", "zh-CN", engine_config=fake_settings.engine_config)
     assert exc_info.value.code == "invalid_response"
@@ -511,7 +496,7 @@ def test_translate_texts_concurrency_one_uses_serial_path(fake_settings, monkeyp
         raise AssertionError("concurrency=1 不应创建 ThreadPoolExecutor")
 
     monkeypatch.setattr(translator, "ThreadPoolExecutor", forbid_executor)
-    monkeypatch.setattr(translator, "_call_deepseek", _echo_call)
+    fake_settings.set_complete(_echo_complete)
 
     for cfg in (
         fake_settings.engine_config,
@@ -522,7 +507,7 @@ def test_translate_texts_concurrency_one_uses_serial_path(fake_settings, monkeyp
         assert out == ["T-a", "T-b", "T-c"]
 
 
-def test_translate_texts_concurrent_execution_preserves_order(fake_settings, monkeypatch):
+def test_translate_texts_concurrent_execution_preserves_order(fake_settings):
     import threading
     import time
 
@@ -531,9 +516,9 @@ def test_translate_texts_concurrent_execution_preserves_order(fake_settings, mon
     max_active = 0
     lock = threading.Lock()
 
-    def fake_call(messages, **kwargs):
+    def fake_call(_system, user):
         nonlocal active, max_active
-        items = re.findall(r"^\d+\.\s*(.*)$", messages[-1]["content"], re.M)
+        items = re.findall(r"^\d+\.\s*(.*)$", user, re.M)
         with lock:
             active += 1
             max_active = max(max_active, active)
@@ -548,7 +533,7 @@ def test_translate_texts_concurrent_execution_preserves_order(fake_settings, mon
             with lock:
                 active -= 1
 
-    monkeypatch.setattr(translator, "_call_deepseek", fake_call)
+    fake_settings.set_complete(fake_call)
     cfg = SimpleNamespace(**vars(fake_settings.engine_config), concurrency=2)
     out = translate_texts(
         ["a", "b", "c", "d", "e", "f"],
@@ -561,15 +546,15 @@ def test_translate_texts_concurrent_execution_preserves_order(fake_settings, mon
     assert max_active == 2
 
 
-def test_translate_texts_concurrent_progress_monotonic_with_halving(fake_settings, monkeypatch):
+def test_translate_texts_concurrent_progress_monotonic_with_halving(fake_settings):
     import threading
     import time
 
     barrier = threading.Barrier(2, timeout=3.0)
     progress = []
 
-    def fake_call(messages, **kwargs):
-        items = re.findall(r"^\d+\.\s*(.*)$", messages[-1]["content"], re.M)
+    def fake_call(_system, user):
+        items = re.findall(r"^\d+\.\s*(.*)$", user, re.M)
         if items == ["a", "b", "c"]:
             barrier.wait()
             # 第 1 批返回部分结果触发减半拆分
@@ -579,7 +564,7 @@ def test_translate_texts_concurrent_progress_monotonic_with_halving(fake_setting
             time.sleep(0.02)
         return json.dumps([f"T-{x}" for x in items])
 
-    monkeypatch.setattr(translator, "_call_deepseek", fake_call)
+    fake_settings.set_complete(fake_call)
     cfg = {
         "api_type": "openai_compatible",
         "api_key": "test-key",
@@ -615,19 +600,19 @@ def test_translate_texts_concurrent_fatal_error_aborts_queued_and_retrying_batch
     called_batches = []
     lock = threading.Lock()
 
-    def fake_call(messages, **kwargs):
-        items = re.findall(r"^\d+\.\s*(.*)$", messages[-1]["content"], re.M)
+    def fake_call(_system, user):
+        items = re.findall(r"^\d+\.\s*(.*)$", user, re.M)
         with lock:
             called_batches.append(items)
         if items[0] == "a":
             retrying_entered.set()
-            raise TranslateError("transient 502", code="upstream_error")
+            raise TranslationEngineError("transient 502", code="upstream_error")
         if items[0] == "c":
             retrying_entered.wait(timeout=2.0)
-            raise TranslateError(f"fatal {error_code}", code=error_code)
+            raise TranslationEngineError(f"fatal {error_code}", code=error_code)
         return json.dumps([f"T-{x}" for x in items])
 
-    monkeypatch.setattr(translator, "_call_deepseek", fake_call)
+    fake_settings.set_complete(fake_call)
     # 加速 sleep_with_cancel 的 0.5s 轮询检查，仍保留真实并发退避循环
     real_sleep = time.sleep
     monkeypatch.setattr(translator.time, "sleep", lambda _s: real_sleep(0.01))
@@ -661,20 +646,20 @@ def test_translate_texts_concurrent_external_cancellation_wins_and_cleans_thread
         if cancel_flag.is_set():
             raise PluginCancelled("user cancelled")
 
-    def fake_call(messages, **kwargs):
-        items = re.findall(r"^\d+\.\s*(.*)$", messages[-1]["content"], re.M)
+    def fake_call(_system, user):
+        items = re.findall(r"^\d+\.\s*(.*)$", user, re.M)
         with lock:
             called_batches.append(items)
         if items[0] == "a":
             batch_started.set()
-            raise TranslateError("transient 503", code="upstream_error")
+            raise TranslationEngineError("transient 503", code="upstream_error")
         if items[0] == "c":
             batch_started.wait(timeout=2.0)
             cancel_flag.set()
-            raise TranslateError("concurrent 401", code="unauthorized")
+            raise TranslationEngineError("concurrent 401", code="unauthorized")
         return json.dumps([f"T-{x}" for x in items])
 
-    monkeypatch.setattr(translator, "_call_deepseek", fake_call)
+    fake_settings.set_complete(fake_call)
     real_sleep = time.sleep
     monkeypatch.setattr(translator.time, "sleep", lambda _s: real_sleep(0.01))
 
@@ -693,15 +678,15 @@ def test_translate_texts_concurrent_external_cancellation_wins_and_cleans_thread
 
 
 def test_translate_texts_concurrent_single_item_error_preserves_global_line_number(
-    fake_settings, monkeypatch
+    fake_settings,
 ):
-    def fake_call(messages, **kwargs):
-        items = re.findall(r"^\d+\.\s*(.*)$", messages[-1]["content"], re.M)
+    def fake_call(_system, user):
+        items = re.findall(r"^\d+\.\s*(.*)$", user, re.M)
         if items == ["c"]:
-            raise TranslateError("bad json", code="invalid_response")
+            raise TranslationEngineError("bad json", code="invalid_response")
         return json.dumps([f"T-{x}" for x in items])
 
-    monkeypatch.setattr(translator, "_call_deepseek", fake_call)
+    fake_settings.set_complete(fake_call)
     cfg = SimpleNamespace(**vars(fake_settings.engine_config), concurrency=2)
     with pytest.raises(TranslateError) as exc_info:
         translate_texts(["a", "b", "c"], "en", "zh-CN", engine_config=cfg)
