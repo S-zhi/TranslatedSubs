@@ -26,7 +26,7 @@ _REQUIRED_CONFIG_KEYS = frozenset({
     "backend", "model", "service_url", "credential_ref", "timeout_seconds",
     "device", "compute_type", "download_root", "beam_size",
 })
-_OPTIONAL_CONFIG_KEYS = frozenset({"word_timestamps"})
+_OPTIONAL_CONFIG_KEYS = frozenset({"word_timestamps", "cpu_threads"})
 _ALLOWED_CONFIG_KEYS = _REQUIRED_CONFIG_KEYS | _OPTIONAL_CONFIG_KEYS
 _LOCAL_BACKENDS = {"local", "local_whisper", "whisper", "faster_whisper"}
 _HTTP_BACKENDS = {"http", "custom", "custom_http"}
@@ -184,6 +184,10 @@ class WhisperSession(BuiltinSessionBase):
             raise ValueError("transcription config is incomplete")
         if "word_timestamps" in self._config and not isinstance(self._config["word_timestamps"], bool):
             raise ValueError("transcription word_timestamps must be a boolean")
+        if "cpu_threads" in self._config:
+            cpu_threads = self._config["cpu_threads"]
+            if type(cpu_threads) is not int or not 0 <= cpu_threads <= 512:
+                raise ValueError("transcription cpu_threads must be an integer between 0 and 512")
         backend = self._config["backend"]
         if not isinstance(backend, str) or _canonical_backend(backend) is None:
             raise ValueError("transcription backend is unsupported")
@@ -277,6 +281,7 @@ class WhisperSession(BuiltinSessionBase):
             download_root=None,
             beam_size=self._config["beam_size"],
             word_timestamps=bool(self._config.get("word_timestamps", False)),
+            cpu_threads=int(self._config.get("cpu_threads", 0)),
             require_model_ready=True,
         )
 

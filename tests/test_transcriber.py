@@ -73,7 +73,7 @@ def test_local_faster_whisper_normalizes_segments(monkeypatch, tmp_path):
     monkeypatch.setattr(transcriber.model_manager, "resolve_path", lambda _name: str(model_dir)); monkeypatch.setattr(transcriber.model_manager, "is_hf", lambda _name: False)
     events = []; result = LocalWhisperTranscriber(model_name="tiny", device="cuda", compute_type="float16", beam_size=2).transcribe(TranscribeRequest(audio, "t1", language="en"), on_progress=events.append)
     assert result.output["segments"] == [{"text": "hello", "start": 0.0, "end": 1.25}]
-    assert captured["init"] == {"device": "cpu", "compute_type": "int8", "local_files_only": True}
+    assert captured["init"] == {"device": "cpu", "compute_type": "int8", "cpu_threads": 0, "local_files_only": True}
     assert captured["kwargs"] == {"language": "en", "beam_size": 2, "vad_filter": True}; assert any(event.status == "processing" for event in events)
 
 def test_local_huggingface_whisper_contract(monkeypatch, tmp_path):
@@ -230,3 +230,77 @@ def test_local_whisper_word_timestamps_passthrough_and_override(monkeypatch, tmp
         TranscribeRequest(audio, "t4", word_timestamps=False)
     )
     assert "word_timestamps" not in captured["kwargs"]
+
+
+def test_local_whisper_cpu_threads_passthrough_and_cache_isolation(monkeypatch, tmp_path):
+    audio = make_audio(tmp_path)
+    captured = _setup_fake_faster_whisper(monkeypatch, tmp_path, [("hi", 0.0, 1.0)], duration=2.0)
+
+    LocalWhisperTranscriber(model_name="tiny").transcribe(TranscribeRequest(audio, "t_default"))
+    assert captured["init"]["cpu_threads"] == 0
+
+    captured.clear()
+    LocalWhisperTranscriber(model_name="tiny", cpu_threads=8).transcribe(TranscribeRequest(audio, "t_threads"))
+    assert captured["init"]["cpu_threads"] == 8
+
+    assert LocalWhisperTranscriber(model_name="tiny", cpu_threads=-3).cpu_threads == 0
+    assert LocalWhisperTranscriber(model_name="tiny", cpu_threads=True).cpu_threads == 0
+
+    # Cache key in _build_transcriber_service isolates distinct local_whisper_cpu_threads values
+    monkeypatch.setattr(transcriber, "_LOCAL_WHISPER_SERVICES", {})
+    monkeypatch.setattr(
+        transcriber,
+        "settings",
+        SimpleNamespace(
+            transcriber_backend="local_whisper",
+            local_whisper_model="tiny",
+            local_whisper_device="cpu",
+            local_whisper_compute_type="int8",
+            local_whisper_download_root=None,
+            local_whisper_beam_size=5,
+            local_whisper_cpu_threads=4,
+        ),
+    )
+    svc_4 = transcriber._build_transcriber_service()
+    svc_4_again = transcriber._build_transcriber_service()
+    assert svc_4 is svc_4_again
+    assert svc_4.cpu_threads == 4
+
+    monkeypatch.setattr(
+        transcriber,
+        "settings",
+        SimpleNamespace(
+            transcriber_backend="local_whisper",
+            local_whisper_model="tiny",
+            local_whisper_device="cpu",
+            local_whisper_compute_type="int8",
+            local_whisper_download_root=None,
+            local_whisper_beam_size=5,
+            local_whisper_cpu_threads=8,
+        ),
+    )
+    svc_8 = transcriber._build_transcriber_service()
+    assert svc_8 is not svc_4
+    assert svc_8.cpu_threads == 8
+
+
+def test_local_whisper_hf_backend_safely_ignores_cpu_threads(monkeypatch, tmp_path):
+    audio = make_audio(tmp_path)
+    model_dir = tmp_path / "hf-whisper"
+    model_dir.mkdir()
+    monkeypatch.setattr(transcriber.model_manager, "resolve_path", lambda _name: str(model_dir))
+    monkeypatch.setattr(transcriber.model_manager, "is_hf", lambda _name: True)
+
+    fake_transformers = SimpleNamespace(
+        WhisperProcessor=SimpleNamespace(
+            from_pretrained=lambda *a, **kw: SimpleNamespace(tokenizer=object(), feature_extractor=object())
+        ),
+        WhisperForConditionalGeneration=SimpleNamespace(from_pretrained=lambda *a, **kw: object()),
+        pipeline=lambda *a, **kw: (lambda _audio, **_kw: {"text": "hello", "chunks": [{"text": "hello", "timestamp": [0.0, 1.0]}]}),
+    )
+    monkeypatch.setitem(__import__("sys").modules, "transformers", fake_transformers)
+
+    res = LocalWhisperTranscriber(model_name="hf-whisper", cpu_threads=6).transcribe(
+        TranscribeRequest(audio, "t_hf", language="en")
+    )
+    assert res.output["segments"] == [{"text": "hello", "start": 0.0, "end": 1.0}]

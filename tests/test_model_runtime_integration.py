@@ -607,3 +607,106 @@ def test_http_whisper_snapshot_is_frozen_when_current_card_changes(tmp_path, mon
         assert observed["model"] == "local:tiny"
     finally:
         app.dependency_overrides.clear()
+
+
+def test_resolve_runtime_includes_whisper_threads_only_for_local_card():
+    from types import SimpleNamespace
+    from src.config.redis_store import ConfigSnapshot
+    from src.service.model_runtime import resolve_runtime
+
+    stub_engines = SimpleNamespace(
+        get=lambda _id: SimpleNamespace(
+            api_key="sk-test",
+            enabled=True,
+            availability="AVAILABLE",
+            model="deepseek-chat",
+            base_url="https://api.deepseek.com/v1",
+        )
+    )
+    local_cfg = ConfigSnapshot(
+        schema=1,
+        revision=1,
+        values={
+            "business": {"transcriber_backend": "local_whisper"},
+            "models": {
+                "whisper": {
+                    "enabled": True,
+                    "_runtimeManaged": True,
+                    "provider": "local",
+                    "model": "small",
+                    "threads": 8,
+                    "models": [{
+                        "id": "w-local",
+                        "provider": "local",
+                        "model": "small",
+                        "threads": 8,
+                        "enabled": True,
+                        "isCurrent": True,
+                    }],
+                },
+            },
+        },
+        updated_at="2026-01-01T00:00:00Z",
+        updated_by="test",
+    )
+    local_plan = resolve_runtime(
+        engine="deepseek",
+        need_subtitle=True,
+        request_model="local:tiny",
+        source_lang="en",
+        target_lang="zh-CN",
+        tts_enabled=False,
+        tts_voice="auto",
+        engines=stub_engines,
+        config_snapshot=local_cfg,
+        ensure_local_model_ready=lambda _: None,
+    )
+    assert local_plan.snapshot["whisper"]["threads"] == 8
+
+    request_cfg = ConfigSnapshot(
+        schema=1,
+        revision=2,
+        values={
+            "business": {"transcriber_backend": "local_whisper"},
+            "models": {"whisper": {"_runtimeManaged": False}},
+        },
+        updated_at="2026-01-01T00:00:00Z",
+        updated_by="test",
+    )
+    request_plan = resolve_runtime(
+        engine="deepseek",
+        need_subtitle=True,
+        request_model="local:tiny",
+        source_lang="en",
+        target_lang="zh-CN",
+        tts_enabled=False,
+        tts_voice="auto",
+        engines=stub_engines,
+        config_snapshot=request_cfg,
+        ensure_local_model_ready=lambda _: None,
+    )
+    assert "threads" not in request_plan.snapshot["whisper"]
+
+    http_cfg = ConfigSnapshot(
+        schema=1,
+        revision=3,
+        values={
+            "business": {"transcriber_backend": "http"},
+            "models": local_cfg.values["models"],
+        },
+        updated_at="2026-01-01T00:00:00Z",
+        updated_by="test",
+    )
+    http_plan = resolve_runtime(
+        engine="deepseek",
+        need_subtitle=True,
+        request_model="whisper-1",
+        source_lang="en",
+        target_lang="zh-CN",
+        tts_enabled=False,
+        tts_voice="auto",
+        engines=stub_engines,
+        config_snapshot=http_cfg,
+        ensure_local_model_ready=lambda _: None,
+    )
+    assert "threads" not in http_plan.snapshot["whisper"]

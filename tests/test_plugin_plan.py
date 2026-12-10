@@ -343,3 +343,99 @@ def test_transcribe_word_timestamps_optional_validation():
                     },
                 }
             )
+
+
+def test_transcribe_cpu_threads_optional_validation_and_ensure_plan():
+    legacy = validate_plugin_plan(
+        {
+            "schema_version": 1,
+            "slots": {
+                "transcribe": {
+                    "plugin_id": "builtin.whisper",
+                    "implementation_version": "1",
+                    "config": {"backend": "local_whisper", "model": "small"},
+                }
+            },
+        }
+    )
+    assert "cpu_threads" not in legacy["slots"]["transcribe"]["config"]
+
+    for valid_threads in (0, 1, 8, 512):
+        valid = validate_plugin_plan(
+            {
+                "schema_version": 1,
+                "slots": {
+                    "transcribe": {
+                        "plugin_id": "builtin.whisper",
+                        "implementation_version": "1",
+                        "config": {
+                            "backend": "local_whisper",
+                            "model": "small",
+                            "cpu_threads": valid_threads,
+                        },
+                    }
+                },
+            }
+        )
+        assert valid["slots"]["transcribe"]["config"]["cpu_threads"] == valid_threads
+
+    for invalid in (True, False, -1, 513, "4", 4.5, None):
+        with pytest.raises(ValueError, match="cpu_threads"):
+            validate_plugin_plan(
+                {
+                    "schema_version": 1,
+                    "slots": {
+                        "transcribe": {
+                            "plugin_id": "builtin.whisper",
+                            "implementation_version": "1",
+                            "config": {"cpu_threads": invalid},
+                        }
+                    },
+                }
+            )
+
+    from src.service.plugin_plan import ensure_plan
+
+    saved: dict[str, str] = {}
+
+    class FakeTaskStore:
+        def ensure_plugin_plan(self, task_id: str, plan_json: str):
+            saved[task_id] = plan_json
+            return SimpleNamespace(id=task_id, plugin_plan_json=plan_json)
+
+    record = SimpleNamespace(
+        id="t-threads",
+        plugin_plan_json=None,
+        source_type="upload",
+        source_lang="en",
+        target_lang="zh-CN",
+        mode="mono",
+        burn="soft",
+        model="local:tiny",
+        engine="cloud",
+        need_subtitle=True,
+        quality="480p",
+        tts_enabled=False,
+        tts_voice="auto",
+        original_voice_mode="keep",
+    )
+    engine = SimpleNamespace(
+        id="cloud",
+        api_type="openai_compatible",
+        base_url="https://example.test/v1",
+        model="model-a",
+        api_key="secret-api-key",
+        concurrency=1,
+    )
+    updated = ensure_plan(
+        record,
+        FakeTaskStore(),
+        EngineStore(engine),
+        runtime_snapshot={
+            "engine": {"source": "translation_store", "id": "cloud", "provider": "openai_compatible", "baseUrl": "https://example.test/v1", "model": "model-a"},
+            "whisper": {"source": "unified_whisper", "provider": "local", "model": "local:small", "threads": 6},
+            "tts": {"enabled": False},
+        },
+    )
+    plan = parse_plugin_plan(updated.plugin_plan_json)
+    assert plan["slots"]["transcribe"]["config"]["cpu_threads"] == 6

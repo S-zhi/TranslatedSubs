@@ -262,3 +262,41 @@ def test_local_whisper_word_timestamps_optional_passthrough_and_validation(tmp_p
     assert exc_info.value.code == "invalid_input"
     assert "word_timestamps" in exc_info.value.message
     bad_session.close()
+
+
+def test_local_whisper_cpu_threads_optional_passthrough_and_validation(tmp_path, monkeypatch):
+    task_dir = tmp_path / "task"
+    task_dir.mkdir()
+    audio = task_dir / "audio.wav"
+    audio.write_bytes(b"audio")
+    captured = {}
+
+    def fake_transcribe(audio_path, task_id, **kwargs):
+        captured.update(kwargs)
+        output = task_dir / "original.srt"
+        output.write_text("1\n00:00:00,000 --> 00:00:01,000\nhello\n", encoding="utf-8")
+        return transcriber.TranscribeResult(output, "en", 0.99, 1, 1.0)
+
+    monkeypatch.setattr(transcriber_whisper.transcriber, "transcribe", fake_transcribe)
+    context = FakeContext(task_id="task", task_dir=task_dir, purpose="transcribe")
+
+    # Legacy config without cpu_threads stays valid and defaults to 0
+    legacy_session = transcriber_whisper.factory.create_session(_config(), context)
+    legacy_session.run(_request(task_dir, audio))
+    assert captured["service"].cpu_threads == 0
+    legacy_session.close()
+
+    # Configured cpu_threads is forwarded to LocalWhisperTranscriber
+    threaded_session = transcriber_whisper.factory.create_session(_config(cpu_threads=6), context)
+    threaded_session.run(_request(task_dir, audio))
+    assert captured["service"].cpu_threads == 6
+    threaded_session.close()
+
+    # Invalid cpu_threads values are rejected
+    for invalid in (True, -1, 513, "6", None):
+        bad_session = transcriber_whisper.factory.create_session(_config(cpu_threads=invalid), context)
+        with pytest.raises(PluginError) as exc_info:
+            bad_session.run(_request(task_dir, audio))
+        assert exc_info.value.code == "invalid_input"
+        assert "cpu_threads" in exc_info.value.message
+        bad_session.close()

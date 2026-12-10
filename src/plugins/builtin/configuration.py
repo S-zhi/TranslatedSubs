@@ -45,6 +45,7 @@ _TRANSCRIBE = {
     "device": _string("设备", enum=["cpu"]), "compute_type": _string("精度", enum=["int8"]),
     "download_root": _string("模型目录", nullable=True), "beam_size": _integer("Beam size", 1, 20, 5),
     "word_timestamps": {"type": "boolean", "label": "词级时间戳", "default": False},
+    "cpu_threads": _integer("CPU 线程数", 0, 512, 0),
 }
 _TRANSLATE = {
     "engine_id": _string("引擎"),
