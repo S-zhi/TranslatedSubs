@@ -65,6 +65,15 @@ class TaskCreate(BaseModel):
             raise ValueError("配音需要启用字幕翻译")
         return self
 
+    @model_validator(mode="after")
+    def validate_quality_options(self):
+        normalized_quality = (self.quality or "").strip().lower()
+        if normalized_quality == "audio_only" and (self.needSubtitle or self.ttsEnabled):
+            raise ValueError(
+                "仅音频画质（audio_only）不支持字幕烧录或配音封装，请关闭字幕或选择包含视频轨的画质"
+            )
+        return self
+
 
 class ErrorDetail(BaseModel):
     """机器可读错误详情，同时保留可直接展示的中文信息与操作建议。"""

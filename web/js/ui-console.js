@@ -116,6 +116,158 @@ export function createEngineLanguageController({ engineSelect, sourceSelect, tar
   };
 }
 
+const AUDIO_ONLY_QUALITY = "audio_only";
+const QUALITY_DISPLAY_LABELS = {
+  best: "原画最佳",
+  "1080p": "1080P",
+  "720p": "720P",
+  "480p": "480P",
+  "360p": "360P",
+  audio_only: "仅提取音频",
+};
+
+function normalizeQualityValue(value) {
+  return String(value || "").trim().toLowerCase();
+}
+
+function qualityDisplayLabel(code) {
+  const normalized = normalizeQualityValue(code);
+  return QUALITY_DISPLAY_LABELS[normalized] || code;
+}
+
+export function createQualityController({ qualitySelect, qualityHint = null, fallbackQuality = "480p" } = {}) {
+  const baseLabels = new Map();
+  let availableQualities = null;
+  let availableSet = null;
+  let needSubtitle = false;
+  let lastVideoQuality = null;
+  let switchNotice = "";
+
+  function optionsList() {
+    return Array.from(qualitySelect?.options || []);
+  }
+
+  function getBaseLabel(opt) {
+    if (!baseLabels.has(opt)) {
+      const base = opt.dataset?.baseLabel || opt.textContent || opt.value || "";
+      baseLabels.set(opt, base);
+      if (opt.dataset && !opt.dataset.baseLabel) opt.dataset.baseLabel = base;
+    }
+    return baseLabels.get(opt);
+  }
+
+  function resolveFallbackQuality() {
+    const opts = optionsList();
+    const candidates = [lastVideoQuality, normalizeQualityValue(fallbackQuality), "480p"];
+    for (const candidate of candidates) {
+      if (!candidate || candidate === AUDIO_ONLY_QUALITY) continue;
+      const match = opts.find((opt) => normalizeQualityValue(opt.value) === candidate);
+      if (match) return match.value;
+    }
+    const firstVideo = opts.find((opt) => normalizeQualityValue(opt.value) !== AUDIO_ONLY_QUALITY);
+    return firstVideo ? firstVideo.value : fallbackQuality;
+  }
+
+  function render() {
+    const opts = optionsList();
+    for (const opt of opts) {
+      const value = normalizeQualityValue(opt.value);
+      const isAudioOnly = value === AUDIO_ONLY_QUALITY;
+      const base = getBaseLabel(opt);
+      opt.disabled = isAudioOnly && needSubtitle;
+      let label = base;
+      if (availableSet) {
+        label += availableSet.has(value) ? " · 可用" : " · 站点未提供";
+      }
+      if (isAudioOnly && needSubtitle) {
+        label += "（仅下载可用）";
+      }
+      opt.textContent = label;
+    }
+    if (!qualityHint) return;
+    const parts = [];
+    if (switchNotice) parts.push(switchNotice);
+    if (availableQualities?.length) {
+      parts.push(`该视频实测可用画质：${availableQualities.map(qualityDisplayLabel).join(" / ")}`);
+      const current = normalizeQualityValue(qualitySelect?.value);
+      if (current && !availableSet.has(current)) {
+        parts.push("所选画质站点未直接提供，将自动回退至可用最高档位");
+      }
+    }
+    qualityHint.textContent = parts.join("；");
+  }
+
+  // 初始化时缓存基准文案与当前合法视频画质
+  optionsList().forEach(getBaseLabel);
+  const initialQuality = normalizeQualityValue(qualitySelect?.value);
+  if (initialQuality && initialQuality !== AUDIO_ONLY_QUALITY) {
+    lastVideoQuality = initialQuality;
+  }
+
+  function clearAvailableQualities() {
+    availableQualities = null;
+    availableSet = null;
+    render();
+    return [];
+  }
+
+  function setAvailableQualities(qualities) {
+    const normalized = [];
+    const seen = new Set();
+    for (const raw of Array.isArray(qualities) ? qualities : []) {
+      const code = normalizeQualityValue(raw);
+      if (!code || seen.has(code)) continue;
+      seen.add(code);
+      normalized.push(code);
+    }
+    if (!normalized.length) return clearAvailableQualities();
+    availableQualities = normalized;
+    availableSet = seen;
+    render();
+    return [...availableQualities];
+  }
+
+  function syncNeedSubtitle(nextNeed) {
+    needSubtitle = Boolean(nextNeed);
+    const previousQuality = normalizeQualityValue(qualitySelect?.value);
+    if (previousQuality && previousQuality !== AUDIO_ONLY_QUALITY) {
+      lastVideoQuality = previousQuality;
+    }
+    let switched = false;
+    if (needSubtitle && previousQuality === AUDIO_ONLY_QUALITY) {
+      const target = resolveFallbackQuality();
+      if (qualitySelect) qualitySelect.value = target;
+      switched = true;
+      switchNotice = `开启字幕时不支持“仅提取音频”，已自动切换为 ${qualityDisplayLabel(target)}`;
+    } else if (!needSubtitle) {
+      switchNotice = "";
+    }
+    render();
+    return {
+      switched,
+      previousQuality,
+      currentQuality: normalizeQualityValue(qualitySelect?.value),
+    };
+  }
+
+  function onQualityChange() {
+    const current = normalizeQualityValue(qualitySelect?.value);
+    if (current && current !== AUDIO_ONLY_QUALITY) {
+      lastVideoQuality = current;
+    }
+    switchNotice = "";
+    render();
+  }
+
+  return {
+    setAvailableQualities,
+    clearAvailableQualities,
+    syncNeedSubtitle,
+    onQualityChange,
+    getAvailableQualities() { return availableQualities ? [...availableQualities] : []; },
+  };
+}
+
 export function collectTaskPayload(form) {
   const payload = {
     sourceLang: $("#sourceLang").value,
@@ -392,7 +544,13 @@ export function initConsole({ desktop = null } = {}) {
   }
 
   const form = $("#taskForm");
-  if (desktop) $("#quality").value = "1080p";
+  const qualitySelect = $("#quality");
+  if (desktop && qualitySelect) qualitySelect.value = "1080p";
+  const qualityController = createQualityController({
+    qualitySelect,
+    qualityHint: $("#qualityHint"),
+    fallbackQuality: desktop ? "1080p" : "480p",
+  });
   const urlInput = $("#url");
   const fileInput = $("#videoFile");
   const uploadBtn = $("#uploadBtn");
@@ -505,6 +663,7 @@ export function initConsole({ desktop = null } = {}) {
     probeState.url = "";
     probeState.key = "";
     probeState.result = null;
+    qualityController.clearAvailableQualities();
     setUrlHint(message, false);
     syncSubmitDisabled();
   }
@@ -527,6 +686,7 @@ export function initConsole({ desktop = null } = {}) {
     probeState.url = "";
     probeState.key = "";
     probeState.result = null;
+    qualityController.clearAvailableQualities();
     urlInput.dataset.sourceType = "upload";
     urlInput.value = file.name;
     urlInput.placeholder = "已选择本地视频";
@@ -559,8 +719,10 @@ export function initConsole({ desktop = null } = {}) {
       if (seq !== probeSeq || key !== currentProbeKey()) return { ok: false, stale: true };
       probeState.url = url;
       if (result.ok) {
+        qualityController.setAvailableQualities(result.availableQualities);
         setProbeState("ok", probeOkMessage(result), false, result);
       } else {
+        qualityController.clearAvailableQualities();
         setProbeState("failed", probeFailMessage(result), true, result);
       }
       return result;
@@ -570,6 +732,7 @@ export function initConsole({ desktop = null } = {}) {
         ok: false,
         reason: err.message || "链接校验失败",
       };
+      qualityController.clearAvailableQualities();
       setProbeState("failed", probeFailMessage(result), true, result);
       return result;
     }
@@ -584,6 +747,7 @@ export function initConsole({ desktop = null } = {}) {
       probeState.url = "";
       probeState.key = "";
       probeState.result = null;
+      qualityController.clearAvailableQualities();
       setUrlHint(`已选择本地视频：${currentVideoFile().name}，会跳过在线下载并按当前参数继续处理`, false);
       syncSubmitDisabled();
       return;
@@ -599,8 +763,12 @@ export function initConsole({ desktop = null } = {}) {
     if (!isValidUrl(url)) {
       probeSeq += 1;
       probeState.url = url;
+      qualityController.clearAvailableQualities();
       setProbeState("failed", "请输入有效的视频链接（以 http(s):// 开头）", true);
       return;
+    }
+    if (probeState.url !== url) {
+      qualityController.clearAvailableQualities();
     }
     probeState.url = url;
     setProbeState("checking", "等待链接输入完成后自动检查...");
@@ -638,7 +806,10 @@ export function initConsole({ desktop = null } = {}) {
   }
 
   urlInput.addEventListener("input", scheduleProbe);
-  $("#quality").addEventListener("change", scheduleProbe);
+  qualitySelect?.addEventListener("change", () => {
+    qualityController.onQualityChange();
+    scheduleProbe();
+  });
   uploadBtn.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" && e.key !== " ") return;
     e.preventDefault();
@@ -683,9 +854,17 @@ export function initConsole({ desktop = null } = {}) {
   function syncSubtitleParams() {
     if (desktop) {
       applyDesktopDefaults(form, desktop.snapshot.defaults);
+      const qualitySync = qualityController.syncNeedSubtitle(true);
+      if (qualitySync.switched && !currentVideoFile() && isValidUrl(urlInput.value.trim())) {
+        scheduleProbe();
+      }
       return;
     }
     const need = form.elements.needSubtitle.value === "on";
+    const qualitySync = qualityController.syncNeedSubtitle(need);
+    if (qualitySync.switched && !currentVideoFile() && isValidUrl(urlInput.value.trim())) {
+      scheduleProbe();
+    }
     if (!need && ttsEnabledInput.checked) {
       ttsEnabledInput.checked = false;
       syncTtsHint();
@@ -815,6 +994,11 @@ export function initConsole({ desktop = null } = {}) {
       }
 
       const collectedPayload = collectTaskPayload(form);
+      if (collectedPayload.needSubtitle && normalizeQualityValue(collectedPayload.quality) === AUDIO_ONLY_QUALITY) {
+        toast("仅音频画质（audio_only）不支持字幕烧录或配音封装，请关闭字幕或选择包含视频轨的画质", "ph-warning-circle");
+        qualitySelect?.focus();
+        return;
+      }
       let payload = {
         ...(!desktop && taskPluginController ? taskPluginController.applyPayload(collectedPayload) : collectedPayload),
         ...(videoFile ? { file: videoFile } : { url }),
