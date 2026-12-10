@@ -129,9 +129,9 @@ class SubtitleEntry(BaseModel):
     @classmethod
     def _end_after_start(cls, v: float, info):
         start = info.data.get("start")
-        if start is not None and v < start:
-            # 允许前端边界场景：end == start 或 end < start 不合法，直接 422
-            raise ValueError("end 必须不小于 start")
+        if start is not None and v <= start:
+            # 零时长（end == start）或逆序（end < start）均不合法，直接 422
+            raise ValueError("end 必须大于 start")
         return v
 
 

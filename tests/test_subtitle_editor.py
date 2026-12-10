@@ -228,6 +228,21 @@ def test_save_subtitles_rejects_end_before_start(client):
     assert r.status_code == 422
 
 
+@pytest.mark.parametrize("ts", [0.0, 1.5])
+def test_save_subtitles_rejects_end_equal_to_start(client, ts):
+    """零时长字幕（end == start）应在校验层返回 422，而非落入 write_srt 触发 500。"""
+    original = (client._tmp / client._tid / "translated.srt").read_text(encoding="utf-8")
+    body = {
+        "locale": "translated",
+        "entries": [
+            {"id": "1", "index": 1, "start": ts, "end": ts, "text": "zero duration"},
+        ],
+    }
+    r = client.put(f"/api/tasks/{client._tid}/subtitles", json=body)
+    assert r.status_code == 422
+    assert (client._tmp / client._tid / "translated.srt").read_text(encoding="utf-8") == original
+
+
 def test_save_subtitles_rejects_unsafe_version(client):
     body = {
         "locale": "translated",
