@@ -409,3 +409,261 @@ def test_create_engine_records_automatic_validation_failure(tmp_path, monkeypatc
     assert checked.last_error == "bad credentials"
     app.dependency_overrides.clear()
     reset_singletons()
+
+
+def _create_engine_ref_task(
+    task_store,
+    *,
+    engine: str,
+    status: str = "PENDING",
+    need_subtitle: bool = True,
+    plugin_plan: dict | str | None = None,
+    runtime_config: dict | str | None = None,
+):
+    import json
+
+    plan_json = json.dumps(plugin_plan) if isinstance(plugin_plan, dict) else plugin_plan
+    runtime_json = json.dumps(runtime_config) if isinstance(runtime_config, dict) else runtime_config
+    task = task_store.create(
+        url="https://example.com/video.mp4",
+        source_lang="en",
+        target_lang="zh-CN",
+        mode="bilingual",
+        burn="soft",
+        model="small",
+        engine=engine,
+        need_subtitle=need_subtitle,
+        plugin_plan_json=plan_json,
+        runtime_config_json=runtime_json,
+    )
+    if status != "PENDING":
+        task_store.update(task.id, status=status)
+    return task
+
+
+def test_active_tasks_block_engine_disable_and_delete_across_snapshot_formats(tmp_path):
+    import pytest
+    from fastapi.testclient import TestClient
+    from src.handler.app import create_app
+    from src.handler.deps import get_store, get_translation_engine_store
+    from src.store.task_store import TaskStore
+
+    cases = [
+        (
+            "plugin_plan_engine_ref",
+            "other",
+            {"slots": {"translate": {"engine_ref": {"id": "{engine_id}"}}}},
+            None,
+            "PENDING",
+        ),
+        (
+            "plugin_plan_credential_ref",
+            "other",
+            {"slots": {"translate": {"config": {"credential_ref": "translation_engine:{engine_id}:api_key"}}}},
+            None,
+            "TRANSLATING",
+        ),
+        (
+            "plugin_plan_config_engine_id",
+            "other",
+            {"slots": {"translate": {"config": {"engine_id": "{engine_id}"}}}},
+            None,
+            "DOWNLOADING",
+        ),
+        (
+            "runtime_config_translation_store",
+            "other",
+            None,
+            {"llm": {"source": "translation_store", "id": "{engine_id}"}},
+            "TRANSCRIBING",
+        ),
+        (
+            "fallback_no_snapshot",
+            "{engine_id}",
+            None,
+            None,
+            "PENDING",
+        ),
+        (
+            "fallback_corrupt_json",
+            "{engine_id}",
+            "{broken-json",
+            "{broken-json",
+            "TRANSLATING",
+        ),
+    ]
+
+    for case_name, raw_engine, raw_plan, raw_runtime, status in cases:
+        task_store = TaskStore(tmp_path / f"{case_name}.db")
+        engine_store = TranslationEngineStore()
+        rec = engine_store.create(
+            name=f"Engine-{case_name}",
+            api_type="openai_compatible",
+            base_url="https://gateway.test",
+            model="m1",
+            api_key="sk-test",
+        )
+
+        def _fmt(val):
+            if isinstance(val, str):
+                return val.replace("{engine_id}", rec.id)
+            if isinstance(val, dict):
+                return {k: _fmt(v) for k, v in val.items()}
+            return val
+
+        task = _create_engine_ref_task(
+            task_store,
+            engine=_fmt(raw_engine),
+            status=status,
+            plugin_plan=_fmt(raw_plan),
+            runtime_config=_fmt(raw_runtime),
+        )
+
+        app = create_app()
+        app.dependency_overrides[get_store] = lambda s=task_store: s
+        app.dependency_overrides[get_translation_engine_store] = lambda e=engine_store: e
+        payload = {
+            "name": rec.name,
+            "apiType": rec.api_type,
+            "baseUrl": rec.base_url,
+            "model": rec.model,
+            "enabled": False,
+        }
+        with TestClient(app) as client:
+            disable_resp = client.put(f"/api/settings/translation-engines/{rec.id}", json=payload)
+            assert disable_resp.status_code == 409, case_name
+            assert disable_resp.json()["detail"]["code"] == "ENGINE_IN_USE", case_name
+            assert "未结束的任务" in disable_resp.json()["detail"]["message"], case_name
+
+            delete_resp = client.delete(f"/api/settings/translation-engines/{rec.id}")
+            assert delete_resp.status_code == 409, case_name
+            assert delete_resp.json()["detail"]["code"] == "ENGINE_IN_USE", case_name
+
+            # Normal metadata edit while staying enabled=True is not blocked.
+            rename_resp = client.put(
+                f"/api/settings/translation-engines/{rec.id}",
+                json={**payload, "name": f"{rec.name}-renamed", "enabled": True},
+            )
+            assert rename_resp.status_code == 200, case_name
+            assert rename_resp.json()["name"] == f"{rec.name}-renamed", case_name
+
+            # Once the task finishes, disable and delete both succeed.
+            task_store.update(task.id, status="SUCCESS")
+            ok_disable = client.put(f"/api/settings/translation-engines/{rec.id}", json=payload)
+            assert ok_disable.status_code == 200, case_name
+            assert ok_disable.json()["enabled"] is False, case_name
+
+            ok_delete = client.delete(f"/api/settings/translation-engines/{rec.id}")
+            assert ok_delete.status_code == 204, case_name
+
+
+def test_active_task_blocks_local_engine_disable(tmp_path):
+    from fastapi.testclient import TestClient
+    from src.handler.app import create_app
+    from src.handler.deps import get_store, get_translation_engine_store
+    from src.store.task_store import TaskStore
+    from src.store.translation_engine_store import (
+        LOCAL_TRANSLATION_ENGINE_ID,
+        LOCAL_TRANSLATION_ENGINE_NAME,
+        LOCAL_TRANSLATION_MODEL,
+    )
+
+    task_store = TaskStore(tmp_path / "local_engine.db")
+    engine_store = TranslationEngineStore()
+    engine_store.ensure_local_ct2()
+    task = _create_engine_ref_task(
+        task_store,
+        engine=LOCAL_TRANSLATION_ENGINE_ID,
+        status="TRANSLATING",
+    )
+
+    app = create_app()
+    app.dependency_overrides[get_store] = lambda: task_store
+    app.dependency_overrides[get_translation_engine_store] = lambda: engine_store
+    payload = {
+        "name": LOCAL_TRANSLATION_ENGINE_NAME,
+        "apiType": "local_ct2",
+        "baseUrl": "",
+        "model": LOCAL_TRANSLATION_MODEL,
+        "enabled": False,
+    }
+    with TestClient(app) as client:
+        blocked = client.put(f"/api/settings/translation-engines/{LOCAL_TRANSLATION_ENGINE_ID}", json=payload)
+        assert blocked.status_code == 409
+        assert blocked.json()["detail"]["code"] == "ENGINE_IN_USE"
+
+        task_store.update(task.id, status="FAILED")
+        ok = client.put(f"/api/settings/translation-engines/{LOCAL_TRANSLATION_ENGINE_ID}", json=payload)
+        assert ok.status_code == 200
+        assert ok.json()["enabled"] is False
+
+
+def test_unrelated_tasks_do_not_block_engine_disable_or_delete(tmp_path):
+    from fastapi.testclient import TestClient
+    from src.handler.app import create_app
+    from src.handler.deps import get_store, get_translation_engine_store
+    from src.store.task_store import TaskStore
+
+    task_store = TaskStore(tmp_path / "unrelated.db")
+    engine_store = TranslationEngineStore()
+    rec = engine_store.create(
+        name="Gateway",
+        api_type="openai_compatible",
+        base_url="https://gateway.test",
+        model="m1",
+        api_key="sk-test",
+    )
+
+    # 1. Terminal tasks referencing the engine
+    for terminal_status in ("SUCCESS", "FAILED", "CANCELLED"):
+        _create_engine_ref_task(task_store, engine=rec.id, status=terminal_status)
+
+    # 2. Download-only task (need_subtitle=False)
+    _create_engine_ref_task(task_store, engine=rec.id, status="DOWNLOADING", need_subtitle=False)
+
+    # 3. Active task using unified LLM model card (even if legacy task.engine matches rec.id)
+    _create_engine_ref_task(
+        task_store,
+        engine=rec.id,
+        status="TRANSLATING",
+        plugin_plan={"slots": {"translate": {"model_ref": {"kind": "llm", "card_id": "llm-1"}}}},
+    )
+    _create_engine_ref_task(
+        task_store,
+        engine=rec.id,
+        status="TRANSLATING",
+        plugin_plan={"slots": {"translate": {"config": {"credential_ref": "model_card:llm:llm-1"}}}},
+    )
+    _create_engine_ref_task(
+        task_store,
+        engine=rec.id,
+        status="TRANSLATING",
+        runtime_config={"llm": {"source": "unified_llm", "id": "llm-1"}},
+    )
+    _create_engine_ref_task(
+        task_store,
+        engine=rec.id,
+        status="TRANSLATING",
+        runtime_config={"llm": {"source": "disabled"}},
+    )
+
+    app = create_app()
+    app.dependency_overrides[get_store] = lambda: task_store
+    app.dependency_overrides[get_translation_engine_store] = lambda: engine_store
+    with TestClient(app) as client:
+        disable_resp = client.put(
+            f"/api/settings/translation-engines/{rec.id}",
+            json={
+                "name": rec.name,
+                "apiType": rec.api_type,
+                "baseUrl": rec.base_url,
+                "model": rec.model,
+                "enabled": False,
+            },
+        )
+        assert disable_resp.status_code == 200
+        assert disable_resp.json()["enabled"] is False
+
+        delete_resp = client.delete(f"/api/settings/translation-engines/{rec.id}")
+        assert delete_resp.status_code == 204
+        assert engine_store.get(rec.id) is None

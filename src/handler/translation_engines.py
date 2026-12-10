@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from typing import List, Optional
 
@@ -9,7 +10,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from src.core.translation_engines import TranslationEngineError, make_engine_client
-from src.handler.deps import get_translation_engine_store, require_api_token
+from src.handler.deps import get_store, get_translation_engine_store, require_api_token
 from src.service.translation_model_manager import (
     ENGINE_ID as LOCAL_ENGINE_ID,
     MODEL_STATUS_READY,
@@ -22,6 +23,8 @@ from src.store import (
     LOCAL_TRANSLATION_ENGINE_ID,
     LOCAL_TRANSLATION_ENGINE_NAME,
     LOCAL_TRANSLATION_MODEL,
+    TaskRecord,
+    TaskStore,
     TranslationEngine,
     TranslationEngineStore,
 )
@@ -108,6 +111,72 @@ def _require(store: TranslationEngineStore, engine_id: str) -> TranslationEngine
     return rec
 
 
+_TERMINAL_TASK_STATUSES = frozenset({"SUCCESS", "FAILED", "CANCELLED"})
+
+
+def _task_uses_engine(task: TaskRecord, engine_id: str) -> bool:
+    if task.status in _TERMINAL_TASK_STATUSES or not task.need_subtitle:
+        return False
+
+    if task.plugin_plan_json:
+        try:
+            plan = json.loads(task.plugin_plan_json)
+        except (TypeError, ValueError):
+            plan = None
+        if isinstance(plan, dict):
+            slots = plan.get("slots")
+            translate = slots.get("translate") if isinstance(slots, dict) else None
+            if isinstance(translate, dict):
+                engine_ref = translate.get("engine_ref")
+                if isinstance(engine_ref, dict) and engine_ref.get("id"):
+                    return str(engine_ref.get("id")).strip() == engine_id
+                model_ref = translate.get("model_ref")
+                if isinstance(model_ref, dict) and model_ref.get("kind") == "llm":
+                    return False
+                config = translate.get("config")
+                if isinstance(config, dict):
+                    credential_ref = config.get("credential_ref")
+                    if isinstance(credential_ref, str) and credential_ref.strip():
+                        ref = credential_ref.strip()
+                        if ref == f"translation_engine:{engine_id}:api_key":
+                            return True
+                        if ref.startswith("model_card:llm:"):
+                            return False
+                        if ref.startswith("translation_engine:") and ref.endswith(":api_key"):
+                            return False
+                    cfg_engine_id = config.get("engine_id")
+                    if isinstance(cfg_engine_id, str) and cfg_engine_id.strip():
+                        return cfg_engine_id.strip() == engine_id
+
+    if task.runtime_config_json:
+        try:
+            snapshot = json.loads(task.runtime_config_json)
+        except (TypeError, ValueError):
+            snapshot = None
+        if isinstance(snapshot, dict):
+            llm = snapshot.get("llm")
+            if isinstance(llm, dict):
+                source = str(llm.get("source") or "").strip()
+                if source in {"unified_llm", "disabled"}:
+                    return False
+                if source == "translation_store":
+                    return str(llm.get("id") or "").strip() == engine_id
+
+    return str(task.engine or "").strip() == engine_id
+
+
+def _ensure_engine_not_in_use(engine_id: str, task_store: TaskStore) -> None:
+    for task in task_store.list():
+        if _task_uses_engine(task, engine_id):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "ENGINE_IN_USE",
+                    "message": "有未结束的任务选用了这个翻译引擎，暂时无法停用或删除",
+                },
+            )
+
+
 @router.get("", response_model=List[EngineOut], dependencies=[Depends(require_api_token)])
 def list_engines(store: TranslationEngineStore = Depends(get_translation_engine_store)) -> List[EngineOut]:
     records = store.list()
@@ -153,6 +222,7 @@ def update_engine(
     engine_id: str,
     body: EngineIn,
     store: TranslationEngineStore = Depends(get_translation_engine_store),
+    task_store: TaskStore = Depends(get_store),
 ) -> EngineOut:
     _validate_type(body.apiType)
     rec = _require(store, engine_id)
@@ -165,6 +235,8 @@ def update_engine(
             or (body.apiKey and body.apiKey.strip())
         ):
             raise HTTPException(status_code=422, detail="本地模型信息固定，只能启用或停用")
+        if not body.enabled:
+            _ensure_engine_not_in_use(engine_id, task_store)
         updated = store.update(engine_id, enabled=body.enabled)
         return _out(updated or rec)
     if body.apiType == "local_ct2":
@@ -175,6 +247,8 @@ def update_engine(
     # 空值表示保持原密钥不变；创建配置时则自然表示未配置。
     if body.apiKey is not None:
         fields["api_key"] = body.apiKey.strip() if body.apiKey.strip() else ""
+    if not body.enabled:
+        _ensure_engine_not_in_use(engine_id, task_store)
     try:
         updated = store.update(engine_id, **fields)
     except ValueError as exc:
@@ -183,10 +257,15 @@ def update_engine(
 
 
 @router.delete("/{engine_id}", status_code=204, dependencies=[Depends(require_api_token)])
-def delete_engine(engine_id: str, store: TranslationEngineStore = Depends(get_translation_engine_store)) -> None:
+def delete_engine(
+    engine_id: str,
+    store: TranslationEngineStore = Depends(get_translation_engine_store),
+    task_store: TaskStore = Depends(get_store),
+) -> None:
     rec = _require(store, engine_id)
     if rec.api_type == "local_ct2":
         raise HTTPException(status_code=422, detail="本地模型固定内置项不能删除")
+    _ensure_engine_not_in_use(engine_id, task_store)
     store.delete(engine_id)
 
 
