@@ -20,13 +20,16 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from src.config import (
+    AUDIO_ARTIFACT_NAMES,
     AUDIO_FILENAME,
     OUTPUT_VIDEO,
+    OUTPUT_VIDEO_DUBBED,
     OUTPUT_VIDEO_HARD,
     OUTPUT_VIDEO_SOFT,
     ORIGINAL_SRT,
     SOURCE_VIDEO_STEM,
     TRANSLATED_SRT,
+    artifact_name,
     settings,
     task_dir,
 )
@@ -128,6 +131,12 @@ _ARTIFACT_KINDS = (
     "translated_srt",
     "output",
     "other",
+)
+
+_AUDIO_ARTIFACT_NAMES_LOWER = frozenset(name.lower() for name in AUDIO_ARTIFACT_NAMES)
+_OUTPUT_VIDEO_NAMES_LOWER = frozenset(
+    name.lower()
+    for name in (OUTPUT_VIDEO, OUTPUT_VIDEO_HARD, OUTPUT_VIDEO_SOFT, OUTPUT_VIDEO_DUBBED)
 )
 
 
@@ -314,19 +323,25 @@ def _build_cleanup_note(
         return f"本次清理 {task_desc}（释放 {bytes_str}），probe 记录未变动"
 
 
-def _classify(name: str) -> str:
+def _classify(name: str, *, dubbed_video_name: Optional[str] = None) -> str:
     """按文件名归类到 _ARTIFACT_KINDS 之一。"""
     low = name.lower()
     if low.startswith(SOURCE_VIDEO_STEM + "."):
         return "source"
-    if low == AUDIO_FILENAME.lower():
+    if low in _AUDIO_ARTIFACT_NAMES_LOWER:
         return "audio"
     if low == ORIGINAL_SRT.lower():
         return "original_srt"
     if low == TRANSLATED_SRT.lower():
         return "translated_srt"
-    if low in {OUTPUT_VIDEO.lower(), OUTPUT_VIDEO_HARD.lower(), OUTPUT_VIDEO_SOFT.lower()}:
+    if low in _OUTPUT_VIDEO_NAMES_LOWER:
         return "output"
+    if dubbed_video_name:
+        try:
+            if low == artifact_name(dubbed_video_name).lower():
+                return "output"
+        except ValueError:
+            pass
     return "other"
 
 
@@ -345,11 +360,12 @@ def _dir_size(path: Path) -> int:
     return total
 
 
-def _scan_artifacts(task_id: str) -> List[StorageArtifact]:
+def _scan_artifacts(task_id: str, rec: Optional[TaskRecord] = None) -> List[StorageArtifact]:
     """列出某任务目录下的所有常规文件并按类别汇总。"""
     d = task_dir(task_id)
     if not d.exists():
         return []
+    dubbed_video_name = rec.output_dubbed_video if rec is not None else None
     artifacts: List[StorageArtifact] = []
     for child in sorted(d.iterdir()):
         if child.is_file():
@@ -358,7 +374,9 @@ def _scan_artifacts(task_id: str) -> List[StorageArtifact]:
             except OSError:
                 continue
             artifacts.append(StorageArtifact(
-                kind=_classify(child.name), name=child.name, size=size,
+                kind=_classify(child.name, dubbed_video_name=dubbed_video_name),
+                name=child.name,
+                size=size,
             ))
     return artifacts
 
@@ -397,7 +415,7 @@ def _collect_targets(
             skipped.append(rec)
             continue
         candidates.append(rec)
-        artifacts_by_task[rec.id] = _filter_kinds(_scan_artifacts(rec.id), body.kinds)
+        artifacts_by_task[rec.id] = _filter_kinds(_scan_artifacts(rec.id, rec), body.kinds)
     return candidates, skipped, artifacts_by_task
 
 
@@ -429,8 +447,12 @@ def _require_drive_task(task_id: str, store: TaskStore) -> TaskRecord:
     return record
 
 
-def _drive_artifact_snapshot(task_id: str, body: DriveSyncRequest) -> list[dict[str, object]]:
-    artifacts = _scan_artifacts(task_id)
+def _drive_artifact_snapshot(
+    task_id: str,
+    body: DriveSyncRequest,
+    rec: Optional[TaskRecord] = None,
+) -> list[dict[str, object]]:
+    artifacts = _scan_artifacts(task_id, rec)
     if body.artifactNames:
         selected = set(body.artifactNames)
         artifacts = [artifact for artifact in artifacts if artifact.name in selected]
@@ -448,8 +470,8 @@ def start_drive_upload(
     store: TaskStore = Depends(get_store),
 ) -> dict:
     """异步、逐产物上传任务目录到 task_id 对应的 Drive 文件夹。"""
-    _require_drive_task(task_id, store)
-    snapshot = _drive_artifact_snapshot(task_id, body)
+    record = _require_drive_task(task_id, store)
+    snapshot = _drive_artifact_snapshot(task_id, body, record)
     if not snapshot:
         raise HTTPException(status_code=400, detail="任务没有可上传的产物")
     try:
@@ -528,7 +550,7 @@ def get_stats(store: TaskStore = Depends(get_store)) -> StorageStats:
     total = 0
     runnable = 0
     for rec in store.list():
-        artifacts = _scan_artifacts(rec.id)
+        artifacts = _scan_artifacts(rec.id, rec)
         size = sum(a.size for a in artifacts)
         total += size
         for a in artifacts:
@@ -576,7 +598,7 @@ def cleanup_preview(
     return CleanupPreviewResponse(
         matchedTasks=matched,
         matchedBytes=matched_bytes,
-        skippedTasks=[_build_task_storage(r, _scan_artifacts(r.id), skipped=True) for r in skipped],
+        skippedTasks=[_build_task_storage(r, _scan_artifacts(r.id, r), skipped=True) for r in skipped],
         targets=targets,
         deletedProbeRecords=probe_count,
     )
@@ -601,7 +623,7 @@ def _execute_cleanup_unlocked(
 ) -> CleanupResponse:
     candidates, skipped, artifacts_by_task = _collect_targets(store, body)
     skipped_storage = [
-        _build_task_storage(r, _scan_artifacts(r.id), skipped=True) for r in skipped
+        _build_task_storage(r, _scan_artifacts(r.id, r), skipped=True) for r in skipped
     ]
 
     deleted_tasks = 0
@@ -615,7 +637,7 @@ def _execute_cleanup_unlocked(
             continue
         if current.status in _RUNNING_STATUSES:
             skipped_storage.append(
-                _build_task_storage(current, _scan_artifacts(current.id), skipped=True)
+                _build_task_storage(current, _scan_artifacts(current.id, current), skipped=True)
             )
             continue
         artifacts = artifacts_by_task[rec.id]
@@ -667,7 +689,7 @@ def _execute_cleanup_unlocked(
                 logger.debug("清理空任务目录失败 %s: %s", d, e)
             # 任务保留在 DB，仅记录 partial（剩余的产物可能已被清空），使用更新后的记录
             updated = store.get(rec.id) or current
-            remaining = _scan_artifacts(rec.id)
+            remaining = _scan_artifacts(rec.id, updated)
             partial.append(_build_task_storage(updated, remaining))
             deleted_bytes += sum(a.size for a in removed)
             release_lock(rec.id)

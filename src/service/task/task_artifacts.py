@@ -233,7 +233,11 @@ def download_dubbed(
     rec = store.get(task_id)
     if rec is None:
         raise LookupError("任务不存在")
-    if rec.status != "SUCCESS" or rec.tts_status != "SUCCESS":
+    if rec.status != "SUCCESS":
+        raise RuntimeError("配音视频尚未生成")
+    if rec.tts_status == "MISSING":
+        raise RuntimeError("配音视频已清理或不可用")
+    if rec.tts_status != "SUCCESS":
         raise RuntimeError("配音视频尚未生成")
     path = task_dir(task_id) / (rec.output_dubbed_video or "output_dubbed.mp4")
     state = asset_resolver.check_file_state(path)

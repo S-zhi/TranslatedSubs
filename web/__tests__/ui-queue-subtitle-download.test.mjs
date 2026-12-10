@@ -77,7 +77,7 @@ globalThis.document = {
 globalThis.requestAnimationFrame = (fn) => fn();
 globalThis.CustomEvent = class { constructor(type, detail) { this.type = type; this.detail = detail; } };
 
-const { initQueue, subtitleBtn, download } = await import("../js/ui-queue.js");
+const { initQueue, subtitleBtn, download, ttsStatusLabel } = await import("../js/ui-queue.js");
 const { state } = await import("../js/store.js");
 
 function successTask(overrides = {}) {
@@ -151,4 +151,53 @@ test("download() 对视频任务不受影响", () => {
   download(task, "video");
   assert.equal(window.openCalls.length, 1);
   assert.match(String(window.openCalls[0][0]), /\/api\/tasks\/[^/]+\/download$/);
+});
+
+test("ttsStatus=MISSING 时隐藏配音下载按钮，并在刷新后实时移除失效入口", async () => {
+  assert.equal(ttsStatusLabel("MISSING"), "配音已清理");
+
+  const taskId = "task_dubbed_cleanup_1";
+  const withDub = successTask({
+    id: taskId,
+    ttsEnabled: true,
+    ttsStatus: "SUCCESS",
+    resourceStatus: "AVAILABLE",
+    outputs: {
+      video: `/api/tasks/${taskId}/download`,
+      subtitle: `/api/tasks/${taskId}/subtitle`,
+      dubbedVideo: `/api/tasks/${taskId}/dubbed`,
+    },
+  });
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => [withDub] });
+  const { loadTasks } = await import("../js/store.js");
+  await loadTasks();
+
+  const row = listEl.children.find((node) => node.dataset.id === taskId);
+  assert.ok(row, "队列应渲染出带配音的任务行");
+  assert.ok(actionButtonsOf(row).has("下载配音视频"), "配音可用时应显示下载配音视频按钮");
+
+  const withoutDub = {
+    ...withDub,
+    ttsStatus: "MISSING",
+    outputs: {
+      video: `/api/tasks/${taskId}/download`,
+      subtitle: `/api/tasks/${taskId}/subtitle`,
+    },
+  };
+  // 1) 同行复用更新（in-place updateRow / applyDynamic）应立即移除失效按钮
+  const { setPreviewId } = await import("../js/store.js");
+  state.tasks = [withoutDub];
+  setPreviewId(taskId);
+  const buttonsInPlace = actionButtonsOf(row);
+  assert.equal(buttonsInPlace.has("下载配音视频"), false, "同行复用更新时应实时移除下载配音视频按钮");
+  assert.ok(buttonsInPlace.has("下载视频"), "主视频下载按钮应保持保留");
+
+  // 2) 全量 loadTasks() 刷新后同样不暴露失效的配音下载按钮
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => [withoutDub] });
+  await loadTasks();
+  const rowAfter = listEl.children.find((node) => node.dataset.id === taskId);
+  assert.ok(rowAfter, "刷新后队列应保留该任务行");
+  const buttonsAfter = actionButtonsOf(rowAfter);
+  assert.equal(buttonsAfter.has("下载配音视频"), false, "配音被清理后应隐藏下载配音视频按钮");
+  assert.ok(buttonsAfter.has("下载视频"), "主视频下载按钮应保持保留");
 });

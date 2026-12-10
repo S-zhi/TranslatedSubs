@@ -12,6 +12,7 @@ globalThis.window = {
 const {
   VIDEO_MISSING_TITLE,
   checkVideoAvailability,
+  dubbedTrackState,
   isVideoKnownMissing,
 } = await import("../js/ui-preview.js");
 
@@ -65,4 +66,17 @@ test("preflight timeout falls back to unavailable", async () => {
     1,
   );
   assert.equal(available, false);
+});
+
+test("dubbed track is disabled with explicit cleaned hint when ttsStatus is MISSING", () => {
+  assert.deepEqual(dubbedTrackState({ ttsStatus: "MISSING" }), {
+    disabled: true,
+    title: "配音视频已清理或不可用",
+  });
+  assert.deepEqual(dubbedTrackState({ ttsStatus: "SUCCESS" }), {
+    disabled: false,
+    title: "",
+  });
+  assert.equal(isVideoKnownMissing({ resourceStatus: "AVAILABLE", ttsStatus: "MISSING" }, "dubbed"), true);
+  assert.equal(isVideoKnownMissing({ resourceStatus: "AVAILABLE", ttsStatus: "SUCCESS" }, "dubbed"), false);
 });

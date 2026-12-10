@@ -70,6 +70,20 @@ function renderQueue(queue) {
 }
 
 /* ---------- 单行构建 / 更新 ---------- */
+export function ttsStatusLabel(status) {
+  if (status === "SUCCESS") return "配音已生成";
+  if (status === "MISSING") return "配音已清理";
+  if (status === "FAILED") return "配音失败";
+  return "配音中";
+}
+
+function hasDubbedDownload(t) {
+  if (t.outputs !== undefined) {
+    return Boolean(t.outputs?.dubbedVideo);
+  }
+  return t.ttsStatus === "SUCCESS" && t.resourceStatus !== "MISSING";
+}
+
 function buildRow(t) {
   const row = el("article", "qrow entering");
   row.dataset.id = t.id;
@@ -92,11 +106,17 @@ function buildRow(t) {
   if (t.needSubtitle === false) {
     metaBox.append(tag("仅下载视频"));
   } else {
+    const ttsNodes = [];
+    if (t.ttsEnabled) {
+      const ttsTag = tag(ttsStatusLabel(t.ttsStatus));
+      ttsTag.dataset.ttsTag = "1";
+      ttsNodes.push(ttsTag);
+    }
     metaBox.append(
       tag(`${LANG_LABEL[t.sourceLang] || t.sourceLang} → ${LANG_LABEL[t.targetLang] || t.targetLang}`),
       tag(t.mode === "bilingual" ? "双语对照" : "仅译文"),
       tag(t.burn === "hard" ? "硬烧录" : "软字幕（可开关）"),
-      ...(t.ttsEnabled ? [tag(t.ttsStatus === "SUCCESS" ? "配音已生成" : t.ttsStatus === "FAILED" ? "配音失败" : "配音中")] : []),
+      ...ttsNodes,
       tag("whisper " + t.model)
     );
   }
@@ -158,13 +178,20 @@ function categoryOf(status) {
 
 function applyDynamic(row, t) {
   const cat = categoryOf(t.status);
+  const dubbedAvail = hasDubbedDownload(t) ? "1" : "0";
   const dyn = row.querySelector(".qrow__dyn");
   const actions = row.querySelector(".qrow__actions");
+  const ttsTag = row.querySelector("[data-tts-tag]");
+  if (ttsTag) ttsTag.textContent = ttsStatusLabel(t.ttsStatus);
 
   if (row.dataset.cat !== cat) {
     row.dataset.cat = cat;
+    row.dataset.dubbedAvail = dubbedAvail;
     dyn.innerHTML = dynMarkup(cat, t);
     if (cat === "failed") fillError(dyn, t);
+    actions.replaceChildren(...buildActions(t, cat));
+  } else if (row.dataset.dubbedAvail !== dubbedAvail) {
+    row.dataset.dubbedAvail = dubbedAvail;
     actions.replaceChildren(...buildActions(t, cat));
   }
   if (cat === "progress") updateTrack(row, t);
@@ -250,7 +277,7 @@ function buildActions(t, cat) {
       }),
       iconBtn("ph-folder-open", "打开文件夹", "", () => openFolder(t)),
       iconBtn("ph-download-simple", "下载视频", "", () => download(t, "video")),
-      ...(t.ttsStatus === "SUCCESS" ? [iconBtn("ph-speaker-high", "下载配音视频", "", () => download(t, "dubbed"))] : []),
+      ...(hasDubbedDownload(t) ? [iconBtn("ph-speaker-high", "下载配音视频", "", () => download(t, "dubbed"))] : []),
       subtitleBtn(t),
       iconBtn("ph-trash", "删除", "iconbtn--danger", () => remove(t)),
     ];

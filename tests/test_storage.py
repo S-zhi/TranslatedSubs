@@ -12,8 +12,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.config import (
+    AUDIO_ARTIFACT_NAMES,
     AUDIO_FILENAME,
     OUTPUT_VIDEO,
+    OUTPUT_VIDEO_DUBBED,
+    OUTPUT_VIDEO_HARD,
     ORIGINAL_SRT,
     SOURCE_VIDEO_STEM,
     TRANSLATED_SRT,
@@ -23,7 +26,13 @@ from src.handler import storage as storage_routes
 from src.handler import tasks as tasks_routes
 from src.handler.app import app
 from src.handler.deps import get_probe_store, get_store
-from src.store import ProbeStore, TaskStore
+from src.service import asset_resolver as asset_resolver_mod
+from src.store import (
+    ProbeStore,
+    RESOURCE_STATUS_AVAILABLE,
+    RESOURCE_STATUS_MISSING,
+    TaskStore,
+)
 from src.service.drive_sync import DriveBatch, SyncEntry
 
 
@@ -45,6 +54,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(tasks_routes, "task_dir", fake_dir)
     # storage 路由自己 import 了 task_dir，也需要 patch
     monkeypatch.setattr(storage_routes, "task_dir", fake_dir)
+    # asset_resolver 也独立 import 了 task_dir，同步重定向到 tmp_path
+    monkeypatch.setattr(asset_resolver_mod, "task_dir", fake_dir)
     # 保留策略文件落点重定向到 tmp_path（settings 是 frozen dataclass，
     # 不能直接 setattr，所以覆盖 _retention_path 即可）
     monkeypatch.setattr(storage_routes, "_retention_path", lambda: tmp_path / ".retention.json")
@@ -642,3 +653,154 @@ def test_cleanup_response_note(client, monkeypatch):
     assert res5["deletedTasks"] == 0
     assert res5["deletedProbeRecords"] == 0
     assert res5["note"] == "未发现符合条件的待清理任务产物"
+
+
+# ---------- #477 配音成品与分离音频分类及清理联动 ----------
+
+def _seed_dubbed_task(
+    client,
+    store: TaskStore,
+    *,
+    dubbed_name: str = OUTPUT_VIDEO_DUBBED,
+) -> str:
+    """构造带字幕成品、配音成品、全部 7 类音频中间产物与杂项文件的成功任务。"""
+    rec = store.create(
+        url="https://example.com/dubbed",
+        source_lang="en",
+        target_lang="zh-CN",
+        mode="bilingual",
+        burn="hard",
+        model="small",
+        engine="deepseek",
+        title="Dubbed Sample",
+        tts_enabled=1,
+    )
+    store.update(
+        rec.id,
+        status="SUCCESS",
+        progress=100,
+        tts_status="SUCCESS",
+        output_dubbed_video=dubbed_name,
+    )
+    d = client._tmp / rec.id
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{SOURCE_VIDEO_STEM}.mp4").write_bytes(b"s" * 1000)
+    (d / ORIGINAL_SRT).write_bytes(b"o" * 100)
+    (d / TRANSLATED_SRT).write_bytes(b"t" * 120)
+    (d / OUTPUT_VIDEO_HARD).write_bytes(b"h" * 2000)
+    (d / dubbed_name).write_bytes(b"d" * 3000)
+    for idx, audio_name in enumerate(AUDIO_ARTIFACT_NAMES, start=1):
+        (d / audio_name).write_bytes(b"a" * (100 * idx))
+    (d / "extra.tmp").write_bytes(b"x" * 77)
+    (d / "vocal.meta.json").write_bytes(b"m" * 33)
+    return rec.id
+
+
+def test_storage_stats_classifies_dubbed_output_and_separated_audio(client):
+    """byKind 应将配音成品（默认及自定义文件名）归入 output，全部 7 类音频归入 audio。"""
+    tid1 = _seed_dubbed_task(client, client._store, dubbed_name=OUTPUT_VIDEO_DUBBED)
+    tid2 = _seed_dubbed_task(client, client._store, dubbed_name="custom_dub_final.mp4")
+
+    resp = client.get("/api/storage/stats")
+    assert resp.status_code == 200
+    stats = resp.json()
+
+    expected_audio_per_task = sum(100 * idx for idx in range(1, len(AUDIO_ARTIFACT_NAMES) + 1))
+    assert stats["byKind"]["output"] == (2000 + 3000) * 2
+    assert stats["byKind"]["audio"] == expected_audio_per_task * 2
+    assert stats["byKind"]["other"] == (77 + 33) * 2
+
+    by_id = {item["taskId"]: item for item in stats["byTask"]}
+    kinds_t1 = {a["name"]: a["kind"] for a in by_id[tid1]["artifacts"]}
+    kinds_t2 = {a["name"]: a["kind"] for a in by_id[tid2]["artifacts"]}
+    assert kinds_t1[OUTPUT_VIDEO_DUBBED] == "output"
+    assert kinds_t2["custom_dub_final.mp4"] == "output"
+    for audio_name in AUDIO_ARTIFACT_NAMES:
+        assert kinds_t1[audio_name] == "audio"
+    assert kinds_t1["extra.tmp"] == "other"
+    assert kinds_t1["vocal.meta.json"] == "other"
+
+
+def test_cleanup_other_and_audio_never_deletes_dubbed_video(client):
+    """仅清理 other 或 audio 类别时，绝不误删 output_dubbed.mp4，且任务与配音状态保持可用。"""
+    tid = _seed_dubbed_task(client, client._store)
+    d = client._tmp / tid
+
+    res_other = _post_cleanup(client, taskIds=[tid], kinds=["other"])
+    assert res_other["deletedBytes"] == 77 + 33
+    assert not (d / "extra.tmp").exists()
+    assert not (d / "vocal.meta.json").exists()
+    assert (d / OUTPUT_VIDEO_DUBBED).is_file()
+    assert (d / OUTPUT_VIDEO_HARD).is_file()
+    for audio_name in AUDIO_ARTIFACT_NAMES:
+        assert (d / audio_name).is_file()
+
+    rec = client._store.get(tid)
+    assert rec.resource_status == RESOURCE_STATUS_AVAILABLE
+    assert rec.tts_status == "SUCCESS"
+    assert rec.output_dubbed_video == OUTPUT_VIDEO_DUBBED
+
+    res_audio = _post_cleanup(client, taskIds=[tid], kinds=["audio"])
+    expected_audio = sum(100 * idx for idx in range(1, len(AUDIO_ARTIFACT_NAMES) + 1))
+    assert res_audio["deletedBytes"] == expected_audio
+    for audio_name in AUDIO_ARTIFACT_NAMES:
+        assert not (d / audio_name).exists()
+    assert (d / OUTPUT_VIDEO_DUBBED).is_file()
+    assert (d / OUTPUT_VIDEO_HARD).is_file()
+
+    rec_after = client._store.get(tid)
+    assert rec_after.resource_status == RESOURCE_STATUS_AVAILABLE
+    assert rec_after.tts_status == "SUCCESS"
+    assert rec_after.output_dubbed_video == OUTPUT_VIDEO_DUBBED
+
+
+def test_cleanup_output_syncs_dubbed_missing_status(client):
+    """清理 output 删掉配音成品后，DB 中 output_dubbed_video 清空、tts_status 置为 MISSING 且不暴露 dubbedVideo。"""
+    tid = _seed_dubbed_task(client, client._store)
+    d = client._tmp / tid
+
+    res = _post_cleanup(client, taskIds=[tid], kinds=["output"])
+    assert res["deletedBytes"] == 2000 + 3000
+    assert not (d / OUTPUT_VIDEO_DUBBED).exists()
+    assert not (d / OUTPUT_VIDEO_HARD).exists()
+
+    rec = client._store.get(tid)
+    assert rec.resource_status == RESOURCE_STATUS_MISSING
+    assert rec.output_dubbed_video is None
+    assert rec.tts_status == RESOURCE_STATUS_MISSING
+
+    task_out = client.get(f"/api/tasks/{tid}").json()
+    assert task_out["outputs"] is None
+    assert task_out["ttsStatus"] == "MISSING"
+
+    dl_resp = client.get(f"/api/tasks/{tid}/dubbed")
+    assert dl_resp.status_code == 409
+    assert dl_resp.json()["detail"] == "配音视频已清理或不可用"
+
+
+def test_scan_missing_terminal_dubbed_only_keeps_primary_video_available(client):
+    """仅删除 output_dubbed.mp4 时，scan_missing_terminal 仅标记配音 MISSING，不影响主字幕视频可用性。"""
+    tid = _seed_dubbed_task(client, client._store)
+    d = client._tmp / tid
+    (d / OUTPUT_VIDEO_DUBBED).unlink()
+
+    downgraded = tasks_routes.scan_missing_terminal(client._store, task_id=tid, data_dir=client._tmp)
+    assert downgraded == []
+
+    rec = client._store.get(tid)
+    assert rec.resource_status == RESOURCE_STATUS_AVAILABLE
+    assert rec.output_dubbed_video is None
+    assert rec.tts_status == RESOURCE_STATUS_MISSING
+
+    task_out = client.get(f"/api/tasks/{tid}").json()
+    assert task_out["resourceStatus"] == RESOURCE_STATUS_AVAILABLE
+    assert task_out["ttsStatus"] == "MISSING"
+    assert "video" in task_out["outputs"]
+    assert "subtitle" in task_out["outputs"]
+    assert "dubbedVideo" not in task_out["outputs"]
+
+    # 下载已清理的配音视频返回明确提示且不误伤主视频的 resource_status
+    dl_resp = client.get(f"/api/tasks/{tid}/dubbed")
+    assert dl_resp.status_code == 409
+    assert dl_resp.json()["detail"] == "配音视频已清理或不可用"
+    assert client._store.get(tid).resource_status == RESOURCE_STATUS_AVAILABLE
