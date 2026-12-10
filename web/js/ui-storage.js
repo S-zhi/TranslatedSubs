@@ -36,6 +36,59 @@ const STATUS_LABEL = {
   FAILED: "失败",
 };
 
+const EMPTY_TEXT_DEFAULT = "暂无任务产物";
+const EMPTY_TEXT_FILTERED = "当前筛选条件下无匹配任务产物";
+
+export function resolveTaskCreatedAt(task, fallbackTasksById) {
+  const direct = Number(task?.createdAt);
+  if (Number.isFinite(direct) && direct > 0) return direct;
+  if (fallbackTasksById && task?.taskId) {
+    const fallbackTask = fallbackTasksById instanceof Map
+      ? fallbackTasksById.get(task.taskId)
+      : fallbackTasksById[task.taskId];
+    const fallback = Number(fallbackTask?.createdAt);
+    if (Number.isFinite(fallback) && fallback > 0) return fallback;
+  }
+  return 0;
+}
+
+export function filterAndSortStorageTasks(
+  tasks,
+  { kindFilter = "", sortBy = "size_desc", fallbackTasksById } = {},
+) {
+  const list = Array.isArray(tasks) ? tasks : [];
+  const filtered = kindFilter
+    ? list.filter((t) => Array.isArray(t?.artifacts) && t.artifacts.some((a) => a?.kind === kindFilter))
+    : [...list];
+
+  return filtered.sort((a, b) => {
+    const sizeA = Number(a?.size) || 0;
+    const sizeB = Number(b?.size) || 0;
+    const createdA = resolveTaskCreatedAt(a, fallbackTasksById);
+    const createdB = resolveTaskCreatedAt(b, fallbackTasksById);
+    const idCmp = String(a?.taskId || "").localeCompare(String(b?.taskId || ""));
+
+    if (sortBy === "created_asc") {
+      if (createdA > 0 && createdB > 0 && createdA !== createdB) return createdA - createdB;
+      if ((createdA > 0) !== (createdB > 0)) return createdA > 0 ? -1 : 1;
+      if (sizeA !== sizeB) return sizeB - sizeA;
+      return idCmp;
+    }
+
+    if (sortBy === "created_desc") {
+      if (createdA > 0 && createdB > 0 && createdA !== createdB) return createdB - createdA;
+      if ((createdA > 0) !== (createdB > 0)) return createdA > 0 ? -1 : 1;
+      if (sizeA !== sizeB) return sizeB - sizeA;
+      return idCmp;
+    }
+
+    // 默认 size_desc：占用降序 → 创建时间倒序 → taskId 升序
+    if (sizeA !== sizeB) return sizeB - sizeA;
+    if (createdA !== createdB) return createdB - createdA;
+    return idCmp;
+  });
+}
+
 // 本模块状态：仅在 Tab 内有效
 const local = {
   stats: null,
@@ -43,6 +96,7 @@ const local = {
   preview: null,         // 最近一次预览结果
   retentionDays: DEFAULT_RETENTION_DAYS,
   kindFilter: "",
+  sortBy: "size_desc",
   loading: false,
   refreshTimer: null,
   visibilityRefreshRegistered: false,
@@ -60,6 +114,8 @@ export function initStorage() {
     cleanable: $("#statCleanable"),
     cleanableSub: $("#statCleanableSub"),
     retention: $("#statRetention"),
+    kindFilter: $("#storageKindFilter"),
+    sort: $("#storageSort"),
     selInfo: $("#storageSelInfo"),
     selectAll: $("#storageSelectAll"),
     apply: $("#storageApply"),
@@ -76,10 +132,22 @@ export function initStorage() {
     driveSyncCancel: $("#storageDriveSyncCancel"),
   };
 
-  els.refresh.addEventListener("click", () => refresh(true));
-  els.selectAll.addEventListener("click", () => selectAll(true));
-  els.apply.addEventListener("click", () => runApply());
-  els.checkAll.addEventListener("change", (e) => selectAll(e.target.checked));
+  local.kindFilter = els.kindFilter?.value || "";
+  local.sortBy = els.sort?.value || "size_desc";
+
+  els.refresh?.addEventListener("click", () => refresh(true));
+  els.selectAll?.addEventListener("click", () => selectAll(true));
+  els.apply?.addEventListener("click", () => runApply());
+  els.checkAll?.addEventListener("change", (e) => selectAll(e.target.checked));
+  els.kindFilter?.addEventListener("change", (e) => {
+    local.kindFilter = e.target.value || "";
+    pruneHiddenSelection();
+    renderTable();
+  });
+  els.sort?.addEventListener("change", (e) => {
+    local.sortBy = e.target.value || "size_desc";
+    renderTable();
+  });
   els.driveUpload?.addEventListener("click", () => runDriveSync("UPLOAD"));
   els.driveSyncCancel?.addEventListener("click", () => cancelDriveSync());
 
@@ -137,6 +205,7 @@ async function refresh(showToast = false) {
       // 仅在未初始化时同步 select
     }
     if (stats) {
+      pruneHiddenSelection();
       renderCards();
       renderTable();
     }
@@ -177,6 +246,33 @@ function renderCards() {
   els.cleanableSub.textContent = runningTaskCount > 0 ? "正在运行" : "暂无运行中任务";
 }
 
+function buildFallbackTasksById() {
+  return new Map((state.tasks || []).map((t) => [t.id, t]));
+}
+
+function getVisibleTasks() {
+  if (!local.stats || !Array.isArray(local.stats.byTask)) return [];
+  return filterAndSortStorageTasks(local.stats.byTask, {
+    kindFilter: local.kindFilter,
+    sortBy: local.sortBy,
+    fallbackTasksById: buildFallbackTasksById(),
+  });
+}
+
+function pruneHiddenSelection() {
+  const visibleIds = new Set(getVisibleTasks().map((t) => t.taskId));
+  for (const id of [...local.selected]) {
+    if (!visibleIds.has(id)) local.selected.delete(id);
+  }
+}
+
+function setEmptyText(text) {
+  if (!els.empty) return;
+  const label = els.empty.querySelector?.("div");
+  if (label) label.textContent = text;
+  else els.empty.textContent = text;
+}
+
 function renderTable() {
   const tbody = els.tbody;
   const stats = local.stats;
@@ -185,17 +281,28 @@ function renderTable() {
   if (!stats || stats.byTask.length === 0) {
     els.table.hidden = true;
     els.empty.hidden = false;
+    setEmptyText(EMPTY_TEXT_DEFAULT);
     updateActions();
     return;
   }
+
+  const fallbackTasksById = buildFallbackTasksById();
+  const rows = filterAndSortStorageTasks(stats.byTask, {
+    kindFilter: local.kindFilter,
+    sortBy: local.sortBy,
+    fallbackTasksById,
+  });
+
+  if (rows.length === 0) {
+    els.table.hidden = true;
+    els.empty.hidden = false;
+    setEmptyText(EMPTY_TEXT_FILTERED);
+    updateActions();
+    return;
+  }
+
   els.table.hidden = false;
   els.empty.hidden = true;
-
-  // 按创建时间倒序（在占用降序的基础上，让新任务也更靠前）
-  const rows = [...stats.byTask].sort((a, b) => {
-    if (a.size !== b.size) return b.size - a.size;
-    return 0;
-  });
 
   for (const t of rows) {
     const tr = el("tr", "");
@@ -263,9 +370,10 @@ function renderTable() {
     const sizeTd = el("td", "storage-table__size num");
     sizeTd.textContent = formatBytes(t.size);
 
-    // 创建时间：后端 stats 不带 createdAt，用本地 state 兜底
+    // 创建时间：优先使用后端 stats.byTask[].createdAt，缺失时回退本地 state.tasks
     const ageTd = el("td", "storage-table__age");
-    ageTd.textContent = "—";
+    const createdAt = resolveTaskCreatedAt(t, fallbackTasksById);
+    ageTd.textContent = createdAt > 0 ? formatAgeFromMs(createdAt) : "—";
 
     const actionTd = el("td", "storage-table__action");
     const preview = el("button", "btn btn--ghost btn--sm");
@@ -278,8 +386,6 @@ function renderTable() {
     tbody.append(tr);
   }
 
-  // 用本地 store 的 tasks 兜底填入创建时间
-  fillAges();
   updateActions();
 }
 
@@ -337,16 +443,6 @@ function showTaskBrowser(taskId, title) {
   void load(currentPath);
 }
 
-function fillAges() {
-  const byId = new Map(state.tasks.map((t) => [t.id, t]));
-  $$("tr[data-id]", els.tbody).forEach((tr) => {
-    const t = byId.get(tr.dataset.id);
-    const ageTd = tr.querySelector(".storage-table__age");
-    if (!ageTd) return;
-    ageTd.textContent = t && t.createdAt ? formatAgeFromMs(t.createdAt) : "—";
-  });
-}
-
 function formatAgeFromMs(ms) {
   const days = Math.max(0, Math.floor((Date.now() - ms) / 86400000));
   if (days === 0) return "今天";
@@ -368,8 +464,8 @@ function toggleSelect(id, on) {
 function selectAll(on) {
   if (!local.stats) return;
   if (on) {
-    // 跳过 RUNNING
-    for (const t of local.stats.byTask) {
+    // 仅作用于当前筛选后的可见非运行中任务，跳过 RUNNING
+    for (const t of getVisibleTasks()) {
       if (!RUNNING.has(t.status)) local.selected.add(t.taskId);
     }
   } else {
@@ -397,10 +493,8 @@ function updateActions() {
   els.apply.disabled = !hasSelection || syncing;
   if (els.driveUpload) els.driveUpload.disabled = !hasSelection || syncing;
 
-  // 让表头选择器反映真实状态：全选、部分选择和无可选项分别可见。
-  const selectable = local.stats
-    ? local.stats.byTask.filter((t) => !RUNNING.has(t.status))
-    : [];
+  // 让表头选择器反映当前可见行的真实状态：全选、部分选择和无可选项分别可见。
+  const selectable = getVisibleTasks().filter((t) => !RUNNING.has(t.status));
   const selectedCount = selectable.filter((t) => local.selected.has(t.taskId)).length;
   els.checkAll.checked = selectable.length > 0 && selectedCount === selectable.length;
   els.checkAll.indeterminate = selectedCount > 0 && selectedCount < selectable.length;
@@ -536,7 +630,11 @@ function buildBody() {
 
 async function runApply() {
   if (local.selected.size === 0) return;
-  if (!confirm(`确定要清理所选任务吗？\n\n运行中任务会被自动跳过。\n该操作不可撤销。`)) return;
+  const kindLabel = local.kindFilter ? (KIND_LABEL[local.kindFilter] || local.kindFilter) : "";
+  const confirmMsg = kindLabel
+    ? `确定要清理所选任务的「${kindLabel}」类产物吗？\n\n当前仅清理该类别产物，运行中任务会被自动跳过。\n该操作不可撤销。`
+    : `确定要清理所选任务吗？\n\n运行中任务会被自动跳过。\n该操作不可撤销。`;
+  if (!confirm(confirmMsg)) return;
 
   els.apply.disabled = true;
   try {

@@ -159,6 +159,7 @@ class TaskStorage(BaseModel):
     size: int
     artifactCount: int
     artifacts: List[StorageArtifact]
+    createdAt: int = 0  # 任务创建时间戳（epoch 毫秒）
     skipped: bool = False  # 治理时被跳过（如 RUNNING）
 
 
@@ -429,6 +430,7 @@ def _build_task_storage(
         size=sum(a.size for a in artifacts),
         artifactCount=len(artifacts),
         artifacts=artifacts,
+        createdAt=int(rec.created_at or 0),
         skipped=skipped,
     )
 
@@ -558,8 +560,8 @@ def get_stats(store: TaskStore = Depends(get_store)) -> StorageStats:
         if rec.status not in _RUNNING_STATUSES:
             runnable += 1
         by_task.append(_build_task_storage(rec, artifacts))
-    # 按占用降序，方便前端直接展示
-    by_task.sort(key=lambda t: t.size, reverse=True)
+    # 按占用降序，体积相同时按创建时间倒序、taskId 稳定排序
+    by_task.sort(key=lambda t: (t.size, t.createdAt, t.taskId), reverse=True)
     return StorageStats(
         totalBytes=total,
         totalTasks=len(by_task),
