@@ -966,11 +966,23 @@ const RealApi = {
     };
   },
 
-  downloadUrl(id, kind) {
+  downloadUrl(id, kind, options = null) {
     const artifact = kind === "subtitle" ? "subtitle"
       : kind === "dubbed" ? "dubbed"
         : kind === "source" ? "source" : "download";
-    return authenticatedApiUrl(this.base, `/api/tasks/${id}/${artifact}`);
+    let path = `/api/tasks/${id}/${artifact}`;
+    if (kind === "subtitle" && options && typeof options === "object") {
+      const params = new URLSearchParams();
+      if (options.locale && options.locale !== "translated") {
+        params.set("locale", String(options.locale));
+      }
+      if (options.format && options.format !== "srt") {
+        params.set("format", String(options.format));
+      }
+      const query = params.toString();
+      if (query) path = `${path}?${query}`;
+    }
+    return authenticatedApiUrl(this.base, path);
   },
 };
 

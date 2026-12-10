@@ -143,3 +143,25 @@ def parse_srt(path_or_input: Union[Path, str, bytes]) -> List[Subtitle]:
                 pass
         subs.append(Subtitle(index=index, start=start, end=end, text=text))
     return subs
+
+
+def format_vtt_timestamp(seconds: float) -> str:
+    """秒 -> WebVTT 时间戳 HH:MM:SS.mmm。"""
+    if seconds < 0:
+        seconds = 0.0
+    total_ms = int(round(seconds * 1000))
+    hours, total_ms = divmod(total_ms, 3_600_000)
+    minutes, total_ms = divmod(total_ms, 60_000)
+    secs, millis = divmod(total_ms, 1000)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d}.{millis:03d}"
+
+
+def format_vtt(subs: List[Subtitle]) -> str:
+    """把字幕列表序列化为标准 WebVTT 文本（UTF-8 无 BOM）。"""
+    if not subs:
+        return "WEBVTT\n"
+    blocks: List[str] = []
+    for sub in subs:
+        cue = f"{format_vtt_timestamp(sub.start)} --> {format_vtt_timestamp(sub.end)}\n{sub.text}".rstrip()
+        blocks.append(cue)
+    return "WEBVTT\n\n" + "\n\n".join(blocks) + "\n"

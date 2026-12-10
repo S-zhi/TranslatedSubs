@@ -10,10 +10,13 @@ globalThis.window = {
 };
 
 const {
+  SUBTITLE_EXPORT_OPTIONS,
   VIDEO_MISSING_TITLE,
   checkVideoAvailability,
   dubbedTrackState,
   isVideoKnownMissing,
+  shouldUseDesktopExport,
+  subtitleExportUrl,
 } = await import("../js/ui-preview.js");
 
 test("missing resource uses the explicit missing-video copy", () => {
@@ -79,4 +82,34 @@ test("dubbed track is disabled with explicit cleaned hint when ttsStatus is MISS
   });
   assert.equal(isVideoKnownMissing({ resourceStatus: "AVAILABLE", ttsStatus: "MISSING" }, "dubbed"), true);
   assert.equal(isVideoKnownMissing({ resourceStatus: "AVAILABLE", ttsStatus: "SUCCESS" }, "dubbed"), false);
+});
+
+test("subtitle export options cover translated/original SRT and VTT with safe desktop routing", () => {
+  assert.deepEqual(
+    SUBTITLE_EXPORT_OPTIONS.map(({ locale, format }) => `${locale}:${format}`),
+    ["translated:srt", "translated:vtt", "original:srt", "original:vtt"],
+  );
+  assert.equal(
+    subtitleExportUrl("task_99", SUBTITLE_EXPORT_OPTIONS[0]),
+    "http://localhost:8000/api/tasks/task_99/subtitle",
+  );
+  assert.equal(
+    subtitleExportUrl("task_99", SUBTITLE_EXPORT_OPTIONS[1]),
+    "http://localhost:8000/api/tasks/task_99/subtitle?format=vtt",
+  );
+  assert.equal(
+    subtitleExportUrl("task_99", SUBTITLE_EXPORT_OPTIONS[2]),
+    "http://localhost:8000/api/tasks/task_99/subtitle?locale=original",
+  );
+  assert.equal(
+    subtitleExportUrl("task_99", SUBTITLE_EXPORT_OPTIONS[3]),
+    "http://localhost:8000/api/tasks/task_99/subtitle?locale=original&format=vtt",
+  );
+
+  assert.equal(shouldUseDesktopExport("video"), true);
+  assert.equal(shouldUseDesktopExport("subtitle"), true);
+  assert.equal(shouldUseDesktopExport("subtitle", { locale: "translated", format: "srt" }), true);
+  assert.equal(shouldUseDesktopExport("subtitle", { locale: "translated", format: "vtt" }), false);
+  assert.equal(shouldUseDesktopExport("subtitle", { locale: "original", format: "srt" }), false);
+  assert.equal(shouldUseDesktopExport("subtitle", { locale: "original", format: "vtt" }), false);
 });
