@@ -119,6 +119,137 @@ def test_get_subtitles_404(client):
     assert client.get("/api/tasks/nope/subtitles").status_code == 404
 
 
+def test_get_subtitles_lists_versions_and_loads_specific_version(client):
+    """保存 v1 / v2 后，GET /subtitles 返回排序后的 versions，且 ?version=v1 准确加载对应版本。"""
+    assert client.put(
+        f"/api/tasks/{client._tid}/subtitles",
+        json={
+            "locale": "original",
+            "version": "v2",
+            "entries": [{"id": "o2", "index": 1, "start": 0.0, "end": 1.0, "text": "Hello v2"}],
+        },
+    ).status_code == 200
+    assert client.put(
+        f"/api/tasks/{client._tid}/subtitles",
+        json={
+            "locale": "translated",
+            "version": "v2",
+            "entries": [{"id": "t2", "index": 1, "start": 0.0, "end": 1.0, "text": "你好 v2"}],
+        },
+    ).status_code == 200
+    assert client.put(
+        f"/api/tasks/{client._tid}/subtitles",
+        json={
+            "locale": "original",
+            "version": "v1",
+            "entries": [{"id": "o1", "index": 1, "start": 0.0, "end": 1.0, "text": "Hello v1"}],
+        },
+    ).status_code == 200
+    assert client.put(
+        f"/api/tasks/{client._tid}/subtitles",
+        json={
+            "locale": "translated",
+            "version": "v1",
+            "entries": [{"id": "t1", "index": 1, "start": 0.0, "end": 1.0, "text": "你好 v1"}],
+        },
+    ).status_code == 200
+
+    main_res = client.get(f"/api/tasks/{client._tid}/subtitles")
+    assert main_res.status_code == 200
+    main_data = main_res.json()
+    assert main_data["currentVersion"] is None
+    assert main_data["versions"] == ["v1", "v2"]
+    assert [e["text"] for e in main_data["translated"]] == ["你好", "世界"]
+
+    v1_res = client.get(f"/api/tasks/{client._tid}/subtitles", params={"version": "v1"})
+    assert v1_res.status_code == 200
+    v1_data = v1_res.json()
+    assert v1_data["currentVersion"] == "v1"
+    assert v1_data["versions"] == ["v1", "v2"]
+    assert v1_data["hasOriginal"] is True
+    assert v1_data["hasTranslated"] is True
+    assert [e["text"] for e in v1_data["original"]] == ["Hello v1"]
+    assert [e["text"] for e in v1_data["translated"]] == ["你好 v1"]
+
+    v2_res = client.get(f"/api/tasks/{client._tid}/subtitles", params={"version": "v2"})
+    assert v2_res.status_code == 200
+    v2_data = v2_res.json()
+    assert v2_data["currentVersion"] == "v2"
+    assert [e["text"] for e in v2_data["translated"]] == ["你好 v2"]
+
+
+def test_get_subtitles_single_locale_version(client):
+    """仅保存单轨历史版本时，GET ?version=... 正常返回 200 且缺失轨标记为 False。"""
+    r_put = client.put(
+        f"/api/tasks/{client._tid}/subtitles",
+        json={
+            "locale": "translated",
+            "version": "backup-1.0",
+            "entries": [{"id": "b1", "index": 1, "start": 0.0, "end": 2.0, "text": "仅译文版本"}],
+        },
+    )
+    assert r_put.status_code == 200
+
+    r_get = client.get(f"/api/tasks/{client._tid}/subtitles", params={"version": "backup-1.0"})
+    assert r_get.status_code == 200
+    data = r_get.json()
+    assert data["currentVersion"] == "backup-1.0"
+    assert data["versions"] == ["backup-1.0"]
+    assert data["hasOriginal"] is False
+    assert data["original"] == []
+    assert data["hasTranslated"] is True
+    assert [e["text"] for e in data["translated"]] == ["仅译文版本"]
+
+
+def test_get_subtitles_missing_version_returns_404(client):
+    """请求不存在的历史版本时返回 404，与任务未生成字幕的 409 语义区分。"""
+    r = client.get(f"/api/tasks/{client._tid}/subtitles", params={"version": "v99"})
+    assert r.status_code == 404
+    assert "v99" in r.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "bad_version",
+    ["../x", "a/b", "..", ".", "a..b", "a" * 17, "foo\\bar", "v1 space"],
+)
+def test_get_subtitles_rejects_unsafe_version(client, bad_version):
+    """非法 version 参数（包含 /、..、单点、超长等）在读取和保存时均严格返回 422。"""
+    r_get = client.get(f"/api/tasks/{client._tid}/subtitles", params={"version": bad_version})
+    assert r_get.status_code == 422
+
+    r_put = client.put(
+        f"/api/tasks/{client._tid}/subtitles",
+        json={
+            "locale": "translated",
+            "version": bad_version,
+            "entries": [{"id": "1", "index": 1, "start": 0.0, "end": 1.0, "text": "x"}],
+        },
+    )
+    assert r_put.status_code == 422
+
+
+def test_get_subtitles_ignores_non_version_and_symlink_files(client):
+    """枚举与读取严格过滤内部临时文件、非字幕文件及指向外部的符号链接。"""
+    d = client._tmp / client._tid
+    outside = client._tmp / "secret.srt"
+    outside.write_text("1\n00:00:00,000 --> 00:00:01,000\nTOP SECRET\n", encoding="utf-8")
+
+    (d / ".subtitle-edit-tmp.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\ntmp\n", encoding="utf-8")
+    (d / ".reburn-backup-1.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nbak\n", encoding="utf-8")
+    (d / "notes.v1.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nnote\n", encoding="utf-8")
+    (d / "original.v1.txt").write_text("not srt", encoding="utf-8")
+    (d / "original..bad.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nbad\n", encoding="utf-8")
+    (d / "original.12345678901234567.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nlong\n", encoding="utf-8")
+    (d / "original.link.srt").symlink_to(outside)
+
+    r_main = client.get(f"/api/tasks/{client._tid}/subtitles")
+    assert r_main.status_code == 200
+    assert r_main.json()["versions"] == []
+
+    r_link = client.get(f"/api/tasks/{client._tid}/subtitles", params={"version": "link"})
+    assert r_link.status_code == 404
+
+
 # ---------- PUT /api/tasks/{id}/subtitles ----------
 
 def test_save_subtitles_overwrites_default(client):

@@ -8,7 +8,7 @@ import { state, subscribe } from "./store.js";
 import { Api } from "./api.js";
 import { toast } from "./toast.js";
 
-let listEl, hintEl, titleEl, subEl, actionsEl, versionInput;
+let listEl, hintEl, titleEl, subEl, actionsEl, versionSelect, versionInput;
 let subsEl;
 let addBtn, saveBtn, reburnBtn;
 let railEl, railToggle;
@@ -16,7 +16,9 @@ let railEl, railToggle;
 const EDITOR_RAIL_COLLAPSED_KEY = "subtrans_editor_rail_collapsed_v1";
 
 let currentTaskId = null;
-let currentDoc = null;        // { taskId, title, burn, hasOriginal, hasTranslated, original, translated }
+let currentDoc = null;        // { taskId, title, burn, hasOriginal, hasTranslated, original, translated, currentVersion, versions }
+let currentVersion = null;
+let loadSeq = 0;
 let dirty = false;
 
 export function initEditor() {
@@ -27,6 +29,7 @@ export function initEditor() {
   titleEl = $("#editorTitle");
   subEl = $("#editorSub");
   actionsEl = $("#editorActions");
+  versionSelect = $("#editorVersionSelect");
   versionInput = $("#editorVersion");
   subsEl = $("#editorSubs");
   addBtn = $("#editorAdd");
@@ -35,6 +38,7 @@ export function initEditor() {
   addBtn.addEventListener("click", () => onAdd());
   saveBtn.addEventListener("click", () => onSave());
   reburnBtn.addEventListener("click", () => onReburn());
+  versionSelect?.addEventListener("change", () => onVersionChange());
   railToggle.addEventListener("click", toggleRail);
   setRailCollapsed(readRailCollapsed());
 
@@ -98,8 +102,13 @@ function renderList() {
   if (currentTaskId && !candidates.some((t) => t.id === currentTaskId)) {
     currentTaskId = null;
     currentDoc = null;
+    currentVersion = null;
+    renderVersionOptions([], null);
   }
-  if (!currentTaskId) currentTaskId = candidates[0].id;
+  if (!currentTaskId) {
+    currentTaskId = candidates[0].id;
+    currentVersion = null;
+  }
 
   for (const t of candidates) {
     const item = el("button", "editem" + (t.id === currentTaskId ? " is-active" : ""));
@@ -123,27 +132,98 @@ function selectTask(id) {
   if (id === currentTaskId) return;
   if (dirty && !confirm("当前修改尚未保存，切换任务会丢失。确定继续？")) return;
   currentTaskId = id;
-  dirty = false;
+  currentVersion = null;
+  clearDirty();
   currentDoc = null; // 强制重拉
   versionInput.value = "";
+  renderVersionOptions([], null);
   renderList();
 }
 
 /* ---------- 数据加载 ---------- */
 
+function renderVersionOptions(versions = [], activeVersion = null) {
+  if (!versionSelect) return;
+  versionSelect.replaceChildren();
+  const mainOption = document.createElement("option");
+  mainOption.value = "";
+  mainOption.textContent = "当前主字幕";
+  versionSelect.append(mainOption);
+  const merged = Array.from(
+    new Set([
+      ...(Array.isArray(versions) ? versions.filter(Boolean) : []),
+      ...(activeVersion ? [activeVersion] : []),
+    ]),
+  ).sort();
+  for (const ver of merged) {
+    const opt = document.createElement("option");
+    opt.value = ver;
+    opt.textContent = ver;
+    versionSelect.append(opt);
+  }
+  versionSelect.value = activeVersion || "";
+}
+
 async function ensureLoaded() {
   if (!currentTaskId) return;
-  if (currentDoc && currentDoc.taskId === currentTaskId) {
+  if (
+    currentDoc
+    && currentDoc.taskId === currentTaskId
+    && (currentDoc.currentVersion ?? null) === currentVersion
+  ) {
     renderMain();
     return;
   }
+  const taskId = currentTaskId;
+  const version = currentVersion;
+  const seq = ++loadSeq;
   try {
-    const doc = await Api.getSubtitles(currentTaskId);
-    currentDoc = doc;
+    const doc = await Api.getSubtitles(taskId, version);
+    if (seq !== loadSeq || taskId !== currentTaskId) return;
+    currentDoc = {
+      ...doc,
+      currentVersion: doc.currentVersion ?? version ?? null,
+      versions: Array.isArray(doc.versions) ? [...doc.versions] : [],
+    };
+    currentVersion = currentDoc.currentVersion;
     renderMain();
   } catch (e) {
+    if (seq !== loadSeq || taskId !== currentTaskId) return;
     toast(e.message || "加载字幕失败", "ph-warning-circle");
     renderSubsEmpty(e.message || "无法加载字幕");
+  }
+}
+
+async function onVersionChange() {
+  if (!currentTaskId || !versionSelect) return;
+  const prevVersion = currentVersion;
+  const nextVersion = (versionSelect.value || "").trim() || null;
+  if (nextVersion === prevVersion) return;
+  if (dirty && !confirm("当前修改尚未保存，切换版本会丢失。确定继续？")) {
+    versionSelect.value = prevVersion || "";
+    return;
+  }
+  const taskId = currentTaskId;
+  const seq = ++loadSeq;
+  versionSelect.disabled = true;
+  try {
+    const doc = await Api.getSubtitles(taskId, nextVersion);
+    if (seq !== loadSeq || taskId !== currentTaskId) return;
+    currentDoc = {
+      ...doc,
+      currentVersion: doc.currentVersion ?? nextVersion ?? null,
+      versions: Array.isArray(doc.versions) ? [...doc.versions] : [],
+    };
+    currentVersion = currentDoc.currentVersion;
+    clearDirty();
+    versionInput.value = "";
+    renderMain();
+  } catch (e) {
+    if (seq !== loadSeq || taskId !== currentTaskId) return;
+    versionSelect.value = prevVersion || "";
+    toast(e.message || "加载字幕版本失败", "ph-warning-circle");
+  } finally {
+    if (versionSelect) versionSelect.disabled = false;
   }
 }
 
@@ -152,7 +232,10 @@ function renderMain() {
   const t = state.tasks.find((x) => x.id === currentTaskId);
   titleEl.textContent = t ? (t.title || "字幕编辑") : "字幕编辑";
   const burn = t ? (t.burn === "hard" ? "硬字幕" : "软字幕（可开关）") : "";
-  subEl.textContent = `烧录方式：${burn} · 原文与译文对照编辑 · 共 ${entryCount()} 条`;
+  subEl.textContent = currentVersion
+    ? `当前查看历史版本：${currentVersion} · 清空版本号保存可恢复覆盖主字幕 · 共 ${entryCount()} 条`
+    : `烧录方式：${burn} · 原文与译文对照编辑 · 共 ${entryCount()} 条`;
+  renderVersionOptions(currentDoc.versions || [], currentVersion);
   actionsEl.hidden = false;
   renderSubs();
 }
@@ -424,10 +507,21 @@ async function onSave() {
     }
     clearDirty();
     const count = results.reduce((sum, result) => sum + result.count, 0);
-    toast(
-      version ? `已保存原文和译文版本（共 ${count} 条）` : `已保存原文和译文（共 ${count} 条）`,
-      "ph-floppy-disk",
-    );
+    if (version) {
+      currentDoc.versions = Array.from(
+        new Set([...(currentDoc.versions || []), version]),
+      ).sort();
+      renderVersionOptions(currentDoc.versions, currentVersion);
+      toast(`已保存原文和译文版本 ${version}（共 ${count} 条）`, "ph-floppy-disk");
+    } else if (currentVersion !== null) {
+      const restoredFrom = currentVersion;
+      currentVersion = null;
+      currentDoc.currentVersion = null;
+      renderMain();
+      toast(`已将历史版本 ${restoredFrom} 恢复并覆盖保存为主字幕（共 ${count} 条）`, "ph-floppy-disk");
+    } else {
+      toast(`已保存原文和译文（共 ${count} 条）`, "ph-floppy-disk");
+    }
   } catch (e) {
     toast(e.message || "保存失败", "ph-warning-circle");
   } finally {
