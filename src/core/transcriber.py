@@ -102,7 +102,7 @@ class TranscriberService(Protocol):
 # 便于调用方按 backend 语义引用协议。
 TranscriberBackend = TranscriberService
 
-_LOCAL_WHISPER_SERVICES: dict[tuple[str, str, str, Optional[str], int], "LocalWhisperTranscriber"] = {}
+_LOCAL_WHISPER_SERVICES: dict[tuple[str, str, str, Optional[str], int, int], "LocalWhisperTranscriber"] = {}
 
 def _safe_callback(hook: ProgressHook, pct: Optional[float], status: str) -> None:
     try:
@@ -236,6 +236,7 @@ class LocalWhisperTranscriber:
         download_root: Optional[str] = None,
         beam_size: int = 5,
         word_timestamps: bool = False,
+        cpu_threads: int = 0,
         require_model_ready: bool = False,
     ):
         self.model_name = model_name
@@ -244,6 +245,10 @@ class LocalWhisperTranscriber:
         self.download_root = download_root
         self.beam_size = max(1, int(beam_size))
         self.word_timestamps = bool(word_timestamps)
+        if isinstance(cpu_threads, bool):
+            self.cpu_threads = 0
+        else:
+            self.cpu_threads = max(0, int(cpu_threads))
         self.require_model_ready = require_model_ready
         self._model = None
         self._loaded_model_name: Optional[str] = None
@@ -278,6 +283,7 @@ class LocalWhisperTranscriber:
                         from faster_whisper import WhisperModel
                         self._model = WhisperModel(
                             model_ref, device="cpu", compute_type="int8",
+                            cpu_threads=self.cpu_threads,
                             local_files_only=True,
                         )
                 except ImportError as exc:
@@ -397,10 +403,27 @@ def _build_transcriber_service(backend: Optional[str] = None) -> TranscriberServ
             raise TranscribeError("未配置自定义转写服务地址，请先在设置页/API 配置", code="missing_service_config")
         return HttpTranscriber(url=url, api_key=getattr(settings, "transcriber_api_key", None), timeout=getattr(settings, "transcriber_timeout", 1800))
     if backend in {"local_whisper", "local", "whisper", "faster_whisper"}:
-        config = (getattr(settings, "local_whisper_model", "small"), getattr(settings, "local_whisper_device", "cpu"), getattr(settings, "local_whisper_compute_type", "int8"), getattr(settings, "local_whisper_download_root", None), getattr(settings, "local_whisper_beam_size", 5))
+        raw_threads = getattr(settings, "local_whisper_cpu_threads", 0)
+        cpu_threads = max(0, raw_threads) if type(raw_threads) is int else 0
+        config = (
+            getattr(settings, "local_whisper_model", "small"),
+            getattr(settings, "local_whisper_device", "cpu"),
+            getattr(settings, "local_whisper_compute_type", "int8"),
+            getattr(settings, "local_whisper_download_root", None),
+            getattr(settings, "local_whisper_beam_size", 5),
+            cpu_threads,
+        )
         service = _LOCAL_WHISPER_SERVICES.get(config)
         if service is None:
-            service = LocalWhisperTranscriber(model_name=config[0], device=config[1], compute_type=config[2], download_root=config[3], beam_size=config[4], require_model_ready=True)
+            service = LocalWhisperTranscriber(
+                model_name=config[0],
+                device=config[1],
+                compute_type=config[2],
+                download_root=config[3],
+                beam_size=config[4],
+                cpu_threads=config[5],
+                require_model_ready=True,
+            )
             _LOCAL_WHISPER_SERVICES[config] = service
         return service
     raise TranscribeError(f"不支持的识别服务: {backend}", code="invalid_service_config")

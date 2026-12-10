@@ -162,14 +162,27 @@ def build_instance_plan(
                 )
         if purpose == "transcribe" and config.get("backend") == "local_whisper":
             whisper_route = (runtime_snapshot or {}).get("whisper") or {}
+            block = (
+                selected.config_snapshot.values.get("models", {}).get(model_ref["kind"], {})
+                if model_ref else {}
+            )
+            card = (
+                next((item for item in block.get("models", []) if item.get("id") == model_ref["card_id"]), {})
+                if model_ref else {}
+            )
             if isinstance(whisper_route.get("wordTimestamps"), bool):
                 config["word_timestamps"] = whisper_route["wordTimestamps"]
             elif model_ref:
-                block = selected.config_snapshot.values.get("models", {}).get(model_ref["kind"], {})
-                card = next((item for item in block.get("models", []) if item.get("id") == model_ref["card_id"]), {})
                 raw_wt = card.get("wordTimestamps", block.get("wordTimestamps"))
                 if isinstance(raw_wt, bool):
                     config["word_timestamps"] = raw_wt
+            raw_threads = whisper_route.get("threads")
+            if type(raw_threads) is int and 0 <= raw_threads <= 512:
+                config["cpu_threads"] = raw_threads
+            elif model_ref:
+                card_threads = card.get("threads", block.get("threads"))
+                if type(card_threads) is int and 0 <= card_threads <= 512:
+                    config["cpu_threads"] = card_threads
         config = manager.validate_config(instance["plugin_id"], instance["implementation_version"],
                                          config, purpose=purpose, partial=True)
         slots[purpose] = {

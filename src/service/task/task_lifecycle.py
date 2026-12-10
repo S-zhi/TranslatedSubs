@@ -220,11 +220,12 @@ def _resolve_creation_plan(
         transcribe_slot = slots.get("transcribe")
         if transcribe_slot and transcribe_slot["plugin_id"] == "builtin.whisper":
             whisper_snapshot = runtime_snapshot.get("whisper") or {}
-            if (
-                transcribe_slot["config"].get("backend") == "local_whisper"
-                and isinstance(whisper_snapshot.get("wordTimestamps"), bool)
-            ):
-                transcribe_slot["config"]["word_timestamps"] = whisper_snapshot["wordTimestamps"]
+            if transcribe_slot["config"].get("backend") == "local_whisper":
+                if isinstance(whisper_snapshot.get("wordTimestamps"), bool):
+                    transcribe_slot["config"]["word_timestamps"] = whisper_snapshot["wordTimestamps"]
+                raw_threads = whisper_snapshot.get("threads")
+                if type(raw_threads) is int and 0 <= raw_threads <= 512:
+                    transcribe_slot["config"]["cpu_threads"] = raw_threads
 
     transcribe = slots.get("transcribe")
     if transcribe and transcribe["plugin_id"] == "builtin.whisper" and not runtime_snapshot:

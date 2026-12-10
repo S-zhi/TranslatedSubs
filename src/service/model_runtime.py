@@ -270,6 +270,9 @@ def _resolve_whisper(
     }
     if card is not None:
         snapshot["wordTimestamps"] = bool(card.get("wordTimestamps", False))
+        raw_threads = card.get("threads")
+        if type(raw_threads) is int and 0 <= raw_threads <= 512:
+            snapshot["threads"] = raw_threads
     return snapshot
 
 

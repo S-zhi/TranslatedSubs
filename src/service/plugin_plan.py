@@ -41,6 +41,7 @@ _SLOT_CONFIG_KEYS = {
     "transcribe": {
         "backend", "model", "service_url", "credential_ref", "timeout_seconds",
         "device", "compute_type", "download_root", "beam_size", "word_timestamps",
+        "cpu_threads",
     },
     "translate": {
         "engine_id", "api_type", "base_url", "model", "credential_ref",
@@ -147,6 +148,10 @@ def validate_plugin_plan(value: object) -> dict[str, Any]:
         if purpose == "transcribe" and "word_timestamps" in config:
             if not isinstance(config["word_timestamps"], bool):
                 raise ValueError("invalid transcription word_timestamps in plugin plan")
+        if purpose == "transcribe" and "cpu_threads" in config:
+            cpu_threads = config["cpu_threads"]
+            if type(cpu_threads) is not int or not 0 <= cpu_threads <= 512:
+                raise ValueError("invalid transcription cpu_threads in plugin plan")
         if purpose == "translate" and "concurrency" in config:
             concurrency = config["concurrency"]
             if type(concurrency) is not int or not 1 <= concurrency <= 256:
@@ -522,6 +527,9 @@ def ensure_plan(
             transcribe["config"]["model"] = model
             if backend == "local_whisper" and isinstance(whisper.get("wordTimestamps"), bool):
                 transcribe["config"]["word_timestamps"] = whisper["wordTimestamps"]
+            raw_threads = whisper.get("threads")
+            if backend == "local_whisper" and type(raw_threads) is int and 0 <= raw_threads <= 512:
+                transcribe["config"]["cpu_threads"] = raw_threads
 
         tts = runtime_snapshot.get("tts") or {}
         tts_slot = slots.get("tts")
