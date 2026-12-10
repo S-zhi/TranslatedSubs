@@ -35,12 +35,45 @@ MODEL_CATALOG: tuple[dict[str, Any], ...] = (
     {"name": "large-v3-turbo", "label": "Whisper Large V3 Turbo", "size": "~1.6 GB"},
 )
 MODEL_NAMES = frozenset(item["name"] for item in MODEL_CATALOG)
-# Verified against upstream commit metadata (2026-10-17), without fetching weights:
-# https://huggingface.co/Systran/faster-whisper-base.en/commit/3d3d5dee26484f91867d81cb899cfcf72b96be6c
-OFFICIAL_MODEL_REVISIONS = {
+# Verified against upstream commit metadata (2026-12-10), without fetching weights:
+# https://huggingface.co/<repo_id>/commit/<revision>
+OFFICIAL_MODEL_REVISIONS: dict[str, str] = {
+    "tiny": "d90ca5fe260221311c53c58e660288d3deb8d356",
+    "tiny.en": "0d3d19a32d3338f10357c0889762bd8d64bbdeba",
+    "base": "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
     "base.en": "3d3d5dee26484f91867d81cb899cfcf72b96be6c",
+    "small": "536b0662742c02347bc0e980a01041f333bce120",
+    "small.en": "d1d751a5f8271d482d14ca55d9e2deeebbae577f",
+    "medium": "08e178d48790749d25932bbc082711ddcfdfbc4f",
+    "medium.en": "a29b04bd15381511a9af671baec01072039215e3",
+    "large-v1": "b07c8d4be0be90092aa01a29c975077acb8d15c9",
+    "large-v2": "f0fe81560cb8b68660e564f55dd99207059c092e",
+    "large-v3": "edaa852ec7e145841d8ffdb056a99866b5f0a478",
+    "large-v3-turbo": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+}
+OFFICIAL_MODEL_REPOS: dict[str, str] = {
+    "tiny": "Systran/faster-whisper-tiny",
+    "tiny.en": "Systran/faster-whisper-tiny.en",
+    "base": "Systran/faster-whisper-base",
+    "base.en": "Systran/faster-whisper-base.en",
+    "small": "Systran/faster-whisper-small",
+    "small.en": "Systran/faster-whisper-small.en",
+    "medium": "Systran/faster-whisper-medium",
+    "medium.en": "Systran/faster-whisper-medium.en",
+    "large-v1": "Systran/faster-whisper-large-v1",
+    "large-v2": "Systran/faster-whisper-large-v2",
+    "large-v3": "Systran/faster-whisper-large-v3",
+    "large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
 }
 _OFFICIAL_FILES = ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt")
+_OFFICIAL_V3_FILES = (
+    "config.json",
+    "model.bin",
+    "preprocessor_config.json",
+    "tokenizer.json",
+    "vocabulary.json",
+)
+_OFFICIAL_V3_MODELS = frozenset({"large-v3", "large-v3-turbo"})
 _DOWNLOAD_MANIFEST = ".subtrans-download.json"
 _NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$")
 _WEIGHT = re.compile(r"^(pytorch_model(?:-\d{5}-of-\d{5})?\.bin|model(?:-\d{5}-of-\d{5})?\.safetensors)$")
@@ -59,6 +92,14 @@ class ModelValidationError(ValueError):
 
 class ModelDependencyError(RuntimeError):
     """检查环境缺少可选的 Hugging Face 推理依赖。"""
+
+
+def _official_repo_id(name: str) -> str:
+    return OFFICIAL_MODEL_REPOS.get(name, f"Systran/faster-whisper-{name}")
+
+
+def _official_files(name: str) -> tuple[str, ...]:
+    return _OFFICIAL_V3_FILES if name in _OFFICIAL_V3_MODELS else _OFFICIAL_FILES
 
 
 def _model_endpoint(endpoint: str | None) -> str | None:
@@ -136,27 +177,35 @@ def _publish_model(stage: Path, destination: Path) -> None:
             shutil.rmtree(backup_root)
 
 
-def _manifest_ready(path: Path, manifest: dict[str, Any]) -> bool:
+def _manifest_ready(
+    path: Path,
+    manifest: dict[str, Any],
+    official_files: tuple[str, ...] = _OFFICIAL_FILES,
+) -> bool:
     sizes = manifest.get("files")
+    expected_files = set(official_files)
     return (
         manifest.get("validated") == "cpu/int8"
         and isinstance(manifest.get("revision"), str)
         and re.fullmatch(r"[0-9a-f]{40}", manifest["revision"]) is not None
-        and isinstance(sizes, dict) and set(sizes) == set(_OFFICIAL_FILES)
+        and isinstance(sizes, dict) and set(sizes) == expected_files
         and all(type(size) is int and size > 0 and _regular_size(path / name) == size
                 for name, size in sizes.items())
         and ("stamps" not in manifest and os.environ.get("SUBTRANS_DESKTOP") != "1"
              or (isinstance(manifest.get("stamps"), dict)
-                 and set(manifest["stamps"]) == set(_OFFICIAL_FILES)
+                 and set(manifest["stamps"]) == expected_files
                  and _stamps_match(path, manifest.get("stamps"))))
     )
 
 
-def _downloaded_bytes(stage: Path) -> int:
+def _downloaded_bytes(
+    stage: Path,
+    official_files: tuple[str, ...] = _OFFICIAL_FILES,
+) -> int:
     """Bounded local-dir accounting: payloads plus HF partials, never cache metadata."""
     if stage.is_symlink() or not stage.is_dir():
         return 0
-    sizes = {name: _regular_size(stage / name) for name in _OFFICIAL_FILES}
+    sizes = {name: _regular_size(stage / name) for name in official_files}
     # Xet can reconstruct chunks out of order, so an incomplete file's logical
     # length is not evidence of bytes received. In that mode count only files
     # atomically completed by the Hub; never claim sparse/preallocated bytes.
@@ -170,21 +219,21 @@ def _downloaded_bytes(stage: Path) -> int:
     prefixes = {
         name: (name + ".", base64.urlsafe_b64encode(
             hashlib.sha1(f"{name}.metadata".encode()).digest()
-        ).decode() + ".") for name in _OFFICIAL_FILES
+        ).decode() + ".") for name in official_files
     }
     cache = stage
     for part in (".cache", "huggingface", "download"):
         cache /= part
         if cache.is_symlink() or not cache.is_dir():
             return sum(size or 0 for size in sizes.values())
-    # Four payloads produce at most a few entries each; never recursively scan a cache.
+    # Payloads produce at most a few entries each; never recursively scan a cache.
     with os.scandir(cache) as entries:
         for index, entry in enumerate(entries):
             if index >= 64:
                 break
             if not entry.name.endswith(".incomplete") or not entry.is_file(follow_symlinks=False):
                 continue
-            for name in _OFFICIAL_FILES:
+            for name in official_files:
                 if sizes[name] is None and entry.name.startswith(prefixes[name]):
                     try:
                         sizes[name] = entry.stat(follow_symlinks=False).st_size
@@ -227,9 +276,13 @@ def _desktop_stage(root: Path, name: str):
         os.close(fd)
 
 
-def _verify_official_files(stage: Path, entries: dict[str, Any]) -> dict[str, int]:
+def _verify_official_files(
+    stage: Path,
+    entries: dict[str, Any],
+    official_files: tuple[str, ...] = _OFFICIAL_FILES,
+) -> dict[str, int]:
     sizes = {}
-    for name in _OFFICIAL_FILES:
+    for name in official_files:
         path = stage / name
         size = _regular_size(path)
         if not size:
@@ -251,10 +304,17 @@ def _verify_official_files(stage: Path, entries: dict[str, Any]) -> dict[str, in
             if hasher.hexdigest() != (digest or blob):
                 raise ModelValidationError(f"官方模型文件校验失败: {name}")
         sizes[name] = size
-    for name in ("config.json", "tokenizer.json"):
-        with (stage / name).open(encoding="utf-8") as handle:
-            if not isinstance(json.load(handle), dict):
-                raise ModelValidationError(f"官方模型 JSON 无效: {name}")
+    for name in official_files:
+        if not name.endswith(".json"):
+            continue
+        try:
+            with (stage / name).open(encoding="utf-8") as handle:
+                parsed = json.load(handle)
+        except (OSError, ValueError) as exc:
+            raise ModelValidationError(f"官方模型 JSON 无效: {name}") from exc
+        expected_type = (dict, list) if name == "vocabulary.json" else dict
+        if not isinstance(parsed, expected_type):
+            raise ModelValidationError(f"官方模型 JSON 无效: {name}")
     return sizes
 
 
@@ -393,7 +453,7 @@ class LocalModelManager:
         if (path / _DOWNLOAD_MANIFEST).exists() or (path / _DOWNLOAD_MANIFEST).is_symlink():
             return (
                 _regular_size(path / ".subtrans-ready") is not None
-                and _manifest_ready(path, _download_manifest(path))
+                and _manifest_ready(path, _download_manifest(path), _official_files(name))
             )
         if os.environ.get("SUBTRANS_DESKTOP") == "1" and name in MODEL_NAMES:
             return False
@@ -427,7 +487,7 @@ class LocalModelManager:
                 installed = sum(_regular_size(p) or 0 for p in path.rglob("*")) if ready else 0
                 downloaded = state.get("downloadedBytes", 0)
                 if state.get("stage"):
-                    downloaded = _downloaded_bytes(Path(state["stage"]))
+                    downloaded = _downloaded_bytes(Path(state["stage"]), _official_files(name))
                 if ready and meta:
                     downloaded = sum(meta["files"].values())
                 result.append({
@@ -496,6 +556,7 @@ class LocalModelManager:
         if revision is not None or endpoint is not None:
             self._download_pinned(name, revision=revision, endpoint=endpoint)
             return
+        official_files = _official_files(name)
         stage = None
         try:
             from huggingface_hub import snapshot_download
@@ -505,7 +566,7 @@ class LocalModelManager:
             with self._lock:
                 self._states[name].update(phase="downloading", stage=str(stage), revision="main")
             snapshot_download(
-                repo_id=f"Systran/faster-whisper-{name}",
+                repo_id=_official_repo_id(name),
                 revision="main",
                 local_dir=str(stage),
             )
@@ -523,14 +584,14 @@ class LocalModelManager:
                 stage = None
                 self._states[name] = {
                     "status": "READY", "phase": "ready", "revision": "main",
-                    "downloadedBytes": _downloaded_bytes(destination), "totalBytes": None,
+                    "downloadedBytes": _downloaded_bytes(destination, official_files), "totalBytes": None,
                 }
         except Exception as exc:
             with self._lock:
                 self._states[name] = {
                     "status": "ERROR", "phase": "error", "error": str(exc),
                     "revision": "main", "totalBytes": None,
-                    "downloadedBytes": _downloaded_bytes(stage) if stage else 0,
+                    "downloadedBytes": _downloaded_bytes(stage, official_files) if stage else 0,
                 }
         finally:
             if stage is not None and stage.exists():
@@ -538,6 +599,8 @@ class LocalModelManager:
 
     def _download_pinned(self, name: str, *, revision: str | None,
                          endpoint: str | None) -> None:
+        repo_id = _official_repo_id(name)
+        official_files = _official_files(name)
         stage = None
         try:
             from huggingface_hub import HfApi, snapshot_download
@@ -555,7 +618,7 @@ class LocalModelManager:
                             return
                     self._states[name].update(phase="metadata", stage=str(stage))
                 info = HfApi(endpoint=origin, token=False).model_info(
-                    f"Systran/faster-whisper-{name}", revision=revision or "main",
+                    repo_id, revision=revision or "main",
                     files_metadata=True, timeout=15,
                 )
                 resolved = info.sha
@@ -564,8 +627,8 @@ class LocalModelManager:
                 if revision and resolved != revision:
                     raise ModelValidationError("模型源返回的版本与固定版本不一致")
                 entries = {entry.rfilename: entry for entry in info.siblings
-                           if entry.rfilename in _OFFICIAL_FILES}
-                if set(entries) != set(_OFFICIAL_FILES):
+                           if entry.rfilename in official_files}
+                if set(entries) != set(official_files):
                     raise ModelValidationError("官方模型元数据缺少必要文件")
                 sizes = [getattr(entry, "size", None) for entry in entries.values()]
                 total = sum(sizes) if all(type(size) is int and size >= 0 for size in sizes) else None
@@ -577,28 +640,31 @@ class LocalModelManager:
                     self._states[name]["phase"] = "downloading"
                 try:
                     snapshot_download(
-                        repo_id=f"Systran/faster-whisper-{name}", revision=resolved,
+                        repo_id=repo_id, revision=resolved,
                         local_dir=str(stage), endpoint=origin, token=False,
-                        allow_patterns=list(_OFFICIAL_FILES), max_workers=2,
+                        allow_patterns=list(official_files), max_workers=2,
                     )
                 finally:
                     with self._lock:
-                        self._states[name]["downloadedBytes"] = _downloaded_bytes(stage)
+                        self._states[name]["downloadedBytes"] = _downloaded_bytes(stage, official_files)
                 with self._lock:
-                    self._states[name].update(phase="checking", downloadedBytes=_downloaded_bytes(stage))
-                file_sizes = _verify_official_files(stage, entries)
+                    self._states[name].update(
+                        phase="checking",
+                        downloadedBytes=_downloaded_bytes(stage, official_files),
+                    )
+                file_sizes = _verify_official_files(stage, entries, official_files)
                 model = WhisperModel(str(stage), device="cpu", compute_type="int8", local_files_only=True)
                 del model
                 # Only payloads and our markers are published, not Hub cache state.
                 for entry in stage.iterdir():
-                    if entry.name not in _OFFICIAL_FILES:
+                    if entry.name not in official_files:
                         if entry.is_dir() and not entry.is_symlink():
                             shutil.rmtree(entry)
                         else:
                             entry.unlink()
                 (stage / _DOWNLOAD_MANIFEST).write_text(json.dumps({
                     "revision": resolved, "files": file_sizes,
-                    "stamps": _file_stamps(stage, _OFFICIAL_FILES),
+                    "stamps": _file_stamps(stage, official_files),
                     "validated": "cpu/int8", "totalBytes": total,
                 }), encoding="utf-8")
                 (stage / ".subtrans-ready").touch()

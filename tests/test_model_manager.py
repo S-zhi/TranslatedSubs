@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import re
 import sys
 import types
 from pathlib import Path
@@ -206,3 +207,27 @@ def test_failed_official_download_cleans_staging(monkeypatch, tmp_path):
     assert manager.list_models()[4]["status"] == "ERROR"
     assert not (manager.root / "small").exists()
     assert not list(manager.root.glob(".download-*"))
+
+
+def test_official_model_revisions_and_repos_cover_catalog():
+    assert set(models.OFFICIAL_MODEL_REVISIONS.keys()) == models.MODEL_NAMES
+    for name, revision in models.OFFICIAL_MODEL_REVISIONS.items():
+        assert isinstance(revision, str) and re.fullmatch(r"[0-9a-f]{40}", revision), (
+            f"invalid revision for {name}: {revision!r}"
+        )
+
+    assert set(models.OFFICIAL_MODEL_REPOS.keys()) == models.MODEL_NAMES
+    assert models.OFFICIAL_MODEL_REPOS["large-v3-turbo"] == "mobiuslabsgmbh/faster-whisper-large-v3-turbo"
+    for name in models.MODEL_NAMES - {"large-v3-turbo"}:
+        assert models.OFFICIAL_MODEL_REPOS[name] == f"Systran/faster-whisper-{name}"
+
+    for name in ("large-v3", "large-v3-turbo"):
+        assert set(models._official_files(name)) == {
+            "config.json",
+            "model.bin",
+            "preprocessor_config.json",
+            "tokenizer.json",
+            "vocabulary.json",
+        }
+    for name in models.MODEL_NAMES - {"large-v3", "large-v3-turbo"}:
+        assert models._official_files(name) == models._OFFICIAL_FILES
