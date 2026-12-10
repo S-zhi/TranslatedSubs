@@ -109,6 +109,36 @@ def test_create_task_persists_tts_options(client):
     assert data["ttsStatus"] == "PENDING"
 
 
+@pytest.mark.parametrize(
+    "quality,need_subtitle,tts_enabled",
+    [
+        ("audio_only", True, False),
+        (" AUDIO_ONLY ", True, False),
+        ("Audio_Only", True, True),
+        ("audio_only", False, True),
+    ],
+)
+def test_create_task_rejects_audio_only_with_subtitle_or_tts(client, quality, need_subtitle, tts_enabled):
+    response = client.post(
+        "/api/tasks",
+        json=_payload(quality=quality, needSubtitle=need_subtitle, ttsEnabled=tts_enabled),
+    )
+    assert response.status_code == 422
+    detail_text = str(response.json())
+    assert "audio_only" in detail_text or "配音需要启用字幕翻译" in detail_text
+
+
+def test_create_task_allows_audio_only_for_download_only(client):
+    response = client.post(
+        "/api/tasks",
+        json=_payload(quality="audio_only", needSubtitle=False, ttsEnabled=False),
+    )
+    assert response.status_code == 201
+    data = response.json()
+    assert data["needSubtitle"] is False
+    assert data["quality"] == "audio_only"
+
+
 def test_tts_failure_keeps_regular_video_output(client):
     rec = TaskRecord(
         id="task_tts_failed", url="u", source_lang="en", target_lang="zh-CN",
