@@ -240,6 +240,42 @@ def test_stats_aggregates_total_and_kinds(client):
     assert a_row["artifactCount"] >= 4  # source/audio/srt/output
 
 
+def test_stats_includes_created_at_and_sorts_equal_size_by_created_at_desc(client):
+    store = client._store
+    older_id = _seed_task(
+        client, store, title="Older",
+        source_bytes=1000, audio_bytes=0, srt_bytes=0, output_bytes=0,
+    )
+    newer_id = _seed_task(
+        client, store, title="Newer",
+        source_bytes=1000, audio_bytes=0, srt_bytes=0, output_bytes=0,
+    )
+    zero_ts_id = _seed_task(
+        client, store, title="ZeroTs",
+        source_bytes=1000, audio_bytes=0, srt_bytes=0, output_bytes=0,
+    )
+    larger_id = _seed_task(
+        client, store, title="Larger",
+        source_bytes=2000, audio_bytes=0, srt_bytes=0, output_bytes=0,
+    )
+
+    store.update(older_id, created_at=1_700_000_000_000)
+    store.update(newer_id, created_at=1_700_100_000_000)
+    store.update(zero_ts_id, created_at=0)
+    store.update(larger_id, created_at=1_699_000_000_000)
+
+    r = client.get("/api/storage/stats")
+    assert r.status_code == 200
+    by_task = r.json()["byTask"]
+    assert [t["taskId"] for t in by_task] == [larger_id, newer_id, older_id, zero_ts_id]
+
+    by_id = {t["taskId"]: t for t in by_task}
+    assert by_id[larger_id]["createdAt"] == 1_699_000_000_000
+    assert by_id[newer_id]["createdAt"] == 1_700_100_000_000
+    assert by_id[older_id]["createdAt"] == 1_700_000_000_000
+    assert by_id[zero_ts_id]["createdAt"] == 0
+
+
 # ---------- cleanup_preview + cleanup ----------
 
 def test_cleanup_preview_and_execute_skip_running(client):

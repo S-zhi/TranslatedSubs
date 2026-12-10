@@ -435,6 +435,28 @@
 
             <!-- 筛选 + 操作条 -->
             <div class="storage__bar">
+              <div class="storage__filters">
+                <label class="storage__filter" for="storageKindFilter">
+                  <span>产物</span>
+                  <select class="select" id="storageKindFilter" aria-label="按产物类别筛选">
+                    <option value="">全部产物</option>
+                    <option value="source">源视频</option>
+                    <option value="audio">音频</option>
+                    <option value="original_srt">原文字幕</option>
+                    <option value="translated_srt">译文字幕</option>
+                    <option value="output">成品视频</option>
+                    <option value="other">其它</option>
+                  </select>
+                </label>
+                <label class="storage__filter" for="storageSort">
+                  <span>排序</span>
+                  <select class="select" id="storageSort" aria-label="排序方式">
+                    <option value="size_desc">占用体积降序</option>
+                    <option value="created_asc">创建时间最旧优先</option>
+                    <option value="created_desc">创建时间最新优先</option>
+                  </select>
+                </label>
+              </div>
               <div class="storage__actions">
                 <span class="storage__selinfo" id="storageSelInfo">未选择</span>
                 <button class="btn btn--ghost btn--sm" id="storageSelectAll" type="button">
