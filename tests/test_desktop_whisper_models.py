@@ -421,3 +421,156 @@ def test_whisper_failed_publication_rolls_back_old_model(monkeypatch, manager):
         models._publish_model(stage, target)
     assert (target / 'model.bin').read_bytes() == b'old'
     assert not list(manager.root.glob('.previous-*'))
+
+
+def _payloads_for(name: str) -> dict[str, bytes]:
+    if name in ('large-v3', 'large-v3-turbo'):
+        return {
+            'config.json': b'{}',
+            'model.bin': b'weights',
+            'preprocessor_config.json': b'{}',
+            'tokenizer.json': b'{}',
+            'vocabulary.json': b'{"hello": 0}',
+        }
+    return dict(PAYLOADS)
+
+
+@pytest.mark.parametrize('name', [item['name'] for item in models.MODEL_CATALOG])
+def test_all_official_models_download_with_pinned_revision_and_repo(monkeypatch, manager, name):
+    expected_rev = models.OFFICIAL_MODEL_REVISIONS[name]
+    expected_repo = models.OFFICIAL_MODEL_REPOS[name]
+    payloads = _payloads_for(name)
+    calls = []
+
+    class HfApi:
+        def __init__(self, **kwargs):
+            calls.append(('api', kwargs))
+
+        def model_info(self, repo_id, **kwargs):
+            calls.append(('metadata', repo_id, kwargs))
+            return types.SimpleNamespace(sha=expected_rev, siblings=[
+                types.SimpleNamespace(
+                    rfilename=fname,
+                    size=len(content),
+                    lfs={'sha256': hashlib.sha256(content).hexdigest()},
+                ) for fname, content in payloads.items()
+            ])
+
+    def snapshot_download(**kwargs):
+        calls.append(('snapshot', kwargs))
+        stage = Path(kwargs['local_dir'])
+        for fname, content in payloads.items():
+            (stage / fname).write_bytes(content)
+
+    monkeypatch.setitem(sys.modules, 'huggingface_hub', types.SimpleNamespace(
+        HfApi=HfApi, snapshot_download=snapshot_download,
+    ))
+    monkeypatch.setitem(sys.modules, 'huggingface_hub.utils._runtime', types.SimpleNamespace(
+        is_xet_available=lambda: False,
+    ))
+    monkeypatch.setitem(sys.modules, 'faster_whisper', types.SimpleNamespace(
+        WhisperModel=lambda *_a, **_kw: object(),
+    ))
+    monkeypatch.setenv('SUBTRANS_DESKTOP', '1')
+    monkeypatch.setattr(manager._executor, 'submit', lambda fn, *a, **kw: fn(*a, **kw))
+
+    row = manager.download(name)
+    assert row['status'] == 'READY'
+    assert row['revision'] == expected_rev
+    assert row['downloadedBytes'] == sum(map(len, payloads.values()))
+
+    metadata = next(call for call in calls if call[0] == 'metadata')
+    assert metadata[1] == expected_repo
+    assert metadata[2]['revision'] == expected_rev
+
+    snap = next(call[1] for call in calls if call[0] == 'snapshot')
+    assert snap['repo_id'] == expected_repo
+    assert snap['revision'] == expected_rev
+    assert set(snap['allow_patterns']) == set(payloads)
+
+    fresh = Manager(manager.root)
+    try:
+        assert fresh.is_ready(name)
+    finally:
+        fresh._executor.shutdown(wait=True)
+
+
+@pytest.mark.parametrize('name', ['large-v3', 'large-v3-turbo'])
+def test_v3_models_reject_missing_vocabulary_json(monkeypatch, manager, name):
+    expected_rev = models.OFFICIAL_MODEL_REVISIONS[name]
+    incomplete = {k: v for k, v in _payloads_for(name).items() if k != 'vocabulary.json'}
+    calls = []
+
+    class HfApi:
+        def __init__(self, **_kwargs):
+            pass
+
+        def model_info(self, repo_id, **kwargs):
+            calls.append(('metadata', repo_id, kwargs))
+            return types.SimpleNamespace(sha=expected_rev, siblings=[
+                types.SimpleNamespace(
+                    rfilename=fname,
+                    size=len(content),
+                    lfs={'sha256': hashlib.sha256(content).hexdigest()},
+                ) for fname, content in incomplete.items()
+            ])
+
+    monkeypatch.setitem(sys.modules, 'huggingface_hub', types.SimpleNamespace(
+        HfApi=HfApi, snapshot_download=lambda **kw: calls.append(('snapshot', kw)),
+    ))
+    monkeypatch.setitem(sys.modules, 'faster_whisper', types.SimpleNamespace(
+        WhisperModel=lambda *_a, **_kw: object(),
+    ))
+    monkeypatch.setenv('SUBTRANS_DESKTOP', '1')
+    monkeypatch.setattr(manager._executor, 'submit', lambda fn, *a, **kw: fn(*a, **kw))
+
+    row = manager.download(name)
+    assert row['status'] == 'ERROR'
+    assert '缺少必要文件' in row['error']
+    assert not manager.is_ready(name)
+    assert not (manager.root / name).exists()
+    assert not any(call[0] == 'snapshot' for call in calls)
+
+
+@pytest.mark.parametrize('bad_vocab', [b'not-json', b'123'])
+def test_v3_model_rejects_invalid_vocabulary_json(monkeypatch, manager, bad_vocab):
+    name = 'large-v3-turbo'
+    expected_rev = models.OFFICIAL_MODEL_REVISIONS[name]
+    payloads = _payloads_for(name)
+    payloads['vocabulary.json'] = bad_vocab
+
+    class HfApi:
+        def __init__(self, **_kwargs):
+            pass
+
+        def model_info(self, _repo_id, **_kwargs):
+            return types.SimpleNamespace(sha=expected_rev, siblings=[
+                types.SimpleNamespace(
+                    rfilename=fname,
+                    size=len(content),
+                    lfs={'sha256': hashlib.sha256(content).hexdigest()},
+                ) for fname, content in payloads.items()
+            ])
+
+    def snapshot_download(**kwargs):
+        stage = Path(kwargs['local_dir'])
+        for fname, content in payloads.items():
+            (stage / fname).write_bytes(content)
+
+    monkeypatch.setitem(sys.modules, 'huggingface_hub', types.SimpleNamespace(
+        HfApi=HfApi, snapshot_download=snapshot_download,
+    ))
+    monkeypatch.setitem(sys.modules, 'huggingface_hub.utils._runtime', types.SimpleNamespace(
+        is_xet_available=lambda: False,
+    ))
+    monkeypatch.setitem(sys.modules, 'faster_whisper', types.SimpleNamespace(
+        WhisperModel=lambda *_a, **_kw: object(),
+    ))
+    monkeypatch.setenv('SUBTRANS_DESKTOP', '1')
+    monkeypatch.setattr(manager._executor, 'submit', lambda fn, *a, **kw: fn(*a, **kw))
+
+    row = manager.download(name)
+    assert row['status'] == 'ERROR'
+    assert 'JSON 无效' in row['error']
+    assert not manager.is_ready(name)
+    assert not (manager.root / name).exists()
