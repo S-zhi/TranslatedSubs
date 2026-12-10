@@ -308,3 +308,38 @@ def test_translate_concurrency_validation_and_resolution():
                     },
                 }
             )
+
+
+def test_transcribe_word_timestamps_optional_validation():
+    valid = validate_plugin_plan(
+        {
+            "schema_version": 1,
+            "slots": {
+                "transcribe": {
+                    "plugin_id": "builtin.whisper",
+                    "implementation_version": "1",
+                    "config": {
+                        "backend": "local_whisper",
+                        "model": "small",
+                        "word_timestamps": True,
+                    },
+                }
+            },
+        }
+    )
+    assert valid["slots"]["transcribe"]["config"]["word_timestamps"] is True
+
+    for invalid in ("true", 1, None):
+        with pytest.raises(ValueError, match="word_timestamps"):
+            validate_plugin_plan(
+                {
+                    "schema_version": 1,
+                    "slots": {
+                        "transcribe": {
+                            "plugin_id": "builtin.whisper",
+                            "implementation_version": "1",
+                            "config": {"word_timestamps": invalid},
+                        }
+                    },
+                }
+            )

@@ -160,6 +160,16 @@ def build_instance_plan(
                     f"model_card:{model_ref['kind']}:{model_ref['card_id']}:api_key"
                     if card.get("apiKey") or card.get("api_key") else None
                 )
+        if purpose == "transcribe" and config.get("backend") == "local_whisper":
+            whisper_route = (runtime_snapshot or {}).get("whisper") or {}
+            if isinstance(whisper_route.get("wordTimestamps"), bool):
+                config["word_timestamps"] = whisper_route["wordTimestamps"]
+            elif model_ref:
+                block = selected.config_snapshot.values.get("models", {}).get(model_ref["kind"], {})
+                card = next((item for item in block.get("models", []) if item.get("id") == model_ref["card_id"]), {})
+                raw_wt = card.get("wordTimestamps", block.get("wordTimestamps"))
+                if isinstance(raw_wt, bool):
+                    config["word_timestamps"] = raw_wt
         config = manager.validate_config(instance["plugin_id"], instance["implementation_version"],
                                          config, purpose=purpose, partial=True)
         slots[purpose] = {

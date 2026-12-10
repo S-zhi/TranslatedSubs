@@ -69,6 +69,7 @@ class TranscribeRequest:
     task_id: str
     language: Optional[str] = None
     model_name: Optional[str] = None
+    word_timestamps: Optional[bool] = None
 
 
 @dataclass(frozen=True)
@@ -108,6 +109,30 @@ def _safe_callback(hook: ProgressHook, pct: Optional[float], status: str) -> Non
         hook(TranscribeProgress(percent=pct, status=status))
     except Exception:
         logger.exception("进度回调异常，已忽略")
+
+
+def _probe_wav_duration(audio_path: str) -> Optional[float]:
+    """尝试探测本地 WAV 文件的总时长（秒），失败或无效时返回 None。"""
+    try:
+        with wave.open(audio_path, "rb") as audio_file:
+            framerate = audio_file.getframerate()
+            frames = audio_file.getnframes()
+    except (OSError, ValueError, wave.Error):
+        return None
+    if not framerate or framerate <= 0 or frames <= 0:
+        return None
+    duration = frames / framerate
+    return float(duration) if math.isfinite(duration) and duration > 0 else None
+
+
+def _resolve_audio_duration(info: Any, audio_path: str) -> Optional[float]:
+    """优先使用引擎返回的 info.duration，缺失或无效时回退探测本地 WAV 时长。"""
+    raw = getattr(info, "duration", None)
+    if not isinstance(raw, bool) and isinstance(raw, (int, float)):
+        val = float(raw)
+        if math.isfinite(val) and val > 0:
+            return val
+    return _probe_wav_duration(audio_path)
 
 
 def _error_code_for_status(status: Optional[int]) -> str:
@@ -210,6 +235,7 @@ class LocalWhisperTranscriber:
         compute_type: str = "int8",
         download_root: Optional[str] = None,
         beam_size: int = 5,
+        word_timestamps: bool = False,
         require_model_ready: bool = False,
     ):
         self.model_name = model_name
@@ -217,6 +243,7 @@ class LocalWhisperTranscriber:
         self.compute_type = compute_type
         self.download_root = download_root
         self.beam_size = max(1, int(beam_size))
+        self.word_timestamps = bool(word_timestamps)
         self.require_model_ready = require_model_ready
         self._model = None
         self._loaded_model_name: Optional[str] = None
@@ -290,12 +317,7 @@ class LocalWhisperTranscriber:
                 result = engine(audio_str, **kwargs)
                 if not isinstance(result, dict) or not isinstance(result.get("text"), str):
                     raise TranscribeError("本地 Whisper 输出格式无效", code="model_error")
-                audio_duration = 0.0
-                try:
-                    with wave.open(audio_str, "rb") as audio_file:
-                        audio_duration = audio_file.getnframes() / audio_file.getframerate()
-                except (OSError, ValueError, wave.Error):
-                    pass
+                audio_duration = _probe_wav_duration(audio_str) or 0.0
                 for chunk in result.get("chunks", []):
                     stamp = chunk.get("timestamp")
                     if not isinstance(stamp, (list, tuple)) or len(stamp) != 2:
@@ -311,19 +333,44 @@ class LocalWhisperTranscriber:
                 probability = None
                 duration = normalized[-1]["end"] if normalized else None
             else:
-                segments, info = engine.transcribe(
-                    audio_str, language=request.language, beam_size=self.beam_size, vad_filter=True,
+                use_word_timestamps = (
+                    request.word_timestamps
+                    if request.word_timestamps is not None
+                    else self.word_timestamps
                 )
+                transcribe_kwargs: dict[str, Any] = {
+                    "language": request.language,
+                    "beam_size": self.beam_size,
+                    "vad_filter": True,
+                }
+                if bool(use_word_timestamps):
+                    transcribe_kwargs["word_timestamps"] = True
+                segments, info = engine.transcribe(audio_str, **transcribe_kwargs)
+                total_duration = _resolve_audio_duration(info, audio_str)
+                last_pct = 5.0
                 for segment in segments:
                     _do_cancel_check(cancel_check)
                     text = (getattr(segment, "text", "") or "").strip()
                     if text:
                         normalized.append({"text": text, "start": float(segment.start), "end": float(segment.end)})
-                        if on_progress is not None:
-                            _safe_callback(on_progress, min(95.0, 10.0 + len(normalized)), "processing")
+                    if on_progress is not None:
+                        raw_end = getattr(segment, "end", None)
+                        seg_end = (
+                            float(raw_end)
+                            if not isinstance(raw_end, bool) and isinstance(raw_end, (int, float))
+                            else None
+                        )
+                        if total_duration is not None and seg_end is not None and math.isfinite(seg_end):
+                            raw_pct = (seg_end / total_duration) * 100.0
+                            next_pct = max(last_pct, min(99.0, max(5.0, raw_pct)))
+                        else:
+                            next_pct = max(last_pct, min(95.0, 10.0 + len(normalized)))
+                        if text or next_pct > last_pct:
+                            last_pct = next_pct
+                            _safe_callback(on_progress, last_pct, "processing")
                 detected_language = getattr(info, "language", None)
                 probability = getattr(info, "language_probability", None)
-                duration = getattr(info, "duration", None) or (normalized[-1]["end"] if normalized else None)
+                duration = total_duration if total_duration is not None else (normalized[-1]["end"] if normalized else None)
         except TranscribeCancelledError:
             raise
         except TranscribeError:
@@ -367,6 +414,7 @@ def transcribe(
     language: Optional[str] = None,
     model_name: Optional[str] = None,
     backend: Optional[str] = None,
+    word_timestamps: Optional[bool] = None,
     cancel_check: Optional[Callable[[], None]] = None,
     service: Optional[TranscriberService] = None,
 ) -> TranscribeResult:
@@ -407,8 +455,24 @@ def transcribe(
         lang,
     )
 
+    max_reported_pct = 0.0
+
+    def _emit_progress(pct: Optional[float], status: str) -> None:
+        nonlocal max_reported_pct
+        if pct is not None and math.isfinite(pct):
+            max_reported_pct = max(max_reported_pct, float(pct))
+        if on_progress is not None:
+            _safe_callback(on_progress, pct, status)
+
+    def _track_service_progress(progress: TranscribeProgress) -> None:
+        nonlocal max_reported_pct
+        if progress.percent is not None and math.isfinite(progress.percent):
+            max_reported_pct = max(max_reported_pct, float(progress.percent))
+        if on_progress is not None:
+            _safe_callback(on_progress, progress.percent, progress.status)
+
     if on_progress is not None:
-        _safe_callback(on_progress, 1.0, "starting")
+        _emit_progress(1.0, "starting")
 
     response = service.transcribe(
         TranscribeRequest(
@@ -416,8 +480,9 @@ def transcribe(
             task_id=task_id,
             language=lang,
             model_name=model_name,
+            word_timestamps=word_timestamps,
         ),
-        on_progress=on_progress,
+        on_progress=_track_service_progress if on_progress is not None else None,
         cancel_check=cancel_check,
     )
     _do_cancel_check(cancel_check)
@@ -434,7 +499,7 @@ def transcribe(
         response_duration = None
 
     if on_progress is not None:
-        _safe_callback(on_progress, 95.0, "succeeded")
+        _emit_progress(max(95.0, max_reported_pct), "succeeded")
 
     # 解析 segments → Subtitle 列表
     segments = _extract_segments(output)

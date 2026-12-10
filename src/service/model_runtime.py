@@ -262,7 +262,15 @@ def _resolve_whisper(
                 raise _error(409, "MODEL_NOT_READY", f"本地模型未导入或未通过检查: {selected.removeprefix('local:')}")
     elif provider:
         raise _error(422, "UNSUPPORTED_WHISPER_PROVIDER", f"不支持的 Whisper Provider: {provider}")
-    return {"source": source, "cardId": _card_id(card), "provider": provider or "local", "model": selected}
+    snapshot: dict[str, Any] = {
+        "source": source,
+        "cardId": _card_id(card),
+        "provider": provider or "local",
+        "model": selected,
+    }
+    if card is not None:
+        snapshot["wordTimestamps"] = bool(card.get("wordTimestamps", False))
+    return snapshot
 
 
 def _validate_tts_voice(voice: str, target_lang: str) -> None:

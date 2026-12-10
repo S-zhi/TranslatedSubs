@@ -225,3 +225,40 @@ def test_transcription_dependency_cause_is_actionable_but_existing_core_code_win
         session.run(_request(task_dir, audio))
     assert preserved.value.code == "model_not_installed"
     assert preserved.value.cause is core_error
+
+
+def test_local_whisper_word_timestamps_optional_passthrough_and_validation(tmp_path, monkeypatch):
+    task_dir = tmp_path / "task"
+    task_dir.mkdir()
+    audio = task_dir / "audio.wav"
+    audio.write_bytes(b"audio")
+    captured = {}
+
+    def fake_transcribe(audio_path, task_id, **kwargs):
+        captured.update(kwargs)
+        output = task_dir / "original.srt"
+        output.write_text("1\n00:00:00,000 --> 00:00:01,000\nhello\n", encoding="utf-8")
+        return transcriber.TranscribeResult(output, "en", 0.99, 1, 1.0)
+
+    monkeypatch.setattr(transcriber_whisper.transcriber, "transcribe", fake_transcribe)
+    context = FakeContext(task_id="task", task_dir=task_dir, purpose="transcribe")
+
+    # Legacy config without word_timestamps stays valid and defaults to False
+    legacy_session = transcriber_whisper.factory.create_session(_config(), context)
+    legacy_session.run(_request(task_dir, audio))
+    assert captured["service"].word_timestamps is False
+    legacy_session.close()
+
+    # Enabled word_timestamps is forwarded to LocalWhisperTranscriber
+    enabled_session = transcriber_whisper.factory.create_session(_config(word_timestamps=True), context)
+    enabled_session.run(_request(task_dir, audio))
+    assert captured["service"].word_timestamps is True
+    enabled_session.close()
+
+    # Non-boolean word_timestamps is rejected
+    bad_session = transcriber_whisper.factory.create_session(_config(word_timestamps="yes"), context)
+    with pytest.raises(PluginError) as exc_info:
+        bad_session.run(_request(task_dir, audio))
+    assert exc_info.value.code == "invalid_input"
+    assert "word_timestamps" in exc_info.value.message
+    bad_session.close()

@@ -40,7 +40,7 @@ _SLOT_CONFIG_KEYS = {
     "separate.dubbing": {"backend", "model", "threads", "command", "timeout_seconds"},
     "transcribe": {
         "backend", "model", "service_url", "credential_ref", "timeout_seconds",
-        "device", "compute_type", "download_root", "beam_size",
+        "device", "compute_type", "download_root", "beam_size", "word_timestamps",
     },
     "translate": {
         "engine_id", "api_type", "base_url", "model", "credential_ref",
@@ -144,6 +144,9 @@ def validate_plugin_plan(value: object) -> dict[str, Any]:
         for key in ("base_url", "service_url", "proxy"):
             if key in config and _url_has_credentials_or_secret_query(config[key]):
                 raise ValueError(f"plugin plan contains a sensitive {key} value")
+        if purpose == "transcribe" and "word_timestamps" in config:
+            if not isinstance(config["word_timestamps"], bool):
+                raise ValueError("invalid transcription word_timestamps in plugin plan")
         if purpose == "translate" and "concurrency" in config:
             concurrency = config["concurrency"]
             if type(concurrency) is not int or not 1 <= concurrency <= 256:
@@ -517,6 +520,8 @@ def ensure_plan(
             )
             transcribe["config"]["backend"] = backend
             transcribe["config"]["model"] = model
+            if backend == "local_whisper" and isinstance(whisper.get("wordTimestamps"), bool):
+                transcribe["config"]["word_timestamps"] = whisper["wordTimestamps"]
 
         tts = runtime_snapshot.get("tts") or {}
         tts_slot = slots.get("tts")
