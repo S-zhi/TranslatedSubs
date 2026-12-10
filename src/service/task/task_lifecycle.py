@@ -217,6 +217,14 @@ def _resolve_creation_plan(
                 "model_id": tts_snapshot["model"] or None,
                 "output_format": tts_snapshot["format"],
             })
+        transcribe_slot = slots.get("transcribe")
+        if transcribe_slot and transcribe_slot["plugin_id"] == "builtin.whisper":
+            whisper_snapshot = runtime_snapshot.get("whisper") or {}
+            if (
+                transcribe_slot["config"].get("backend") == "local_whisper"
+                and isinstance(whisper_snapshot.get("wordTimestamps"), bool)
+            ):
+                transcribe_slot["config"]["word_timestamps"] = whisper_snapshot["wordTimestamps"]
 
     transcribe = slots.get("transcribe")
     if transcribe and transcribe["plugin_id"] == "builtin.whisper" and not runtime_snapshot:

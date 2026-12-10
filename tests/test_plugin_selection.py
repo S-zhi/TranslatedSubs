@@ -165,3 +165,57 @@ def test_v2_plan_rejects_secrets_bad_references_and_nonfinite_numbers(field, val
     }}
     with pytest.raises(ValueError):
         validate_instance_plan(plan)
+
+
+@pytest.mark.parametrize("word_timestamps", [True, False])
+def test_whisper_card_word_timestamps_freezes_into_transcribe_slot(creation_plugins, word_timestamps):
+    from src.config import settings
+    from src.config.config_repository import get_config_provider
+    from src.service.model_runtime import resolve_runtime
+    from src.service.task.task_lifecycle import _resolve_creation_plan
+    from src.store import TranslationEngineStore
+
+    provider = get_config_provider()
+    engines = TranslationEngineStore()
+    engines.ensure_default_deepseek(api_key="engine-secret")
+    engines.update("deepseek", api_key="engine-secret", availability="AVAILABLE", model="engine-model", base_url="https://engine.test/v1")
+    provider.mutate(lambda values: values["models"].update({
+        "whisper": {
+            "enabled": True,
+            "_runtimeManaged": True,
+            "provider": "local",
+            "model": "small",
+            "wordTimestamps": word_timestamps,
+            "models": [{
+                "id": "whisper-local",
+                "provider": "local",
+                "model": "small",
+                "wordTimestamps": word_timestamps,
+                "enabled": True,
+                "isCurrent": True,
+            }],
+        },
+    }))
+    selected = prepare_instance_selection(provider.read(), None, request_model="local:tiny", engine="deepseek", tts_voice="auto")
+    pinned_engines = TranslationEngineStore(snapshot=selected.config_snapshot)
+    runtime = resolve_runtime(
+        engine=selected.engine, need_subtitle=True, request_model=selected.request_model,
+        source_lang="en", target_lang="zh-CN", tts_enabled=False, tts_voice="auto",
+        engines=pinned_engines, config_snapshot=selected.config_snapshot,
+        plugin_defaults=selected.plugin_defaults, ensure_local_model_ready=lambda _: None,
+    )
+    assert runtime.snapshot["whisper"]["wordTimestamps"] is word_timestamps
+
+    encoded = _resolve_creation_plan(
+        source_type="url", source_lang="en", target_lang="zh-CN", mode="mono",
+        burn="soft", model="tiny", engine="deepseek", need_subtitle=True,
+        quality="480p", tts_enabled=False, tts_voice="auto", original_voice_mode="keep",
+        settings=settings, engines=pinned_engines,
+        ensure_supported_translation_languages=lambda *_: None,
+        ensure_local_model_ready=lambda *_: None,
+        ensure_translation_engine=lambda *_: None,
+        runtime_snapshot=runtime.snapshot, plugin_defaults=selected.plugin_defaults,
+        config_snapshot=selected.config_snapshot, instance_selection=selected,
+    )
+    slot = parse_plugin_plan(encoded)["slots"]["transcribe"]
+    assert slot["config"]["word_timestamps"] is word_timestamps

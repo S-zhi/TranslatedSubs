@@ -111,3 +111,122 @@ def test_default_backend_and_missing_http_config(monkeypatch, tmp_path):
     monkeypatch.setattr(transcriber, "settings", SimpleNamespace(transcriber_backend="http", transcriber_url=None))
     with pytest.raises(TranscribeError, match="未配置") as exc_info: transcribe(make_audio(tmp_path), "t1")
     assert exc_info.value.code == "missing_service_config"
+
+
+def _setup_fake_faster_whisper(monkeypatch, tmp_path, segments, duration):
+    captured = {}
+
+    class Segment:
+        def __init__(self, text, start, end):
+            self.text, self.start, self.end = text, start, end
+
+    class Info:
+        language = "en"
+        language_probability = 0.95
+
+    Info.duration = duration
+
+    class Model:
+        def transcribe(self, path, **kwargs):
+            captured.update(path=path, kwargs=kwargs)
+            return iter([Segment(t, s, e) for t, s, e in segments]), Info()
+
+    fake = SimpleNamespace(
+        WhisperModel=lambda model, **kwargs: (captured.update(model=model, init=kwargs) or Model())
+    )
+    monkeypatch.setitem(__import__("sys").modules, "faster_whisper", fake)
+    model_dir = tmp_path / "tiny"
+    model_dir.mkdir(exist_ok=True)
+    monkeypatch.setattr(transcriber.model_manager, "resolve_path", lambda _name: str(model_dir))
+    monkeypatch.setattr(transcriber.model_manager, "is_hf", lambda _name: False)
+    return captured
+
+
+def test_local_whisper_long_audio_progress_scales_by_duration(monkeypatch, tmp_path):
+    audio = make_audio(tmp_path)
+    segments = [(f"line {i}", i * 3.0, (i + 1) * 3.0) for i in range(120)]
+    _setup_fake_faster_whisper(monkeypatch, tmp_path, segments, duration=3600.0)
+    events = []
+    LocalWhisperTranscriber(model_name="tiny").transcribe(
+        TranscribeRequest(audio, "t_long", language="en"),
+        on_progress=events.append,
+    )
+    percents = [e.percent for e in events if e.status == "processing"]
+    assert percents[0] == 5.0
+    assert percents == sorted(percents)
+    assert percents[-1] == pytest.approx(10.0)
+    assert max(percents) < 15.0
+
+
+def test_local_whisper_short_audio_progress_clamped_and_monotonic_through_transcribe(monkeypatch, tmp_path):
+    audio = make_audio(tmp_path)
+    segments = [("a", 0.0, 2.0), ("b", 2.0, 6.0), ("c", 6.0, 9.95)]
+    _setup_fake_faster_whisper(monkeypatch, tmp_path, segments, duration=10.0)
+    events = []
+    service = LocalWhisperTranscriber(model_name="tiny")
+    result = transcribe(audio, "t_short", on_progress=events.append, language="en", service=service)
+    assert result.segment_count == 3
+    percents = [e.percent for e in events]
+    assert percents == sorted(percents)
+    processing = [e.percent for e in events if e.status == "processing"]
+    assert processing == [5.0, pytest.approx(20.0), pytest.approx(60.0), 99.0]
+    succeeded = [e.percent for e in events if e.status == "succeeded"]
+    assert succeeded == [99.0, 100.0]
+
+
+@pytest.mark.parametrize("bad_duration", [None, 0, -5.0, float("nan"), float("inf")])
+def test_local_whisper_unknown_duration_falls_back_without_zero_division(monkeypatch, tmp_path, bad_duration):
+    audio = make_audio(tmp_path)
+    segments = [("first", 0.0, 1.0), ("second", 1.0, 2.0)]
+    _setup_fake_faster_whisper(monkeypatch, tmp_path, segments, duration=bad_duration)
+    events = []
+    result = LocalWhisperTranscriber(model_name="tiny").transcribe(
+        TranscribeRequest(audio, "t_fallback", language="en"),
+        on_progress=events.append,
+    )
+    percents = [e.percent for e in events if e.status == "processing"]
+    assert percents == [5.0, 11.0, 12.0]
+    assert result.duration == 2.0
+
+
+def test_local_whisper_probes_wav_duration_when_info_duration_missing(monkeypatch, tmp_path):
+    import wave
+
+    wav_path = tmp_path / "real.wav"
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(8000)
+        wf.writeframes(b"\x00\x00" * 8000 * 10)  # 10.0 seconds
+
+    segments = [("part1", 0.0, 2.5), ("part2", 2.5, 5.0)]
+    _setup_fake_faster_whisper(monkeypatch, tmp_path, segments, duration=None)
+    events = []
+    result = LocalWhisperTranscriber(model_name="tiny").transcribe(
+        TranscribeRequest(wav_path, "t_wav", language="en"),
+        on_progress=events.append,
+    )
+    processing = [e.percent for e in events if e.status == "processing"]
+    assert processing == [5.0, pytest.approx(25.0), pytest.approx(50.0)]
+    assert result.duration == pytest.approx(10.0)
+
+
+def test_local_whisper_word_timestamps_passthrough_and_override(monkeypatch, tmp_path):
+    audio = make_audio(tmp_path)
+    captured = _setup_fake_faster_whisper(monkeypatch, tmp_path, [("hi", 0.0, 1.0)], duration=2.0)
+
+    LocalWhisperTranscriber(model_name="tiny").transcribe(TranscribeRequest(audio, "t1"))
+    assert "word_timestamps" not in captured["kwargs"]
+
+    LocalWhisperTranscriber(model_name="tiny", word_timestamps=True).transcribe(TranscribeRequest(audio, "t2"))
+    assert captured["kwargs"]["word_timestamps"] is True
+
+    captured.clear()
+    transcribe(audio, "t3", service=LocalWhisperTranscriber(model_name="tiny"), word_timestamps=True)
+    assert captured["kwargs"]["word_timestamps"] is True
+
+    captured.clear()
+    LocalWhisperTranscriber(model_name="tiny", word_timestamps=True).transcribe(
+        TranscribeRequest(audio, "t4", word_timestamps=False)
+    )
+    assert "word_timestamps" not in captured["kwargs"]

@@ -22,10 +22,12 @@ from src.plugins.builtin.configuration import BuiltinFactory
 
 
 PLUGIN_ID = "builtin.whisper"
-_ALLOWED_CONFIG_KEYS = frozenset({
+_REQUIRED_CONFIG_KEYS = frozenset({
     "backend", "model", "service_url", "credential_ref", "timeout_seconds",
     "device", "compute_type", "download_root", "beam_size",
 })
+_OPTIONAL_CONFIG_KEYS = frozenset({"word_timestamps"})
+_ALLOWED_CONFIG_KEYS = _REQUIRED_CONFIG_KEYS | _OPTIONAL_CONFIG_KEYS
 _LOCAL_BACKENDS = {"local", "local_whisper", "whisper", "faster_whisper"}
 _HTTP_BACKENDS = {"http", "custom", "custom_http"}
 _SENSITIVE_QUERY_KEYS = {"token", "api_key", "key", "password", "auth"}
@@ -178,8 +180,10 @@ class WhisperSession(BuiltinSessionBase):
     def _validate_config(self) -> None:
         if set(self._config) - _ALLOWED_CONFIG_KEYS:
             raise ValueError("transcription config contains unsupported fields")
-        if set(self._config) != _ALLOWED_CONFIG_KEYS:
+        if not _REQUIRED_CONFIG_KEYS.issubset(self._config):
             raise ValueError("transcription config is incomplete")
+        if "word_timestamps" in self._config and not isinstance(self._config["word_timestamps"], bool):
+            raise ValueError("transcription word_timestamps must be a boolean")
         backend = self._config["backend"]
         if not isinstance(backend, str) or _canonical_backend(backend) is None:
             raise ValueError("transcription backend is unsupported")
@@ -272,6 +276,7 @@ class WhisperSession(BuiltinSessionBase):
             compute_type="int8",
             download_root=None,
             beam_size=self._config["beam_size"],
+            word_timestamps=bool(self._config.get("word_timestamps", False)),
             require_model_ready=True,
         )
 
