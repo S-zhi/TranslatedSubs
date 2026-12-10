@@ -10,11 +10,13 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 
+from src.config import ORIGINAL_SRT, TRANSLATED_SRT
+from src.core.srt_utils import format_vtt, parse_srt
 from src.handler.deps import get_store, require_api_token
 from src.store import (
     DOWNGRADE_REASON_DISK_FAILURE,
@@ -255,14 +257,40 @@ def download_dubbed(
     raise RuntimeError("配音视频不可用")
 
 
-def download_subtitle(*, task_id: str, store: Any, task_dir: Callable[[str], Path], mark_missing: Callable[..., None], asset_resolver: Any = AssetResolver, available_status: str, missing_downgrade_reason: Any = None) -> Path:
+SubtitleLocale = Literal["translated", "original"]
+SubtitleFormat = Literal["srt", "vtt"]
+
+_SUBTITLE_LOCALE_FILES: dict[str, str] = {
+    "translated": TRANSLATED_SRT,
+    "original": ORIGINAL_SRT,
+}
+
+
+def download_subtitle(
+    *,
+    task_id: str,
+    store: Any,
+    task_dir: Callable[[str], Path],
+    mark_missing: Callable[..., None],
+    asset_resolver: Any = AssetResolver,
+    available_status: str,
+    missing_downgrade_reason: Any = None,
+    locale: SubtitleLocale = "translated",
+) -> Path:
     rec = store.get(task_id)
     if rec is None:
         raise LookupError("任务不存在")
-    path = task_dir(task_id) / "translated.srt"
+    if rec.need_subtitle is not None and not rec.need_subtitle:
+        raise RuntimeError("该任务未生成字幕")
+    filename = _SUBTITLE_LOCALE_FILES.get(locale, TRANSLATED_SRT)
+    path = task_dir(task_id) / filename
     state = asset_resolver.check_file_state(path)
     if state == ResourceState.AVAILABLE:
         return path
+    if locale == "original":
+        if state == ResourceState.UNREADABLE:
+            raise RuntimeError("原文字幕不可用")
+        raise RuntimeError("原文字幕不可用" if rec.status == "SUCCESS" else "原文字幕尚未生成")
     if state == ResourceState.UNREADABLE:
         if rec.status == "SUCCESS" and rec.resource_status == available_status:
             if missing_downgrade_reason is None:
@@ -342,7 +370,12 @@ def download_dubbed_video_route(task_id: str, store: TaskStore = Depends(get_sto
 
 @router.get("/{task_id}/subtitle", dependencies=[Depends(require_api_token)])
 @task_error_boundary
-def download_subtitle_route(task_id: str, store: TaskStore = Depends(get_store)):
+def download_subtitle_route(
+    task_id: str,
+    locale: SubtitleLocale = Query("translated"),
+    fmt: SubtitleFormat = Query("srt", alias="format"),
+    store: TaskStore = Depends(get_store),
+):
     from src.handler import tasks as compat
 
     path = compat._task_artifacts.download_subtitle(
@@ -352,8 +385,18 @@ def download_subtitle_route(task_id: str, store: TaskStore = Depends(get_store))
         mark_missing=compat._mark_resource_missing,
         available_status=RESOURCE_STATUS_AVAILABLE,
         missing_downgrade_reason=DOWNGRADE_REASON_DISK_FAILURE,
+        locale=locale,
     )
-    return FileResponse(path, media_type="application/x-subrip", filename=f"{task_id}.srt")
+    suffix = f".original.{fmt}" if locale == "original" else f".{fmt}"
+    filename = f"{task_id}{suffix}"
+    if fmt == "vtt":
+        vtt_text = format_vtt(parse_srt(path))
+        return Response(
+            content=vtt_text.encode("utf-8"),
+            media_type="text/vtt; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    return FileResponse(path, media_type="application/x-subrip", filename=filename)
 
 
 @router.post("/{task_id}/folder", summary="打开任务文件夹", dependencies=[Depends(require_api_token)])

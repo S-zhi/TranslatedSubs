@@ -2037,8 +2037,80 @@ def test_download_subtitle_409_when_need_subtitle_false(client, tmp_path):
     """need_subtitle=False 的任务不应能下载字幕（链路不会生成）。"""
     cid = client.post("/api/tasks", json=_payload(needSubtitle=False)).json()["id"]
     client._store.update(cid, status="SUCCESS", progress=100, need_subtitle=0)
-    # 即便前端误调，物理文件也不应被读到
+    # 即便磁盘存在残留文件或前端误调，也不应被读到
+    d = client._tmp / cid
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "original.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nhello\n", encoding="utf-8")
     assert client.get(f"/api/tasks/{cid}/subtitle").status_code == 409
+    assert client.get(f"/api/tasks/{cid}/subtitle?locale=original&format=vtt").status_code == 409
+
+
+def test_download_subtitle_variants_locale_and_format(client):
+    """字幕下载支持 locale=translated|original 与 format=srt|vtt，不传参保持 100% 兼容。"""
+    cid = client.post("/api/tasks", json=_payload()).json()["id"]
+    client._store.update(cid, status="SUCCESS", progress=100)
+    d = client._tmp / cid
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "translated.srt").write_text(
+        "1\n00:00:00,000 --> 00:00:01,500\nHello\n你好\n",
+        encoding="utf-8",
+    )
+    (d / "original.srt").write_text(
+        "1\n00:00:00,000 --> 00:00:01,500\nHello\n",
+        encoding="utf-8",
+    )
+
+    # 默认无参：译文 SRT
+    r_default = client.get(f"/api/tasks/{cid}/subtitle")
+    assert r_default.status_code == 200
+    assert "application/x-subrip" in r_default.headers["content-type"]
+    assert f"{cid}.srt" in r_default.headers["content-disposition"]
+    assert "你好" in r_default.text
+
+    # 译文 VTT
+    r_tr_vtt = client.get(f"/api/tasks/{cid}/subtitle?format=vtt")
+    assert r_tr_vtt.status_code == 200
+    assert r_tr_vtt.headers["content-type"].startswith("text/vtt")
+    assert f"{cid}.vtt" in r_tr_vtt.headers["content-disposition"]
+    assert not r_tr_vtt.content.startswith(b"\xef\xbb\xbf")
+    assert r_tr_vtt.text == "WEBVTT\n\n00:00:00.000 --> 00:00:01.500\nHello\n你好\n"
+
+    # 原文 SRT
+    r_orig_srt = client.get(f"/api/tasks/{cid}/subtitle?locale=original")
+    assert r_orig_srt.status_code == 200
+    assert "application/x-subrip" in r_orig_srt.headers["content-type"]
+    assert f"{cid}.original.srt" in r_orig_srt.headers["content-disposition"]
+    assert "Hello" in r_orig_srt.text
+    assert "你好" not in r_orig_srt.text
+
+    # 原文 VTT
+    r_orig_vtt = client.get(f"/api/tasks/{cid}/subtitle?locale=original&format=vtt")
+    assert r_orig_vtt.status_code == 200
+    assert r_orig_vtt.headers["content-type"].startswith("text/vtt")
+    assert f"{cid}.original.vtt" in r_orig_vtt.headers["content-disposition"]
+    assert r_orig_vtt.text == "WEBVTT\n\n00:00:00.000 --> 00:00:01.500\nHello\n"
+
+
+def test_download_subtitle_original_missing_does_not_downgrade_resource_status(client):
+    """original.srt 缺失返回 409，但不得把整单 resource_status 降级为 MISSING。"""
+    cid = client.post("/api/tasks", json=_payload()).json()["id"]
+    client._store.update(cid, status="SUCCESS", progress=100, resource_status="AVAILABLE")
+    d = client._tmp / cid
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "translated.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\n你好\n", encoding="utf-8")
+
+    r = client.get(f"/api/tasks/{cid}/subtitle?locale=original")
+    assert r.status_code == 409
+    assert client._store.get(cid).resource_status == "AVAILABLE"
+
+
+def test_download_subtitle_not_found_and_invalid_params(client):
+    """不存在的任务返回 404；非法 locale 或 format 返回 422。"""
+    assert client.get("/api/tasks/nonexistent_task_id/subtitle?locale=original&format=vtt").status_code == 404
+
+    cid = client.post("/api/tasks", json=_payload()).json()["id"]
+    assert client.get(f"/api/tasks/{cid}/subtitle?locale=unknown").status_code == 422
+    assert client.get(f"/api/tasks/{cid}/subtitle?format=ass").status_code == 422
 
 
 def test_success_task_outputs_skip_subtitle_when_need_subtitle_false(client):

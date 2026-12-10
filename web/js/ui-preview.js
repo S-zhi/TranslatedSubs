@@ -10,8 +10,27 @@ import { toast } from "./toast.js";
 let stageEl, listEl;
 let lastStageId = undefined;
 let selectedTrack = "subtitled";
+let stageMenuAbort = null;
 const VIDEO_AVAILABILITY_TIMEOUT_MS = 5000;
 export const VIDEO_MISSING_TITLE = "视频找不到了";
+export const SUBTITLE_EXPORT_OPTIONS = [
+  { id: "translated-srt", label: "译文字幕（SRT）", locale: "translated", format: "srt" },
+  { id: "translated-vtt", label: "译文字幕（VTT）", locale: "translated", format: "vtt" },
+  { id: "original-srt", label: "原文字幕（SRT）", locale: "original", format: "srt" },
+  { id: "original-vtt", label: "原文字幕（VTT）", locale: "original", format: "vtt" },
+];
+
+export function subtitleExportUrl(taskId, option = null) {
+  return Api.downloadUrl(taskId, "subtitle", option);
+}
+
+export function shouldUseDesktopExport(kind, options = null) {
+  if (kind !== "subtitle") return true;
+  if (!options) return true;
+  const locale = options.locale || "translated";
+  const format = options.format || "srt";
+  return locale === "translated" && format === "srt";
+}
 
 export function isVideoKnownMissing(task, videoKind) {
   if (videoKind === "dubbed") {
@@ -105,6 +124,10 @@ function renderList(completed) {
 }
 
 function renderStage(sel) {
+  if (stageMenuAbort) {
+    stageMenuAbort.abort();
+    stageMenuAbort = null;
+  }
   stageEl.replaceChildren();
 
   if (!sel) {
@@ -165,14 +188,8 @@ function renderStage(sel) {
   dlVideo.disabled = true;
   dlVideo.innerHTML = `<i class="ph ph-download-simple"></i><span>下载${trackLabel}</span>`;
   dlVideo.addEventListener("click", () => open(sel, videoKind));
-  const dlSub = el("button", "btn btn--ghost btn--sm");
-  dlSub.innerHTML = `<i class="ph ph-closed-captioning"></i><span>下载字幕</span>`;
-  dlSub.addEventListener("click", () => open(sel, "subtitle"));
-  if (!hasSubtitledVideo) {
-    dlSub.disabled = true;
-    dlSub.title = "该任务未生成字幕";
-  }
-  actions.append(folder, dlVideo, dlSub);
+  const dlSubWrap = buildSubtitleExportMenu(sel, hasSubtitledVideo);
+  actions.append(folder, dlVideo, dlSubWrap);
 
   bar.append(title, tags, actions);
   stage.append(screen, bar);
@@ -214,18 +231,82 @@ function showStageVideoMissing(screen, dlVideo, trackLabel) {
   dlVideo.innerHTML = `<i class="ph ph-video-camera-slash"></i><span>${trackLabel}不可用</span>`;
 }
 
-function open(sel, kind) {
+function buildSubtitleExportMenu(sel, hasSubtitledVideo) {
+  const wrap = el("div", "stage__menu");
+  const trigger = el("button", "btn btn--ghost btn--sm stage__menu-trigger");
+  trigger.type = "button";
+  trigger.setAttribute("aria-haspopup", "menu");
+  trigger.setAttribute("aria-expanded", "false");
+  trigger.innerHTML = `<i class="ph ph-closed-captioning"></i><span>下载字幕</span><i class="ph ph-caret-down stage__menu-caret" aria-hidden="true"></i>`;
+  if (!hasSubtitledVideo) {
+    trigger.disabled = true;
+    trigger.title = "该任务未生成字幕";
+    wrap.append(trigger);
+    return wrap;
+  }
+
+  const menu = el("div", "stage__menu-list");
+  menu.setAttribute("role", "menu");
+  menu.hidden = true;
+
+  const setOpen = (opened) => {
+    menu.hidden = !opened;
+    wrap.classList.toggle("is-open", opened);
+    trigger.setAttribute("aria-expanded", String(opened));
+  };
+
+  for (const opt of SUBTITLE_EXPORT_OPTIONS) {
+    const item = el("button", "stage__menu-item");
+    item.type = "button";
+    item.setAttribute("role", "menuitem");
+    item.dataset.locale = opt.locale;
+    item.dataset.format = opt.format;
+    item.textContent = opt.label;
+    item.addEventListener("click", () => {
+      setOpen(false);
+      open(sel, "subtitle", { locale: opt.locale, format: opt.format });
+    });
+    menu.append(item);
+  }
+
+  trigger.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setOpen(menu.hidden);
+  });
+
+  stageMenuAbort = new AbortController();
+  const { signal } = stageMenuAbort;
+  if (typeof document !== "undefined" && document.addEventListener) {
+    document.addEventListener("click", (event) => {
+      if (!menu.hidden && !wrap.contains(event.target)) {
+        setOpen(false);
+      }
+    }, { signal });
+    document.addEventListener("keydown", (event) => {
+      if (!menu.hidden && event.key === "Escape") {
+        setOpen(false);
+      }
+    }, { signal });
+  }
+
+  wrap.append(trigger, menu);
+  return wrap;
+}
+
+function open(sel, kind, options = null) {
   if (USE_MOCK) {
     toast("示例模式：下载占位");
     return;
   }
-  try {
-    if (exportDesktopArtifact(sel.id, kind)) return;
-  } catch (_) {
-    toast("无法打开保存对话框，请重试。", "ph-warning-circle");
-    return;
+  if (shouldUseDesktopExport(kind, options)) {
+    try {
+      if (exportDesktopArtifact(sel.id, kind)) return;
+    } catch (_) {
+      toast("无法打开保存对话框，请重试。", "ph-warning-circle");
+      return;
+    }
   }
-  window.open(Api.downloadUrl(sel.id, kind), "_blank");
+  window.open(Api.downloadUrl(sel.id, kind, options), "_blank");
 }
 
 // 打开当前预览视频对应的本地产物文件夹。

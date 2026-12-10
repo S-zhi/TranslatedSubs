@@ -819,3 +819,27 @@ test("console upload shows real-time progress, cancels cleanly, and supports ret
     globalThis.requestAnimationFrame = prevRaf;
   }
 });
+
+test("Api.downloadUrl supports subtitle locale and format options while keeping default URL unchanged", () => {
+  assert.equal(Api.downloadUrl("task_42", "subtitle"), "http://localhost:8000/api/tasks/task_42/subtitle");
+  assert.equal(
+    Api.downloadUrl("task_42", "subtitle", { locale: "translated", format: "srt" }),
+    "http://localhost:8000/api/tasks/task_42/subtitle",
+  );
+  assert.equal(
+    Api.downloadUrl("task_42", "subtitle", { locale: "translated", format: "vtt" }),
+    "http://localhost:8000/api/tasks/task_42/subtitle?format=vtt",
+  );
+  assert.equal(
+    Api.downloadUrl("task_42", "subtitle", { locale: "original", format: "srt" }),
+    "http://localhost:8000/api/tasks/task_42/subtitle?locale=original",
+  );
+  assert.equal(
+    Api.downloadUrl("task_42", "subtitle", { locale: "original", format: "vtt" }),
+    "http://localhost:8000/api/tasks/task_42/subtitle?locale=original&format=vtt",
+  );
+  assert.equal(
+    Api.downloadUrl("task_42", "video", { locale: "original", format: "vtt" }),
+    "http://localhost:8000/api/tasks/task_42/download",
+  );
+});
