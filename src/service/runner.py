@@ -47,7 +47,19 @@ _executor: ThreadPoolExecutor | None = None
 _current_max_workers: int = 0
 _executor_lock = threading.Lock()
 
-_store = TaskStore(settings.db_path)
+_store: TaskStore | None = None
+_store_lock = threading.Lock()
+
+
+def _get_store() -> TaskStore:
+    """按需懒加载任务存储，避免模块导入期产生建目录/建库副作用。"""
+    global _store
+    if _store is not None:
+        return _store
+    with _store_lock:
+        if _store is None:
+            _store = TaskStore(settings.db_path)
+        return _store
 
 
 def get_executor() -> ThreadPoolExecutor:
@@ -541,14 +553,15 @@ def _cleanup_partial_artifacts(task_id: str) -> None:
 
 def cancel_pipeline(task_id: str) -> bool:
     """取消运行中的任务，终止其关联子进程，清理半截产物并更新状态为 CANCELLED。"""
+    store = _get_store()
     lock = _task_state_lock(task_id)
     with lock:
         set_cancelled_signal(task_id)
-        rec = _store.get(task_id)
+        rec = store.get(task_id)
         if rec is None or rec.status in {"SUCCESS", "FAILED", "CANCELLED"}:
             return False
-        _store.update(task_id, is_cancelling=1)
-        _store.update(task_id, status="CANCELLED", error="用户取消", error_code="cancelled")
+        store.update(task_id, is_cancelling=1)
+        store.update(task_id, status="CANCELLED", error="用户取消", error_code="cancelled")
     try:
         with _procs_lock:
             procs = _procs.pop(task_id, [])
@@ -572,7 +585,7 @@ def cancel_pipeline(task_id: str) -> bool:
         return True
     finally:
         # 删除接口依赖此标记避开整个取消清理窗口；异常也不能留下永久阻塞。
-        _store.update(task_id, is_cancelling=0)
+        store.update(task_id, is_cancelling=0)
 
 
 def enqueue_pipeline(task_id: str) -> None:
@@ -586,8 +599,9 @@ def recover_interrupted_tasks() -> list[str]:
 
     对于 upload 模式且缺少有效源视频文件的任务，直接置为 FAILED 并跳过重投。
     """
+    store = _get_store()
     recovered: list[str] = []
-    for rec in _store.list():
+    for rec in store.list():
         if rec.status not in _RECOVERABLE_STATUSES:
             if rec.status in {"SUCCESS", "FAILED", "CANCELLED"}:
                 from src.service.subtitle_reburn import discard_subtitle_publication
@@ -602,12 +616,12 @@ def recover_interrupted_tasks() -> list[str]:
                 publication = recover_subtitle_publication(rec.id, expected_token=rec.current_step)
                 if publication is not None:
                     previous = publication["previous"]
-                    _store.finish_operation(
+                    store.finish_operation(
                         rec.id, rec.current_step, status=previous["status"],
                         progress=previous["progress"], current_step=previous["current_step"],
                     )
                 else:
-                    _store.finish_operation(
+                    store.finish_operation(
                         rec.id, rec.current_step, status="FAILED", current_step=None,
                         error="字幕操作因服务重启中断，请重新保存或烧录字幕",
                         error_code="subtitle_operation_interrupted",
@@ -619,7 +633,7 @@ def recover_interrupted_tasks() -> list[str]:
             logger.warning("已处理重启中断的字幕操作，不重投完整流水线: task=%s", rec.id)
             continue
         if str(rec.model or "").partition(":")[0].strip().lower() == "replicate":
-            _store.update(
+            store.update(
                 rec.id,
                 status="FAILED",
                 error="该任务使用已移除的 Replicate 云端转写，请新建任务并选择本地 Whisper 模型",
@@ -630,7 +644,7 @@ def recover_interrupted_tasks() -> list[str]:
         if rec.source_type == "upload":
             state, _, msg = AssetResolver.resolve_source(rec.id)
             if state != ResourceState.AVAILABLE:
-                _store.update(
+                store.update(
                     rec.id,
                     status="FAILED",
                     error="上传源文件缺失或损坏",
@@ -665,8 +679,9 @@ def _execution_business_settings(runtime_snapshot: dict, config_bundle) -> dict:
 
 def _run(task_id: str) -> None:
     """线程内执行：读记录 → 跑五步 → 进度写库。"""
+    store = _get_store()
     with _task_state_lock(task_id):
-        rec = _store.get(task_id)
+        rec = store.get(task_id)
         if rec is None:
             logger.warning("任务不存在，跳过执行: %s", task_id)
             return
@@ -679,7 +694,7 @@ def _run(task_id: str) -> None:
         register_cancellation_signal(task_id)
 
     def fail_invalid_snapshot() -> None:
-        _store.update(
+        store.update(
             task_id, status="FAILED", error="任务配置快照损坏或字段无效",
             error_code="runtime_snapshot_invalid",
         )
@@ -703,7 +718,7 @@ def _run(task_id: str) -> None:
         config_bundle = get_config_provider().read()
     except Exception as exc:
         logger.exception("读取 Redis 配置失败，无法执行任务: %s", task_id)
-        _store.update(
+        store.update(
             task_id, status="FAILED", error="Redis 配置存储不可用，无法执行任务",
             error_code="config_unavailable",
         )
@@ -716,7 +731,7 @@ def _run(task_id: str) -> None:
             existing_plugin_plan = parse_plugin_plan(rec.plugin_plan_json)
         except Exception:
             logger.warning("任务插件计划不可用: task=%s code=plugin_plan_invalid", task_id)
-            _store.update(
+            store.update(
                 task_id, status="FAILED", error="任务插件计划不可用",
                 error_code="plugin_plan_invalid",
             )
@@ -736,14 +751,14 @@ def _run(task_id: str) -> None:
             return
         except Exception:
             logger.exception("旧任务快照无法补全: task=%s", task_id)
-            _store.update(
+            store.update(
                 task_id, status="FAILED", error="旧任务配置快照无法补全，请重新创建任务",
                 error_code="runtime_snapshot_upgrade_failed",
             )
             unregister_cancellation_signal(task_id)
             return
         encoded_snapshot = json.dumps(runtime_snapshot, ensure_ascii=False, separators=(",", ":"))
-        _store.update(task_id, runtime_config_json=encoded_snapshot)
+        store.update(task_id, runtime_config_json=encoded_snapshot)
         rec.runtime_config_json = encoded_snapshot
     try:
         _validate_runtime_snapshot(runtime_snapshot)
@@ -752,7 +767,7 @@ def _run(task_id: str) -> None:
         return
 
     has_model_snapshot = True
-    task_db_path = getattr(_store, "db_path", None) or getattr(settings, "db_path", None)
+    task_db_path = getattr(store, "db_path", None) or getattr(settings, "db_path", None)
     model_snapshot_store = ModelSettingsStore(task_db_path, snapshot=config_bundle)
 
     legacy_cache = rec.plugin_plan_json is None
@@ -765,20 +780,20 @@ def _run(task_id: str) -> None:
             ensure_parameters = inspect.signature(ensure_plan).parameters
             if "runtime_snapshot" in ensure_parameters:
                 rec = ensure_plan(
-                    rec, _store, snapshot_engine_store, settings,
+                    rec, store, snapshot_engine_store, settings,
                     runtime_snapshot=runtime_snapshot,
                 )
             else:
-                rec = ensure_plan(rec, _store, snapshot_engine_store, settings)
+                rec = ensure_plan(rec, store, snapshot_engine_store, settings)
         plugin_plan = parse_plugin_plan(rec.plugin_plan_json)
     except Exception:
         code = "plugin_plan_migration_failed" if legacy_cache else "plugin_plan_invalid"
         logger.warning("任务插件计划不可用: task=%s code=%s", task_id, code)
         with _task_state_lock(task_id):
-            current = _store.get(task_id)
+            current = store.get(task_id)
             if (not is_cancelled_signal(task_id) and current is not None
                     and current.status not in {"CANCELLED", "SUCCESS", "FAILED"}):
-                _store.update(
+                store.update(
                     task_id, status="FAILED", error="任务插件计划不可用", error_code=code
                 )
         unregister_cancellation_signal(task_id)
@@ -834,7 +849,7 @@ def _run(task_id: str) -> None:
     def on_event(ev: PipelineEvent) -> None:
         lock = _task_state_lock(task_id)
         with lock:
-            current = _store.get(task_id)
+            current = store.get(task_id)
             if is_cancelled_signal(task_id) or current is None or current.status in {"CANCELLED", "SUCCESS", "FAILED"}:
                 return
             status_changed = ev.status != last_state["status"]
@@ -872,7 +887,7 @@ def _run(task_id: str) -> None:
             if ev.tts_error is not None:
                 fields["tts_error"] = ev.tts_error
 
-            _store.update(task_id, **fields)
+            store.update(task_id, **fields)
             last_state["status"] = ev.status
             last_state["progress"] = ev.progress
 
@@ -953,7 +968,7 @@ def _run(task_id: str) -> None:
     )
     authoritative_plan_over_legacy_snapshot = runtime_snapshot_missing and not legacy_cache
     if requires_builtin_engine and not instance_plan and engine_config is None and not authoritative_plan_over_legacy_snapshot:
-        _store.update(
+        store.update(
             task_id, status="FAILED", error="翻译引擎配置不存在、已停用或缺少对应 API Key",
             error_code="engine_credentials_missing",
         )
@@ -983,16 +998,16 @@ def _run(task_id: str) -> None:
             return
         logger.error("任务由于资源异常执行失败: %s", task_id)
         with _task_state_lock(task_id):
-            current = _store.get(task_id)
+            current = store.get(task_id)
             if current is not None and current.status not in {"CANCELLED", "SUCCESS", "FAILED"}:
-                _store.update(task_id, status="FAILED", error="任务资源不可用", error_code=getattr(e, "code", "resource_error"))
+                store.update(task_id, status="FAILED", error="任务资源不可用", error_code=getattr(e, "code", "resource_error"))
                 last_state["status"] = "FAILED"
     except PipelineCancelledError:
         set_cancelled_signal(task_id)
         with _task_state_lock(task_id):
-            current = _store.get(task_id)
+            current = store.get(task_id)
             if current is not None and current.status not in {"SUCCESS", "FAILED", "CANCELLED"}:
-                _store.update(
+                store.update(
                     task_id, status="CANCELLED", error="任务已取消", error_code="cancelled"
                 )
                 last_state["status"] = "CANCELLED"
@@ -1008,9 +1023,9 @@ def _run(task_id: str) -> None:
             err_code, public_error = getattr(exc, "code", "execution_error"), "任务执行失败"
             logger.error("流水线执行失败: task=%s code=%s", task_id, err_code)
         with _task_state_lock(task_id):
-            current = _store.get(task_id)
+            current = store.get(task_id)
             if current is not None and current.status not in {"CANCELLED", "SUCCESS", "FAILED"}:
-                _store.update(task_id, status="FAILED", error=public_error, error_code=err_code)
+                store.update(task_id, status="FAILED", error=public_error, error_code=err_code)
                 last_state["status"] = "FAILED"
     finally:
         with _procs_lock:

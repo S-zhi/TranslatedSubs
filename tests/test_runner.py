@@ -548,3 +548,38 @@ def test_run_finally_terminates_procs_and_cleans_artifacts(store, tmp_path, monk
 
     mock_proc.terminate.assert_called_once()
     assert out_mp4.exists()
+
+
+def test_import_runner_has_no_db_side_effects_until_get_store(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    desktop_home = (tmp_path / "isolated_home").resolve()
+    db_path = desktop_home / "db" / "app.db"
+
+    env = os.environ.copy()
+    env["SUBTRANS_DESKTOP"] = "1"
+    env["SUBTRANS_DESKTOP_HOME"] = str(desktop_home)
+
+    script = (
+        "from pathlib import Path\n"
+        "import src.service.runner as runner\n"
+        f"db_path = Path({str(db_path)!r})\n"
+        "assert runner._store is None\n"
+        "assert not db_path.exists()\n"
+        "assert not db_path.parent.exists()\n"
+        "store = runner._get_store()\n"
+        "assert store.db_path == db_path\n"
+        "assert runner._store is store\n"
+        "assert db_path.is_file()\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+    assert db_path.is_file()

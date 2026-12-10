@@ -120,109 +120,142 @@ def _portable_artifact_name(value: Optional[str], task_id: str) -> Optional[str]
 class TaskStore(SqliteStore):
     """任务表的增删改查。每次操作开一个短连接，交给 SQLite 处理文件锁。"""
 
+    SCHEMA_VERSION = 1
+
+    def _ensure_tasks_table(self, conn: sqlite3.Connection) -> None:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS tasks (
+                id TEXT PRIMARY KEY,
+                url TEXT NOT NULL,
+                url_hash TEXT,
+                source_lang TEXT NOT NULL,
+                target_lang TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                burn TEXT NOT NULL,
+                model TEXT NOT NULL,
+                engine TEXT NOT NULL,
+                source_type TEXT NOT NULL DEFAULT 'url',
+                task_origin TEXT NOT NULL DEFAULT 'web',
+                need_subtitle INTEGER NOT NULL DEFAULT 1,
+                status TEXT NOT NULL,
+                progress INTEGER NOT NULL,
+                current_step TEXT,
+                title TEXT,
+                error TEXT,
+                output_video TEXT,
+                output_subtitle TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                resource_status TEXT NOT NULL DEFAULT 'AVAILABLE',
+                error_code TEXT,
+                downgrade_reason TEXT,
+                downgrade_errno INTEGER,
+                downgraded_at INTEGER,
+                is_cancelling INTEGER NOT NULL DEFAULT 0,
+                quality TEXT NOT NULL DEFAULT '480p',
+                tts_enabled INTEGER NOT NULL DEFAULT 0,
+                tts_voice TEXT NOT NULL DEFAULT 'auto',
+                original_voice_mode TEXT NOT NULL DEFAULT 'keep',
+                tts_status TEXT NOT NULL DEFAULT 'DISABLED',
+                tts_error TEXT,
+                output_dubbed_video TEXT,
+                plugin_plan_json TEXT,
+                runtime_config_json TEXT
+            )
+            """
+        )
+
+    def _ensure_tasks_indexes(self, conn: sqlite3.Connection) -> None:
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tasks_created_at "
+            "ON tasks (created_at DESC, id DESC)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tasks_url_hash_status_created_at "
+            "ON tasks (url_hash, status, created_at DESC)"
+        )
+
+    def _migrate_legacy_schema(self, conn: sqlite3.Connection) -> None:
+        # 轻量迁移：给旧库补上后加的列
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(tasks)")}
+        if "url_hash" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN url_hash TEXT")
+            rows = conn.execute("SELECT id, url FROM tasks WHERE url_hash IS NULL").fetchall()
+            conn.executemany(
+                "UPDATE tasks SET url_hash = ? WHERE id = ?",
+                [(_calc_url_hash(row["url"]), row["id"]) for row in rows],
+            )
+        if "need_subtitle" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN need_subtitle INTEGER NOT NULL DEFAULT 1")
+        if "source_type" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN source_type TEXT NOT NULL DEFAULT 'url'")
+        if "task_origin" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN task_origin TEXT NOT NULL DEFAULT 'web'")
+        if "resource_status" not in cols:
+            conn.execute(
+                "ALTER TABLE tasks ADD COLUMN resource_status TEXT NOT NULL DEFAULT 'AVAILABLE'"
+            )
+        if "error_code" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN error_code TEXT")
+        if "downgrade_reason" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN downgrade_reason TEXT")
+        if "downgrade_errno" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN downgrade_errno INTEGER")
+        if "is_cancelling" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN is_cancelling INTEGER NOT NULL DEFAULT 0")
+        if "downgraded_at" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN downgraded_at INTEGER")
+        if "quality" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN quality TEXT NOT NULL DEFAULT '480p'")
+        for name, declaration in (
+            ("tts_enabled", "INTEGER NOT NULL DEFAULT 0"),
+            ("tts_voice", "TEXT NOT NULL DEFAULT 'auto'"),
+            ("original_voice_mode", "TEXT NOT NULL DEFAULT 'keep'"),
+            ("tts_status", "TEXT NOT NULL DEFAULT 'DISABLED'"),
+            ("tts_error", "TEXT"),
+        ):
+            if name not in cols:
+                conn.execute(f"ALTER TABLE tasks ADD COLUMN {name} {declaration}")
+        if "output_dubbed_video" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN output_dubbed_video TEXT")
+        if "plugin_plan_json" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN plugin_plan_json TEXT")
+        if "runtime_config_json" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN runtime_config_json TEXT")
+        # Older versions persisted absolute output paths. Keep only the
+        # task-local name so the database survives volume and OS changes.
+        for row in conn.execute(
+            "SELECT id, output_video, output_subtitle FROM tasks "
+            "WHERE output_video IS NOT NULL OR output_subtitle IS NOT NULL"
+        ):
+            video = _portable_artifact_name(row["output_video"], row["id"])
+            subtitle = _portable_artifact_name(row["output_subtitle"], row["id"])
+            if video != row["output_video"] or subtitle != row["output_subtitle"]:
+                conn.execute(
+                    "UPDATE tasks SET output_video = ?, output_subtitle = ? WHERE id = ?",
+                    (video, subtitle, row["id"]),
+                )
+
     def _init_schema(self) -> None:
         with self._connect() as conn:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS tasks (
-                    id TEXT PRIMARY KEY,
-                    url TEXT NOT NULL,
-                    url_hash TEXT,
-                    source_lang TEXT NOT NULL,
-                    target_lang TEXT NOT NULL,
-                    mode TEXT NOT NULL,
-                    burn TEXT NOT NULL,
-                    model TEXT NOT NULL,
-                    engine TEXT NOT NULL,
-                    source_type TEXT NOT NULL DEFAULT 'url',
-                    task_origin TEXT NOT NULL DEFAULT 'web',
-                    need_subtitle INTEGER NOT NULL DEFAULT 1,
-                    status TEXT NOT NULL,
-                    progress INTEGER NOT NULL,
-                    current_step TEXT,
-                    title TEXT,
-                    error TEXT,
-                    output_video TEXT,
-                    output_subtitle TEXT,
-                    created_at INTEGER NOT NULL,
-                    updated_at INTEGER NOT NULL,
-                    resource_status TEXT NOT NULL DEFAULT 'AVAILABLE',
-                    error_code TEXT,
-                    downgrade_reason TEXT,
-                    downgrade_errno INTEGER,
-                    downgraded_at INTEGER,
-                    is_cancelling INTEGER NOT NULL DEFAULT 0,
-                    plugin_plan_json TEXT
-                )
-                """
-            )
-            # 轻量迁移：给旧库补上后加的列
-            cols = {r["name"] for r in conn.execute("PRAGMA table_info(tasks)")}
-            if "url_hash" not in cols:
-                conn.execute("ALTER TABLE tasks ADD COLUMN url_hash TEXT")
-                rows = conn.execute("SELECT id, url FROM tasks WHERE url_hash IS NULL").fetchall()
-                conn.executemany(
-                    "UPDATE tasks SET url_hash = ? WHERE id = ?",
-                    [(_calc_url_hash(row["url"]), row["id"]) for row in rows],
-                )
-            if "need_subtitle" not in cols:
-                conn.execute("ALTER TABLE tasks ADD COLUMN need_subtitle INTEGER NOT NULL DEFAULT 1")
-            if "source_type" not in cols:
-                conn.execute("ALTER TABLE tasks ADD COLUMN source_type TEXT NOT NULL DEFAULT 'url'")
-            if "task_origin" not in cols:
-                conn.execute("ALTER TABLE tasks ADD COLUMN task_origin TEXT NOT NULL DEFAULT 'web'")
-            if "resource_status" not in cols:
-                conn.execute(
-                    "ALTER TABLE tasks ADD COLUMN resource_status TEXT NOT NULL DEFAULT 'AVAILABLE'"
-                )
-            if "error_code" not in cols:
-                conn.execute("ALTER TABLE tasks ADD COLUMN error_code TEXT")
-            if "downgrade_reason" not in cols:
-                conn.execute("ALTER TABLE tasks ADD COLUMN downgrade_reason TEXT")
-            if "downgrade_errno" not in cols:
-                conn.execute("ALTER TABLE tasks ADD COLUMN downgrade_errno INTEGER")
-            if "is_cancelling" not in cols:
-                conn.execute("ALTER TABLE tasks ADD COLUMN is_cancelling INTEGER NOT NULL DEFAULT 0")
-            if "downgraded_at" not in cols:
-                conn.execute("ALTER TABLE tasks ADD COLUMN downgraded_at INTEGER")
-            if "quality" not in cols:
-                conn.execute("ALTER TABLE tasks ADD COLUMN quality TEXT NOT NULL DEFAULT '480p'")
-            for name, declaration in (
-                ("tts_enabled", "INTEGER NOT NULL DEFAULT 0"),
-                ("tts_voice", "TEXT NOT NULL DEFAULT 'auto'"),
-                ("original_voice_mode", "TEXT NOT NULL DEFAULT 'keep'"),
-                ("tts_status", "TEXT NOT NULL DEFAULT 'DISABLED'"),
-                ("tts_error", "TEXT"),
-            ):
-                if name not in cols:
-                    conn.execute(f"ALTER TABLE tasks ADD COLUMN {name} {declaration}")
-            if "output_dubbed_video" not in cols:
-                conn.execute("ALTER TABLE tasks ADD COLUMN output_dubbed_video TEXT")
-            if "plugin_plan_json" not in cols:
-                conn.execute("ALTER TABLE tasks ADD COLUMN plugin_plan_json TEXT")
-            if "runtime_config_json" not in cols:
-                conn.execute("ALTER TABLE tasks ADD COLUMN runtime_config_json TEXT")
-            # Older versions persisted absolute output paths. Keep only the
-            # task-local name so the database survives volume and OS changes.
-            for row in conn.execute(
-                "SELECT id, output_video, output_subtitle FROM tasks "
-                "WHERE output_video IS NOT NULL OR output_subtitle IS NOT NULL"
-            ):
-                video = _portable_artifact_name(row["output_video"], row["id"])
-                subtitle = _portable_artifact_name(row["output_subtitle"], row["id"])
-                if video != row["output_video"] or subtitle != row["output_subtitle"]:
-                    conn.execute(
-                        "UPDATE tasks SET output_video = ?, output_subtitle = ? WHERE id = ?",
-                        (video, subtitle, row["id"]),
-                    )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_tasks_created_at "
-                "ON tasks (created_at DESC, id DESC)"
-            )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_tasks_url_hash_status_created_at "
-                "ON tasks (url_hash, status, created_at DESC)"
-            )
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if version >= self.SCHEMA_VERSION:
+                self._ensure_tasks_table(conn)
+                self._ensure_tasks_indexes(conn)
+                return
+
+            conn.execute("BEGIN IMMEDIATE")
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if version >= self.SCHEMA_VERSION:
+                self._ensure_tasks_table(conn)
+                self._ensure_tasks_indexes(conn)
+                return
+
+            self._ensure_tasks_table(conn)
+            self._migrate_legacy_schema(conn)
+            self._ensure_tasks_indexes(conn)
+            conn.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
 
     # ---------- 增 ----------
     def create(

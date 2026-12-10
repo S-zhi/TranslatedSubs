@@ -106,7 +106,8 @@ def shutdown_desktop_tasks(
         from src.service import runner
 
     if store is None:
-        store = runner._store
+        get_store = getattr(runner, "_get_store", None)
+        store = get_store() if callable(get_store) else runner._store
 
     result: dict[str, Any] = {
         "cancelled": [],
