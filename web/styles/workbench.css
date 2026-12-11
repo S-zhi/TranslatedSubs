@@ -712,17 +712,26 @@ body::after { opacity: 0.012; }
   .advanced-params summary { min-height: 44px; padding-left: 0; }
   .advanced-params__body { gap: 16px; }
   .advanced-params__body > .param { flex: 1 1 150px; max-width: 100%; }
-  .queue__head { align-items: flex-start; gap: 12px; }
+  .queue__head { align-items: flex-start; gap: 12px; margin-bottom: 14px; }
   .queue__head h2 { font-size: 16px; }
   .filters { flex-wrap: wrap; }
-  .filters .chip { min-height: 44px; padding-inline: 10px; font-size: 12px; }
-  .qrow { grid-template-columns: 36px minmax(0, 1fr); gap: 10px; padding: 15px; }
+  .filters .chip { min-height: 44px; padding-inline: 10px; font-size: 12px; white-space: nowrap; }
+  .qrow { grid-template-columns: 36px minmax(0, 1fr); gap: 12px; padding: 16px; }
   .qrow__status { width: 36px; height: 36px; }
-  .qrow__titleline { flex-wrap: wrap; gap: 6px; }
+  .qrow__titleline { flex-wrap: wrap; gap: 6px 8px; }
   .qrow__title { flex: 1 1 100%; }
   .qrow__badge { margin-left: 0; }
-  .qrow__actions { grid-column: 1 / -1; justify-content: flex-end; flex-wrap: wrap; margin-top: 0; }
+  .qrow__url { margin-top: 4px; }
+  .qrow__meta { gap: 6px; margin-top: 10px; }
+  .qrow__dyn { margin-top: 14px; }
+  .qrow__actions {
+    grid-column: 1 / -1; justify-content: flex-end; flex-wrap: wrap;
+    gap: 6px; margin-top: 2px; padding-top: 10px;
+    border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  }
   .qrow__actions .iconbtn, .qrow__actions .btn { min-width: 44px; min-height: 44px; }
+  .skel { grid-template-columns: 36px minmax(0, 1fr); gap: 12px; padding: 16px; }
+  .skel__tile { width: 36px; height: 36px; }
   .state { min-height: 150px; padding: 25px 18px; }
   .track { gap: 4px; }
   .track__label { font-size: 10px; overflow-wrap: anywhere; }
@@ -734,8 +743,12 @@ body::after { opacity: 0.012; }
   .console__go { flex: 1 0 100%; width: 100%; }
   .console__upload { flex: 0 0 44px; }
   .console__input { flex: 1 1 0; }
+  .queue__list { gap: 12px; }
   .queue__head .filters { width: 100%; }
   .filters .chip { flex: 1; padding-inline: 8px; }
+  .qrow { padding: 15px 16px; gap: 12px 10px; }
+  .qrow__actions { padding-top: 10px; gap: 6px; }
+  .skel { padding: 15px 16px; gap: 10px; }
 }
 
 @media (max-width: 380px) {
@@ -751,6 +764,13 @@ body::after { opacity: 0.012; }
   .studio-hero__title { font-size: 26px; }
   .console { padding: 15px; }
   .console__shortcut { gap: 3px; font-size: 9px; }
+  .filters .chip { padding-inline: 6px; font-size: 11.5px; }
+  .qrow { grid-template-columns: 32px minmax(0, 1fr); padding: 14px; gap: 10px; }
+  .qrow__status { width: 32px; height: 32px; font-size: 16px; }
+  .qrow__actions { padding-top: 8px; gap: 4px; }
+  .skel { grid-template-columns: 32px minmax(0, 1fr); padding: 14px; gap: 10px; }
+  .skel__tile { width: 32px; height: 32px; }
+  .track { gap: 3px; }
 }
 
 /* Pause is global and persistent; semantic states remain visible and usable. */
