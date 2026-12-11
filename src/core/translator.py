@@ -7,7 +7,7 @@
 mode="bilingual" 时每条字幕保留原文 + 译文两行。
 
 翻译按配置选择 OpenAI-compatible 或 Anthropic-compatible 接口，按批发送以减少请求数。
-网络调用集中在 _call_deepseek（懒加载 httpx），便于单测 mock。
+网络调用统一委托 src/core/translation_engines.py 的 make_engine_client(...).complete(system, user)（内部懒加载 httpx），便于单测通过 mock make_engine_client 隔离网络。
 
 云端引擎参数仅从显式的引擎配置或 Redis 中已保存的引擎记录读取。
 """
@@ -98,40 +98,6 @@ def _sleep_with_cancel(seconds: float, cancel_check: Optional[Callable[[], None]
 def _lang_name(code: str) -> str:
     names = getattr(settings, "lang_names", {})
     return names.get(code, code)
-
-
-def _call_deepseek(messages: list, *, api_key: str, base_url: str, model: str, timeout: int) -> str:
-    """调用 DeepSeek /chat/completions，返回模型回复文本。懒加载 httpx。"""
-    import httpx
-
-    url = base_url.rstrip("/") + "/chat/completions"
-    try:
-        resp = httpx.post(
-            url,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": model,
-                "messages": messages,
-                "temperature": 0.3,
-                "stream": False,
-                "max_tokens": 4096,
-            },
-            timeout=timeout,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        return data["choices"][0]["message"]["content"]
-    except httpx.HTTPStatusError as exc:
-        status = exc.response.status_code
-        code = "unauthorized" if status in (401, 403) else "rate_limited" if status == 429 else "upstream_error"
-        raise TranslateError(f"翻译 API 返回 HTTP {status}", code=code) from exc
-    except httpx.RequestError as exc:
-        raise TranslateError("连接翻译 API 超时或网络异常", code="network_error") from exc
-    except (KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError) as exc:
-        raise TranslateError("翻译 API 返回数据格式无法解析", code="invalid_response") from exc
 
 
 def translate_texts(
