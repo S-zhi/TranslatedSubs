@@ -92,7 +92,7 @@ uv run python -c "from importlib.metadata import version; print('yt-dlp:', versi
 node --version
 ```
 
-使用 Deno 时改为运行 `deno --version`。Linux/systemd 和 Docker 部署也需要在实际服务环境中提供上述运行时；当前 Docker 镜像不会自动安装 Node 或 Deno。安装依赖或调整服务 `PATH` 后重启后端。
+使用 Deno 时改为运行 `deno --version`。官方 `Dockerfile` 已内置固定版本的轻量 Deno（`/usr/local/bin/deno`，非 root 用户可直接调用）；Linux 一键脚本 `install.sh` 默认在 systemd 服务 `PATH` 中检测现有 Deno / Node.js 22+，缺失时自动安装 Deno 到 `/usr/local/bin/deno`（可设置 `SUBTRANS_INSTALL_DENO=0` 仅检测不安装）。部署后可通过 `GET /api/tasks/probe/ytdlp-info`（`jsRuntimeAvailable`、`jsRuntime`、`jsRuntimeVersion`）或 `GET /api/health/ready`（`checks.js_runtime`、`capabilities.youtube_ejs`）验证后端运行时状态；手动安装依赖或调整服务 `PATH` 后请重启后端。
 
 遇到 `HTTP Error 403: Forbidden` 时，网页能打开或探测成功只说明能解析视频信息，不能保证所选媒体流可下载。先确认上述依赖和服务日志中的 yt-dlp 警告，再检查下载代理是否能访问媒体域名、解析与下载是否使用同一出口。只有明确提示登录、年龄或私有视频限制时，再在设置中配置 cookies 文件；浏览器 cookies 的单次探测不会自动把登录态带入下载任务。不要把 cookies 内容或带凭据的代理地址贴到日志或提交到仓库。
 

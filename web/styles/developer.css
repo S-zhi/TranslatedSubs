@@ -212,6 +212,9 @@
 .ytdlp-metric-badge.is-active {
   color: var(--dev-green);
 }
+.ytdlp-metric-badge.is-warn {
+  color: var(--dev-amber);
+}
 
 .ytdlp-toolbar {
   display: flex;

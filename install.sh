@@ -18,6 +18,9 @@ SERVICE_USER="${SUBTRANS_SERVICE_USER:-subtitles-ai}"
 API_BIND_HOST="${SUBTRANS_API_HOST:-0.0.0.0}"
 API_PORT="${SUBTRANS_API_PORT:-8000}"
 START_SERVICE=1
+INSTALL_DENO="${SUBTRANS_INSTALL_DENO:-1}"
+DENO_VERSION="${SUBTRANS_DENO_VERSION:-2.3.3}"
+SERVICE_PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 # 云端试用只服务官网部署，默认不安装。--with-cloud-trial 或
 # SUBTRANS_ENABLE_CLOUD_TRIAL=1 才会写入第二个 systemd 单元。
 CLOUD_TRIAL_SERVICE="${SUBTRANS_ENABLE_CLOUD_TRIAL:-0}"
@@ -58,6 +61,8 @@ usage() {
   SUBTRANS_SERVICE_NAME           systemd 服务名，默认 subtitles-ai
   SUBTRANS_REPOSITORY_URL         Git 仓库地址
   SUBTRANS_INSTALL_REF            Git 分支或 Tag；Release 资产默认使用对应版本 Tag
+  SUBTRANS_INSTALL_DENO           是否自动安装轻量 Deno（默认 1；设为 0 仅检测并提示）
+  SUBTRANS_DENO_VERSION           自动安装的 Deno 版本，默认 2.3.3
   SUBTRANS_ENABLE_CLOUD_TRIAL     设为 1 等同于 --with-cloud-trial
   SUBTRANS_LAUNCHER_HOST          试用控制服务监听地址，默认 127.0.0.1
   SUBTRANS_LAUNCHER_PORT          试用控制服务端口，默认 8001
@@ -99,6 +104,87 @@ done
 if [[ "${CLOUD_TRIAL_SERVICE}" != "0" && "${CLOUD_TRIAL_SERVICE}" != "1" ]]; then
   die "SUBTRANS_ENABLE_CLOUD_TRIAL 只能是 0 或 1"
 fi
+if [[ "${INSTALL_DENO}" != "0" && "${INSTALL_DENO}" != "1" ]]; then
+  die "SUBTRANS_INSTALL_DENO 只能是 0 或 1"
+fi
+[[ "${DENO_VERSION}" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || die "SUBTRANS_DENO_VERSION 必须是版本号（例如 2.3.3）"
+
+detect_service_js_runtime() {
+  local deno_bin deno_line node_bin node_line node_ver node_major
+  deno_bin="$(PATH="${SERVICE_PATH}" command -v deno 2>/dev/null || true)"
+  if [[ -n "${deno_bin}" ]]; then
+    deno_line="$("${deno_bin}" --version 2>/dev/null | head -n 1 || true)"
+    if [[ -n "${deno_line}" ]]; then
+      printf '%s\n' "${deno_line}"
+      return 0
+    fi
+  fi
+
+  node_bin="$(PATH="${SERVICE_PATH}" command -v node 2>/dev/null || true)"
+  if [[ -n "${node_bin}" ]]; then
+    node_line="$("${node_bin}" --version 2>/dev/null | head -n 1 || true)"
+    node_ver="${node_line#v}"
+    node_major="${node_ver%%.*}"
+    if [[ "${node_major}" =~ ^[0-9]+$ ]]; then
+      if ((node_major >= 22)); then
+        printf 'node %s\n' "${node_ver}"
+        return 0
+      fi
+      printf 'node %s (版本低于 22)\n' "${node_ver}"
+      return 2
+    fi
+  fi
+  return 1
+}
+
+ensure_js_runtime() {
+  local detected rc arch deno_target deno_url deno_tmp deno_zip
+  detected=""
+  rc=0
+  detected="$(detect_service_js_runtime)" || rc=$?
+  if ((rc == 0)); then
+    log "检测到服务 PATH 下可用的 JS 运行时：${detected}"
+    return 0
+  fi
+
+  if [[ "${INSTALL_DENO}" == "0" ]]; then
+    if ((rc == 2)); then
+      warn "服务 PATH 中仅检测到 ${detected}，且已设置 SUBTRANS_INSTALL_DENO=0 跳过自动安装；YouTube 下载将受限"
+    else
+      warn "服务 PATH 中未检测到 Deno 或 Node.js 22+（已设置 SUBTRANS_INSTALL_DENO=0 跳过自动安装）；YouTube 下载将受限"
+    fi
+    return 0
+  fi
+
+  arch="$(uname -m)"
+  case "${arch}" in
+    x86_64|amd64)
+      deno_target="x86_64-unknown-linux-gnu"
+      ;;
+    aarch64|arm64)
+      deno_target="aarch64-unknown-linux-gnu"
+      ;;
+    *)
+      warn "当前 CPU 架构 ${arch} 不支持自动安装 Deno，请手动安装 Deno 或 Node.js 22+ 到 /usr/local/bin"
+      return 0
+      ;;
+  esac
+
+  deno_url="https://github.com/denoland/deno/releases/download/v${DENO_VERSION}/deno-${deno_target}.zip"
+  deno_tmp="$(mktemp -d /tmp/subtitles-ai-deno.XXXXXX)"
+  deno_zip="${deno_tmp}/deno.zip"
+  log "在 /usr/local/bin 安装轻量 Deno ${DENO_VERSION}（${deno_target}）"
+  if curl -fsSL --connect-timeout 15 --max-time 120 "${deno_url}" -o "${deno_zip}" \
+    && "${PYTHON_BIN}" -m zipfile -e "${deno_zip}" "${deno_tmp}" \
+    && [[ -f "${deno_tmp}/deno" ]] \
+    && install -m 0755 "${deno_tmp}/deno" /usr/local/bin/deno \
+    && /usr/local/bin/deno --version >/dev/null 2>&1; then
+    log "Deno 安装完成：$(/usr/local/bin/deno --version 2>/dev/null | head -n 1)"
+  else
+    warn "自动安装 Deno ${DENO_VERSION} 失败（可能为网络受限）；服务将继续安装，但 YouTube 下载需要手动安装 Deno 或 Node.js 22+ 到 /usr/local/bin"
+  fi
+  rm -rf "${deno_tmp}"
+}
 assert_safe_recursive_target() {
   local path="$1"
   [[ "${path}" =~ ^/[^/]+/[^/]+(/.*)?$ ]] || die "拒绝递归修改过于宽泛的目录：${path}"
@@ -215,6 +301,8 @@ uv sync \
   --no-dev \
   --compile-bytecode
 
+ensure_js_runtime
+
 if ! getent group "${SERVICE_USER}" >/dev/null 2>&1; then
   log "创建系统用户组 ${SERVICE_USER}"
   groupadd --system "${SERVICE_USER}"
@@ -265,7 +353,7 @@ RestartSec=5
 TimeoutStopSec=30
 UMask=0027
 Environment=PYTHONUNBUFFERED=1
-Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=PATH=${SERVICE_PATH}
 
 [Install]
 WantedBy=multi-user.target
@@ -345,6 +433,17 @@ if ffmpeg -hide_banner -filters 2>/dev/null | grep -q ' subtitles '; then
   log "FFmpeg 硬字幕滤镜可用"
 else
   warn "FFmpeg 缺少 subtitles/libass 滤镜，请使用软字幕或安装带 libass 的 FFmpeg"
+fi
+
+JS_RUNTIME_STATUS=""
+JS_RUNTIME_RC=0
+JS_RUNTIME_STATUS="$(detect_service_js_runtime)" || JS_RUNTIME_RC=$?
+if ((JS_RUNTIME_RC == 0)); then
+  log "YouTube JS 运行时可用：${JS_RUNTIME_STATUS}"
+elif ((JS_RUNTIME_RC == 2)); then
+  warn "服务 PATH 中仅检测到 ${JS_RUNTIME_STATUS}；YouTube 下载需要 Deno 或 Node.js 22+"
+else
+  warn "服务 PATH 中未检测到 Deno 或 Node.js 22+；YouTube 下载可能遭遇 403 或格式缺失"
 fi
 
 if [[ "${API_BIND_HOST}" == "0.0.0.0" ]]; then

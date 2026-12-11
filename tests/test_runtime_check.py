@@ -463,3 +463,125 @@ def test_readiness_prefers_local_default_engine_when_both_local_and_cloud_ready(
 
     assert result["initialized"] is True
     assert result["capabilities"]["default_translation_engine"] == DEFAULT_TRANSLATION_ENGINE_ID
+
+
+def test_detect_js_runtime_prefers_deno(monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(
+        runtime_check.shutil,
+        "which",
+        lambda cmd: "/usr/local/bin/deno" if cmd == "deno" else "/usr/bin/node",
+    )
+
+    def _fake_run(args, **_kwargs):
+        assert args == ["/usr/local/bin/deno", "--version"]
+        return SimpleNamespace(returncode=0, stdout="deno 2.3.3 (stable, release)\nv8 13.5\n")
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    info = runtime_check.detect_js_runtime()
+    assert info == {
+        "available": True,
+        "runtime": "deno",
+        "version": "2.3.3",
+        "status": "available",
+    }
+
+
+def test_detect_js_runtime_accepts_node_22_and_above(monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(
+        runtime_check.shutil,
+        "which",
+        lambda cmd: "/usr/bin/node" if cmd == "node" else None,
+    )
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda args, **_kwargs: SimpleNamespace(returncode=0, stdout="v22.14.0\n"),
+    )
+    info = runtime_check.detect_js_runtime()
+    assert info == {
+        "available": True,
+        "runtime": "node",
+        "version": "22.14.0",
+        "status": "available",
+    }
+
+
+def test_detect_js_runtime_flags_old_node_as_unsupported_version(monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(
+        runtime_check.shutil,
+        "which",
+        lambda cmd: "/usr/bin/node" if cmd == "node" else None,
+    )
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda args, **_kwargs: SimpleNamespace(returncode=0, stdout="v20.11.1\n"),
+    )
+    info = runtime_check.detect_js_runtime()
+    assert info == {
+        "available": False,
+        "runtime": "node",
+        "version": "20.11.1",
+        "status": "unsupported_version",
+    }
+
+
+def test_detect_js_runtime_handles_timeout_and_missing(monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(
+        runtime_check.shutil,
+        "which",
+        lambda cmd: "/usr/local/bin/deno" if cmd == "deno" else None,
+    )
+
+    def _raise_timeout(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired(cmd=["deno", "--version"], timeout=3)
+
+    monkeypatch.setattr(subprocess, "run", _raise_timeout)
+    assert runtime_check.detect_js_runtime() == {
+        "available": False,
+        "runtime": None,
+        "version": None,
+        "status": "missing",
+    }
+
+    monkeypatch.setattr(runtime_check.shutil, "which", lambda _cmd: None)
+    assert runtime_check.detect_js_runtime() == {
+        "available": False,
+        "runtime": None,
+        "version": None,
+        "status": "missing",
+    }
+
+
+def test_build_readiness_exposes_js_runtime_non_blocking(monkeypatch, tmp_path):
+    monkeypatch.setattr(runtime_check, "settings", _settings(tmp_path))
+    _ready(monkeypatch)
+    monkeypatch.setattr(
+        runtime_check,
+        "detect_js_runtime",
+        lambda: {"available": False, "runtime": None, "version": None, "status": "missing"},
+    )
+
+    missing_res = runtime_check.build_readiness()
+    assert missing_res["checks"]["js_runtime"] == "missing"
+    assert missing_res["capabilities"]["youtube_ejs"] is False
+    assert missing_res["ok"] is True
+    assert missing_res["initialized"] is True
+    assert missing_res["missing"] == []
+
+    monkeypatch.setattr(
+        runtime_check,
+        "detect_js_runtime",
+        lambda: {"available": True, "runtime": "deno", "version": "2.3.3", "status": "available"},
+    )
+    available_res = runtime_check.build_readiness()
+    assert available_res["checks"]["js_runtime"] == "available"
+    assert available_res["capabilities"]["youtube_ejs"] is True

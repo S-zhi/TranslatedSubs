@@ -154,6 +154,9 @@ class YtDlpEnvInfo(BaseModel):
     cookiesConfigured: bool = False
     browserCookiesEnabled: bool = False
     cacheTtlSec: float = 0.0
+    jsRuntimeAvailable: bool = False
+    jsRuntime: Optional[str] = None
+    jsRuntimeVersion: Optional[str] = None
 
 
 class ProbeBatchSiteOut(BaseModel):

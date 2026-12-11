@@ -1653,6 +1653,33 @@ def test_get_ytdlp_info(client):
     assert "cacheTtlSec" in data
     assert isinstance(data["cacheTtlSec"], (int, float))
     assert isinstance(data["browserCookiesEnabled"], bool)
+    assert isinstance(data["jsRuntimeAvailable"], bool)
+    assert "jsRuntime" in data
+    assert "jsRuntimeVersion" in data
+
+
+@pytest.mark.parametrize(
+    ("detected", "expected_available", "expected_runtime", "expected_version"),
+    [
+        ({"available": True, "runtime": "deno", "version": "2.3.3", "status": "available"}, True, "deno", "2.3.3"),
+        ({"available": True, "runtime": "node", "version": "22.14.0", "status": "available"}, True, "node", "22.14.0"),
+        ({"available": False, "runtime": "node", "version": "20.11.1", "status": "unsupported_version"}, False, "node", "20.11.1"),
+        ({"available": False, "runtime": None, "version": None, "status": "missing"}, False, None, None),
+    ],
+)
+def test_get_ytdlp_info_reports_js_runtime(
+    client, monkeypatch, detected, expected_available, expected_runtime, expected_version
+):
+    """GET /api/tasks/probe/ytdlp-info 应准确报告 JS 运行时名称、版本与可用性。"""
+    import src.service.runtime_check as runtime_check
+
+    monkeypatch.setattr(runtime_check, "detect_js_runtime", lambda: detected)
+    res = client.get("/api/tasks/probe/ytdlp-info")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["jsRuntimeAvailable"] is expected_available
+    assert data["jsRuntime"] == expected_runtime
+    assert data["jsRuntimeVersion"] == expected_version
 
 
 # ---------- /api/tasks/upload 上传端点边界 ----------

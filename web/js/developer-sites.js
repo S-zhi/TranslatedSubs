@@ -34,6 +34,43 @@ function finiteNumber(value, fallback = null) {
   return Number.isFinite(number) ? number : fallback;
 }
 
+export function formatJsRuntimeBadge(environment) {
+  if (!environment || typeof environment !== "object") {
+    return {
+      text: "环境未知",
+      state: "unknown",
+      title: "未能读取 JS 运行时状态",
+    };
+  }
+  const runtime = typeof environment.jsRuntime === "string" && environment.jsRuntime.trim()
+    ? environment.jsRuntime.trim()
+    : null;
+  const version = typeof environment.jsRuntimeVersion === "string" && environment.jsRuntimeVersion.trim()
+    ? environment.jsRuntimeVersion.trim()
+    : null;
+  if (environment.jsRuntimeAvailable && runtime) {
+    const text = version ? `${runtime} ${version}` : runtime;
+    return {
+      text,
+      state: "active",
+      title: `已检测到 ${text}，支持 YouTube EJS 校验`,
+    };
+  }
+  if (runtime === "node") {
+    const label = version ? `node ${version}` : "node";
+    return {
+      text: `${label} (需 >=22)`,
+      state: "warn",
+      title: "Node.js 版本低于 22，建议安装 Deno 或升级 Node.js 22+",
+    };
+  }
+  return {
+    text: "未安装（YouTube 受限）",
+    state: "warn",
+    title: "后端 PATH 未检测到 Deno 或 Node.js 22+，YouTube 下载可能受限",
+  };
+}
+
 export function normalizeHostname(value) {
   const raw = String(value ?? "").trim();
   if (!raw) return "";
@@ -602,6 +639,7 @@ export function initDeveloperSitesView({ root = typeof document !== "undefined" 
   const loadEnvironment = async () => {
     const versionNode = root.querySelector("#statEnvYtdlp");
     const proxyNode = root.querySelector("#statEnvProxy");
+    const jsRuntimeNode = root.querySelector("#statEnvJsRuntime");
     try {
       if (typeof client.getYtDlpInfo !== "function") throw new Error("环境信息 API 不可用");
       environment = await client.getYtDlpInfo();
@@ -618,9 +656,22 @@ export function initDeveloperSitesView({ root = typeof document !== "undefined" 
         proxyNode.classList.toggle("is-active", Boolean(environment?.proxyConfigured));
         proxyNode.title = environment?.cookiesConfigured ? "cookies 已配置" : "cookies 未配置";
       }
+      if (jsRuntimeNode) {
+        const badge = formatJsRuntimeBadge(environment);
+        jsRuntimeNode.textContent = badge.text;
+        jsRuntimeNode.title = badge.title;
+        jsRuntimeNode.classList.toggle("is-active", badge.state === "active");
+        jsRuntimeNode.classList.toggle("is-warn", badge.state === "warn");
+      }
     } catch (_) {
       if (versionNode) versionNode.textContent = "读取失败";
       if (proxyNode) proxyNode.textContent = "环境未知";
+      if (jsRuntimeNode) {
+        const badge = formatJsRuntimeBadge(null);
+        jsRuntimeNode.textContent = badge.text;
+        jsRuntimeNode.title = badge.title;
+        jsRuntimeNode.classList.remove("is-active", "is-warn");
+      }
     }
     updateCookieControls();
     return environment;

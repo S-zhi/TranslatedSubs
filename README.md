@@ -52,7 +52,7 @@ Install optional dependencies only for the features you use:
 - Kokoro TTS: `uv sync --extra tts`, plus the system `espeak-ng` package; download models at runtime. See the [TTS guide](./docs/tts.md).
 - Demucs must be installed separately. Go 1.23 or later is only needed for the Google Drive sidecar; Node.js is only needed for frontend tests.
 - 可选 cobalt 下载：连接自托管或获授权的 cobalt API（可用 `ghcr.io/imputnet/cobalt:11` 部署）；`httpx` 已在基础依赖中，未配置时仍默认使用 yt-dlp。部署、健康检查、认证与任务选择见 [cobalt 下载指南](./docs/cobalt-download.md)。
-- YouTube downloads: `uv sync` includes yt-dlp's default dependencies and its matching `yt-dlp-ejs` package. Also install Deno or Node.js 22 or later on the backend machine; both runtimes are enabled for downloads and probes. Node.js also runs the frontend tests.
+- YouTube downloads: `uv sync` includes yt-dlp's default dependencies and its matching `yt-dlp-ejs` package. The official `Dockerfile` bundles a pinned Deno binary at `/usr/local/bin/deno`, and `install.sh` installs Deno there by default when neither Deno nor Node.js 22+ is present in the service `PATH` (set `SUBTRANS_INSTALL_DENO=0` to skip). For manual local setups, install Deno or Node.js 22 or later on the backend machine; both runtimes are enabled for downloads and probes and reported via `/api/tasks/probe/ytdlp-info` and `/api/health/ready` (`checks.js_runtime`). Node.js also runs the frontend tests.
 - Demucs must be installed separately. Go 1.23 or later is only needed for the Google Drive sidecar.
 
 If enabling multiple Python extras, include them in one `uv sync` command, for example `uv sync --extra local-translation --extra hf-models --extra tts`.

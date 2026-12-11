@@ -1258,6 +1258,9 @@ const MockApi = (() => {
         cookiesConfigured: false,
         browserCookiesEnabled: false,
         cacheTtlSec: 300,
+        jsRuntimeAvailable: true,
+        jsRuntime: "deno",
+        jsRuntimeVersion: "2.3.3",
       };
     },
     // 示例模式下：返回历史记录（按时间倒序，遵守 limit）。

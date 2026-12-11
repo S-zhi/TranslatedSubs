@@ -235,8 +235,11 @@ def ytdlp_info(settings: Any) -> dict[str, Any]:
     except Exception:
         pass
 
+    from src.service.runtime_check import detect_js_runtime
+
     proxy = getattr(settings, "download_proxy", None)
     proxy_masked = re.sub(r"://[^@]+@", "://***:***@", str(proxy)) if proxy else None
+    js_runtime = detect_js_runtime()
     return {
         "version": version,
         "extractorsCount": extractors_count,
@@ -247,6 +250,9 @@ def ytdlp_info(settings: Any) -> dict[str, Any]:
         ),
         "browserCookiesEnabled": bool(settings.allow_cookies_from_browser),
         "cacheTtlSec": float(settings.probe_cache_ttl_sec),
+        "jsRuntimeAvailable": bool(js_runtime["available"]),
+        "jsRuntime": js_runtime["runtime"],
+        "jsRuntimeVersion": js_runtime["version"],
     }
 
 
