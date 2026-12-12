@@ -652,7 +652,25 @@ export const LOCALIZED_TEXT = {
     "尚未导入模型。选择本机模型目录后，系统会先检查文件和推理结果。": "The model has not been imported yet. After selecting the native model directory, the system first checks the files and inference results.",
     "已恢复": "Restored",
     "当前余额": "Current balance",
-    "当前支持的画质策略": "Currently supported image quality strategies"
+    "当前支持的画质策略": "Currently supported image quality strategies",
+    "配音视频": "Dubbed video",
+    "配音视频已清理或不可用": "Dubbed video cleaned up or unavailable",
+    "配音生成失败": "Dubbing generation failed",
+    "配音尚未生成": "Dubbing has not been generated yet",
+    "无法打开保存对话框，请重试。": "Unable to open the save dialog. Please try again.",
+    "视频轨道": "Video tracks",
+    "下载源视频": "Download source video",
+    "下载带字幕视频": "Download subtitled video",
+    "下载配音视频": "Download dubbed video",
+    "源视频不可用": "Source video unavailable",
+    "带字幕视频不可用": "Subtitled video unavailable",
+    "配音视频不可用": "Dubbed video unavailable",
+    "正在确认源视频": "Checking source video",
+    "正在确认带字幕视频": "Checking subtitled video",
+    "正在确认配音视频": "Checking dubbed video",
+    "源视频文件可能已被清理或移动。": "The source video file may have been cleaned up or moved.",
+    "带字幕视频文件可能已被清理或移动。": "The subtitled video file may have been cleaned up or moved.",
+    "配音视频文件可能已被清理或移动。": "The dubbed video file may have been cleaned up or moved."
   },
   "hi": {
     "创作工作台": "रचनात्मक कार्यक्षेत्र",
@@ -1307,6 +1325,24 @@ export const LOCALIZED_TEXT = {
     "由模型设置统一管理 Whisper": "Whisper का प्रबंधन मॉडल सेटिंग में करें",
     "启用后新任务使用当前模型；关闭后可在任务页选择已就绪模型": "सक्षम होने पर नए कार्य वर्तमान मॉडल का उपयोग करेंगे; अक्षम होने पर कार्य पृष्ठ पर तैयार मॉडल चुनें",
     "当前模型缺失或未就绪，请选择一个已就绪模型": "वर्तमान मॉडल मौजूद नहीं है या तैयार नहीं है। कृपया तैयार मॉडल चुनें।",
+    "配音视频": "डब किया गया वीडियो",
+    "配音视频已清理或不可用": "डब किया गया वीडियो साफ़ कर दिया गया है या उपलब्ध नहीं है",
+    "配音生成失败": "डबिंग जनरेशन विफल रही",
+    "配音尚未生成": "डबिंग अभी तक जनरेट नहीं हुई है",
+    "无法打开保存对话框，请重试。": "सहेजें संवाद खोला नहीं जा सका। कृपया पुनः प्रयास करें।",
+    "视频轨道": "वीडियो ट्रैक",
+    "下载源视频": "स्रोत वीडियो डाउनलोड करें",
+    "下载带字幕视频": "उपशीर्षक वाला वीडियो डाउनलोड करें",
+    "下载配音视频": "डब किया गया वीडियो डाउनलोड करें",
+    "源视频不可用": "स्रोत वीडियो उपलब्ध नहीं है",
+    "带字幕视频不可用": "उपशीर्षक वाला वीडियो उपलब्ध नहीं है",
+    "配音视频不可用": "डब किया गया वीडियो उपलब्ध नहीं है",
+    "正在确认源视频": "स्रोत वीडियो की पुष्टि की जा रही है",
+    "正在确认带字幕视频": "उपशीर्षक वाले वीडियो की पुष्टि की जा रही है",
+    "正在确认配音视频": "डब किए गए वीडियो की पुष्टि की जा रही है",
+    "源视频文件可能已被清理或移动。": "स्रोत वीडियो फ़ाइल शायद साफ़ कर दी गई है या स्थानांतरित की गई है।",
+    "带字幕视频文件可能已被清理或移动。": "उपशीर्षक वाली वीडियो फ़ाइल शायद साफ़ कर दी गई है या स्थानांतरित की गई है।",
+    "配音视频文件可能已被清理或移动。": "डब की गई वीडियो फ़ाइल शायद साफ़ कर दी गई है या स्थानांतरित की गई है।"
   },
   "es": {
     "创作工作台": "Espacio creativo",
@@ -1961,6 +1997,24 @@ export const LOCALIZED_TEXT = {
     "由模型设置统一管理 Whisper": "Administra Whisper desde la configuración de modelos",
     "启用后新任务使用当前模型；关闭后可在任务页选择已就绪模型": "Al activarlo, las tareas nuevas usarán el modelo actual; al desactivarlo, podrás elegir un modelo listo en la página de tareas",
     "当前模型缺失或未就绪，请选择一个已就绪模型": "El modelo actual no existe o no está listo. Selecciona un modelo que esté listo.",
+    "配音视频": "Vídeo doblado",
+    "配音视频已清理或不可用": "El vídeo doblado se ha limpiado o no está disponible",
+    "配音生成失败": "Error al generar el doblaje",
+    "配音尚未生成": "El doblaje aún no se ha generado",
+    "无法打开保存对话框，请重试。": "No se pudo abrir el cuadro de diálogo para guardar. Inténtalo de nuevo.",
+    "视频轨道": "Pistas de vídeo",
+    "下载源视频": "Descargar vídeo de origen",
+    "下载带字幕视频": "Descargar vídeo con subtítulos",
+    "下载配音视频": "Descargar vídeo doblado",
+    "源视频不可用": "Vídeo de origen no disponible",
+    "带字幕视频不可用": "Vídeo con subtítulos no disponible",
+    "配音视频不可用": "Vídeo doblado no disponible",
+    "正在确认源视频": "Verificando el vídeo de origen",
+    "正在确认带字幕视频": "Verificando el vídeo con subtítulos",
+    "正在确认配音视频": "Verificando el vídeo doblado",
+    "源视频文件可能已被清理或移动。": "Es posible que el archivo del vídeo de origen se haya limpiado o movido.",
+    "带字幕视频文件可能已被清理或移动。": "Es posible que el archivo del vídeo con subtítulos se haya limpiado o movido.",
+    "配音视频文件可能已被清理或移动。": "Es posible que el archivo del vídeo doblado se haya limpiado o movido."
   },
   "ar": {
     "创作工作台": "مساحة الإبداع",
@@ -2615,6 +2669,24 @@ export const LOCALIZED_TEXT = {
     "由模型设置统一管理 Whisper": "أدر Whisper من إعدادات النماذج",
     "启用后新任务使用当前模型；关闭后可在任务页选择已就绪模型": "عند التفعيل، ستستخدم المهام الجديدة النموذج الحالي؛ وعند الإيقاف، يمكنك اختيار نموذج جاهز من صفحة المهام",
     "当前模型缺失或未就绪，请选择一个已就绪模型": "النموذج الحالي غير موجود أو غير جاهز. يُرجى اختيار نموذج جاهز.",
+    "配音视频": "فيديو مدبلج",
+    "配音视频已清理或不可用": "تم تنظيف الفيديو المدبلج أو أنه غير متاح",
+    "配音生成失败": "فشل إنشاء الدبلجة",
+    "配音尚未生成": "لم يتم إنشاء الدبلجة بعد",
+    "无法打开保存对话框，请重试。": "تعذر فتح مربع حوار الحفظ. يُرجى المحاولة مرة أخرى.",
+    "视频轨道": "مسارات الفيديو",
+    "下载源视频": "تنزيل الفيديو الأصلي",
+    "下载带字幕视频": "تنزيل الفيديو المترجم",
+    "下载配音视频": "تنزيل الفيديو المدبلج",
+    "源视频不可用": "الفيديو الأصلي غير متاح",
+    "带字幕视频不可用": "الفيديو المترجم غير متاح",
+    "配音视频不可用": "الفيديو المدبلج غير متاح",
+    "正在确认源视频": "جارٍ التحقق من الفيديو الأصلي",
+    "正在确认带字幕视频": "جارٍ التحقق من الفيديو المترجم",
+    "正在确认配音视频": "جارٍ التحقق من الفيديو المدبلج",
+    "源视频文件可能已被清理或移动。": "ربما تم تنظيف ملف الفيديو الأصلي أو نقله.",
+    "带字幕视频文件可能已被清理或移动。": "ربما تم تنظيف ملف الفيديو المترجم أو نقله.",
+    "配音视频文件可能已被清理或移动。": "ربما تم تنظيف ملف الفيديو المدبلج أو نقله."
   },
   "fr": {
     "创作工作台": "Espace de création",
@@ -3269,6 +3341,24 @@ export const LOCALIZED_TEXT = {
     "由模型设置统一管理 Whisper": "Gérer Whisper dans les paramètres des modèles",
     "启用后新任务使用当前模型；关闭后可在任务页选择已就绪模型": "Une fois activé, les nouvelles tâches utilisent le modèle actuel ; une fois désactivé, choisissez un modèle prêt sur la page des tâches",
     "当前模型缺失或未就绪，请选择一个已就绪模型": "Le modèle actuel est absent ou n’est pas prêt. Sélectionnez un modèle prêt.",
+    "配音视频": "Vidéo doublée",
+    "配音视频已清理或不可用": "La vidéo doublée a été nettoyée ou est indisponible",
+    "配音生成失败": "Échec de la génération du doublage",
+    "配音尚未生成": "Le doublage n'a pas encore été généré",
+    "无法打开保存对话框，请重试。": "Impossible d'ouvrir la boîte de dialogue d'enregistrement. Veuillez réessayer.",
+    "视频轨道": "Pistes vidéo",
+    "下载源视频": "Télécharger la vidéo source",
+    "下载带字幕视频": "Télécharger la vidéo sous-titrée",
+    "下载配音视频": "Télécharger la vidéo doublée",
+    "源视频不可用": "Vidéo source indisponible",
+    "带字幕视频不可用": "Vidéo sous-titrée indisponible",
+    "配音视频不可用": "Vidéo doublée indisponible",
+    "正在确认源视频": "Vérification de la vidéo source",
+    "正在确认带字幕视频": "Vérification de la vidéo sous-titrée",
+    "正在确认配音视频": "Vérification de la vidéo doublée",
+    "源视频文件可能已被清理或移动。": "Le fichier vidéo source a peut-être été nettoyé ou déplacé.",
+    "带字幕视频文件可能已被清理或移动。": "Le fichier vidéo sous-titrée a peut-être été nettoyé ou déplacé.",
+    "配音视频文件可能已被清理或移动。": "Le fichier vidéo doublée a peut-être été nettoyé ou déplacé."
   },
   "pt": {
     "创作工作台": "Espaço de criação",
@@ -3923,6 +4013,24 @@ export const LOCALIZED_TEXT = {
     "由模型设置统一管理 Whisper": "Gerencie o Whisper nas configurações de modelos",
     "启用后新任务使用当前模型；关闭后可在任务页选择已就绪模型": "Quando ativado, novas tarefas usam o modelo atual; quando desativado, escolha um modelo pronto na página de tarefas",
     "当前模型缺失或未就绪，请选择一个已就绪模型": "O modelo atual está ausente ou não está pronto. Selecione um modelo pronto.",
+    "配音视频": "Vídeo dublado",
+    "配音视频已清理或不可用": "O vídeo dublado foi limpo ou está indisponível",
+    "配音生成失败": "Falha ao gerar a dublagem",
+    "配音尚未生成": "A dublagem ainda não foi gerada",
+    "无法打开保存对话框，请重试。": "Não foi possível abrir a caixa de diálogo para salvar. Tente novamente.",
+    "视频轨道": "Faixas de vídeo",
+    "下载源视频": "Baixar vídeo fonte",
+    "下载带字幕视频": "Baixar vídeo legendado",
+    "下载配音视频": "Baixar vídeo dublado",
+    "源视频不可用": "Vídeo fonte indisponível",
+    "带字幕视频不可用": "Vídeo legendado indisponível",
+    "配音视频不可用": "Vídeo dublado indisponível",
+    "正在确认源视频": "Verificando o vídeo fonte",
+    "正在确认带字幕视频": "Verificando o vídeo legendado",
+    "正在确认配音视频": "Verificando o vídeo dublado",
+    "源视频文件可能已被清理或移动。": "O arquivo de vídeo fonte pode ter sido limpo ou movido.",
+    "带字幕视频文件可能已被清理或移动。": "O arquivo de vídeo legendado pode ter sido limpo ou movido.",
+    "配音视频文件可能已被清理或移动。": "O arquivo de vídeo dublado pode ter sido limpo ou movido."
   },
   "ru": {
     "创作工作台": "Творческая студия",
@@ -4577,6 +4685,24 @@ export const LOCALIZED_TEXT = {
     "由模型设置统一管理 Whisper": "Управляйте Whisper в настройках моделей",
     "启用后新任务使用当前模型；关闭后可在任务页选择已就绪模型": "Если включено, новые задачи будут использовать текущую модель; если выключено, выберите готовую модель на странице задач",
     "当前模型缺失或未就绪，请选择一个已就绪模型": "Текущая модель отсутствует или не готова. Выберите готовую модель.",
+    "配音视频": "Озвученное видео",
+    "配音视频已清理或不可用": "Озвученное видео удалено или недоступно",
+    "配音生成失败": "Не удалось создать озвучку",
+    "配音尚未生成": "Озвучка ещё не создана",
+    "无法打开保存对话框，请重试。": "Не удалось открыть диалог сохранения. Попробуйте ещё раз.",
+    "视频轨道": "Видеодорожки",
+    "下载源视频": "Скачать исходное видео",
+    "下载带字幕视频": "Скачать видео с субтитрами",
+    "下载配音视频": "Скачать озвученное видео",
+    "源视频不可用": "Исходное видео недоступно",
+    "带字幕视频不可用": "Видео с субтитрами недоступно",
+    "配音视频不可用": "Озвученное видео недоступно",
+    "正在确认源视频": "Проверка исходного видео",
+    "正在确认带字幕视频": "Проверка видео с субтитрами",
+    "正在确认配音视频": "Проверка озвученного видео",
+    "源视频文件可能已被清理或移动。": "Файл исходного видео мог быть удалён или перемещён.",
+    "带字幕视频文件可能已被清理或移动。": "Файл видео с субтитрами мог быть удалён или перемещён.",
+    "配音视频文件可能已被清理或移动。": "Файл озвученного видео мог быть удалён или перемещён."
   }
 };
 export const LOCALIZED_TEMPLATES = {
@@ -4615,7 +4741,11 @@ export const LOCALIZED_TEMPLATES = {
     "已清理 ⟦1⟧ 产物": "Cleaned ⟦1⟧ products",
     "已清空 ⟦1⟧ 条历史": "Cleared ⟦1⟧ history",
     "已连接到本地 OAuth 账户⟦1⟧。文件会进入 sidecar 管理的 Subtitles AI 文件夹。": "Connected to local OAuth account ⟦1⟧. The files will go into the Subtitles AI folder managed by the sidecar.",
-    "已选 ⟦1⟧ 项": "⟦1⟧ items selected"
+    "已选 ⟦1⟧ 项": "⟦1⟧ items selected",
+    "下载⟦1⟧": "Download ⟦1⟧",
+    "⟦1⟧不可用": "⟦1⟧ unavailable",
+    "正在确认⟦1⟧": "Checking ⟦1⟧",
+    "⟦1⟧文件可能已被清理或移动。": "The ⟦1⟧ file may have been cleaned up or moved."
   },
   "hi": {
     " (重连中 ⟦1⟧ 次...)": "(⟦1⟧ बार पुनः कनेक्ट हो रहा है...)",
@@ -4653,6 +4783,11 @@ export const LOCALIZED_TEMPLATES = {
     "已清空 ⟦1⟧ 条历史": "साफ़ किया गया ⟦1⟧ इतिहास",
     "已连接到本地 OAuth 账户⟦1⟧。文件会进入 sidecar 管理的 Subtitles AI 文件夹。": "स्थानीय OAuth खाते से कनेक्ट ⟦1⟧. फ़ाइलें साइडकार द्वारा प्रबंधित उपशीर्षक एआई फ़ोल्डर में जाएंगी।",
     "已选 ⟦1⟧ 项": "⟦1⟧ आइटम चयनित"
+    ,
+    "下载⟦1⟧": "⟦1⟧ डाउनलोड करें",
+    "⟦1⟧不可用": "⟦1⟧ उपलब्ध नहीं है",
+    "正在确认⟦1⟧": "⟦1⟧ की पुष्टि की जा रही है",
+    "⟦1⟧文件可能已被清理或移动。": "⟦1⟧ फ़ाइल शायद साफ़ कर दी गई है या स्थानांतरित की गई है।"
   },
   "es": {
     " (重连中 ⟦1⟧ 次...)": "(Reconectando ⟦1⟧ veces...)",
@@ -4688,7 +4823,11 @@ export const LOCALIZED_TEMPLATES = {
     "已清理 ⟦1⟧ 产物": "Productos ⟦1⟧ limpios",
     "已清空 ⟦1⟧ 条历史": "Historial ⟦1⟧ borrado",
     "已连接到本地 OAuth 账户⟦1⟧。文件会进入 sidecar 管理的 Subtitles AI 文件夹。": "Conectado a la cuenta OAuth local ⟦1⟧. Los archivos irán a la carpeta Subtítulos AI administrada por el sidecar.",
-    "已选 ⟦1⟧ 项": "⟦1⟧ elementos seleccionados"
+    "已选 ⟦1⟧ 项": "⟦1⟧ elementos seleccionados",
+    "下载⟦1⟧": "Descargar ⟦1⟧",
+    "⟦1⟧不可用": "⟦1⟧ no disponible",
+    "正在确认⟦1⟧": "Verificando ⟦1⟧",
+    "⟦1⟧文件可能已被清理或移动。": "Es posible que el archivo de ⟦1⟧ se haya limpiado o movido."
   },
   "ar": {
     " (重连中 ⟦1⟧ 次...)": "(إعادة الاتصال ⟦1⟧ مرات...)",
@@ -4725,7 +4864,11 @@ export const LOCALIZED_TEMPLATES = {
     "时长 ⟦1⟧": "المدة ⟦1⟧",
     "本地 · ⟦1⟧": "محلي · ⟦1⟧",
     "没有⟦1⟧字幕": "لا⟦1⟧ترجمات",
-    "烧录方式：⟦1⟧ · 原文与译文对照编辑 · 共 ⟦2⟧ 条": "طريقة الحرق: ⟦1⟧ · مقارنة وتحرير النص الأصلي والترجمة · إجمالي ⟦2⟧ العناصر"
+    "烧录方式：⟦1⟧ · 原文与译文对照编辑 · 共 ⟦2⟧ 条": "طريقة الحرق: ⟦1⟧ · مقارنة وتحرير النص الأصلي والترجمة · إجمالي ⟦2⟧ العناصر",
+    "下载⟦1⟧": "تنزيل ⟦1⟧",
+    "⟦1⟧不可用": "⟦1⟧ غير متاح",
+    "正在确认⟦1⟧": "جارٍ التحقق من ⟦1⟧",
+    "⟦1⟧文件可能已被清理或移动。": "ربما تم تنظيف ملف ⟦1⟧ أو نقله."
   },
   "fr": {
     " (重连中 ⟦1⟧ 次...)": "(Reconnexion ⟦1⟧ fois...)",
@@ -4762,7 +4905,11 @@ export const LOCALIZED_TEMPLATES = {
     "已选 ⟦1⟧ 项": "⟦1⟧ éléments sélectionnés",
     "编辑第 ⟦1⟧ 条⟦2⟧": "Modifier l'élément ⟦1⟧⟦2⟧",
     "语言 ⟦1⟧": "Langue ⟦1⟧",
-    "链接可下载：⟦1⟧": "Lien pour télécharger :⟦1⟧"
+    "链接可下载：⟦1⟧": "Lien pour télécharger :⟦1⟧",
+    "下载⟦1⟧": "Télécharger ⟦1⟧",
+    "⟦1⟧不可用": "⟦1⟧ indisponible",
+    "正在确认⟦1⟧": "Vérification de ⟦1⟧",
+    "⟦1⟧文件可能已被清理或移动。": "Le fichier ⟦1⟧ a peut-être été nettoyé ou déplacé."
   },
   "pt": {
     " (重连中 ⟦1⟧ 次...)": "(Reconectando ⟦1⟧ vezes...)",
@@ -4799,7 +4946,11 @@ export const LOCALIZED_TEMPLATES = {
     "时长 ⟦1⟧": "Duração ⟦1⟧",
     "本地 · ⟦1⟧": "Locais · ⟦1⟧",
     "没有⟦1⟧字幕": "Não⟦1⟧legendas",
-    "烧录方式：⟦1⟧ · 原文与译文对照编辑 · 共 ⟦2⟧ 条": "Método de gravação: ⟦1⟧ · Comparação e edição do texto original e tradução · Total ⟦2⟧ itens"
+    "烧录方式：⟦1⟧ · 原文与译文对照编辑 · 共 ⟦2⟧ 条": "Método de gravação: ⟦1⟧ · Comparação e edição do texto original e tradução · Total ⟦2⟧ itens",
+    "下载⟦1⟧": "Baixar ⟦1⟧",
+    "⟦1⟧不可用": "⟦1⟧ indisponível",
+    "正在确认⟦1⟧": "Verificando ⟦1⟧",
+    "⟦1⟧文件可能已被清理或移动。": "O arquivo de ⟦1⟧ pode ter sido limpo ou movido."
   },
   "ru": {
     " (重连中 ⟦1⟧ 次...)": "(Повторное подключение ⟦1⟧ раз...)",
@@ -4836,6 +4987,10 @@ export const LOCALIZED_TEMPLATES = {
     "时长 ⟦1⟧": "Продолжительность ⟦1⟧",
     "本地 · ⟦1⟧": "Местный · ⟦1⟧",
     "没有⟦1⟧字幕": "№⟦1⟧субтитров",
-    "烧录方式：⟦1⟧ · 原文与译文对照编辑 · 共 ⟦2⟧ 条": "Метод прожига: ⟦1⟧ · Сравнение и редактирование оригинального текста и перевода · Всего ⟦2⟧ элементов"
+    "烧录方式：⟦1⟧ · 原文与译文对照编辑 · 共 ⟦2⟧ 条": "Метод прожига: ⟦1⟧ · Сравнение и редактирование оригинального текста и перевода · Всего ⟦2⟧ элементов",
+    "下载⟦1⟧": "Скачать ⟦1⟧",
+    "⟦1⟧不可用": "⟦1⟧ недоступно",
+    "正在确认⟦1⟧": "Проверка ⟦1⟧",
+    "⟦1⟧文件可能已被清理或移动。": "Файл «⟦1⟧» мог быть удалён или перемещён."
   }
 };
