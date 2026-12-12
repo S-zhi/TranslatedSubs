@@ -88,3 +88,54 @@ def test_probe_credential_resolver_accepts_cookie_path(monkeypatch, tmp_path):
     result = tasks.probe_video("https://example.test/video")
     assert result.ok is True
     assert result.title == "Video"
+
+
+def test_probe_context_uses_system_tempdir(monkeypatch, tmp_path):
+    import tempfile
+    from pathlib import Path
+    from src.handler import tasks
+
+    custom_temp = tmp_path / "custom-temp"
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(custom_temp))
+
+    ctx = tasks._ProbeContext(lambda ref: None)
+    assert isinstance(ctx.task_dir, Path)
+    assert ctx.task_dir == custom_temp / "subtrans-plugin-probe"
+    assert not ctx.task_dir.exists()
+
+
+def test_probe_context_simulates_windows_tempdir(monkeypatch):
+    import tempfile
+    from pathlib import Path
+    from src.handler import tasks
+
+    win_temp = r"C:\Users\Alice\AppData\Local\Temp"
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: win_temp)
+
+    ctx = tasks._ProbeContext(lambda ref: None)
+    assert ctx.task_dir == Path(win_temp) / "subtrans-plugin-probe"
+
+
+def test_probe_video_passes_cross_platform_tempdir_in_context(monkeypatch, tmp_path):
+    import tempfile
+    from src.handler import tasks
+    from src.plugin_system import ProbeResult as PluginProbeResult
+    from src.plugins import get_plugin_manager
+
+    custom_temp = tmp_path / "probe-root"
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(custom_temp))
+    real_manager = get_plugin_manager()
+    observed = {}
+
+    class Manager:
+        catalog = real_manager.catalog
+        validate_config = real_manager.validate_config
+
+        def run_probe(self, plugin_id, version, request, config, context):
+            observed["task_dir"] = context.task_dir
+            return PluginProbeResult(ok=True, title="Tempdir Video")
+
+    monkeypatch.setattr(tasks, "get_plugin_manager", lambda: Manager())
+    result = tasks.probe_video("https://example.test/video")
+    assert result.ok is True
+    assert observed["task_dir"] == custom_temp / "subtrans-plugin-probe"
