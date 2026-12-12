@@ -678,7 +678,14 @@ export const LOCALIZED_TEXT = {
     "排序方式": "Sort order",
     "占用体积降序": "Size: largest first",
     "创建时间最旧优先": "Created: oldest first",
-    "创建时间最新优先": "Created: newest first"
+    "创建时间最新优先": "Created: newest first",
+    "搜索标题、链接或 ID": "Search title, link, or ID",
+    "搜索任务": "Search tasks",
+    "清除搜索": "Clear search",
+    "按目标语言筛选": "Filter by target language",
+    "全部语言": "All languages",
+    "加载更多": "Load more",
+    "加载更多任务失败": "Failed to load more tasks"
   },
   "hi": {
     "创作工作台": "रचनात्मक कार्यक्षेत्र",
@@ -1358,7 +1365,14 @@ export const LOCALIZED_TEXT = {
     "排序方式": "क्रमबद्ध करने का तरीका",
     "占用体积降序": "आकार: सबसे बड़ा पहले",
     "创建时间最旧优先": "निर्माण समय: सबसे पुराना पहले",
-    "创建时间最新优先": "निर्माण समय: सबसे नया पहले"
+    "创建时间最新优先": "निर्माण समय: सबसे नया पहले",
+    "搜索标题、链接或 ID": "शीर्षक, लिंक या ID खोजें",
+    "搜索任务": "कार्य खोजें",
+    "清除搜索": "खोज साफ़ करें",
+    "按目标语言筛选": "लक्ष्य भाषा के अनुसार फ़िल्टर करें",
+    "全部语言": "सभी भाषाएँ",
+    "加载更多": "और लोड करें",
+    "加载更多任务失败": "और कार्य लोड करने में विफल"
   },
   "es": {
     "创作工作台": "Espacio creativo",
@@ -2038,7 +2052,14 @@ export const LOCALIZED_TEXT = {
     "排序方式": "Criterio de ordenación",
     "占用体积降序": "Tamaño: mayor primero",
     "创建时间最旧优先": "Creación: más antiguos primero",
-    "创建时间最新优先": "Creación: más recientes primero"
+    "创建时间最新优先": "Creación: más recientes primero",
+    "搜索标题、链接或 ID": "Buscar título, enlace o ID",
+    "搜索任务": "Buscar tareas",
+    "清除搜索": "Borrar búsqueda",
+    "按目标语言筛选": "Filtrar por idioma de destino",
+    "全部语言": "Todos los idiomas",
+    "加载更多": "Cargar más",
+    "加载更多任务失败": "Error al cargar más tareas"
   },
   "ar": {
     "创作工作台": "مساحة الإبداع",
@@ -2718,7 +2739,14 @@ export const LOCALIZED_TEXT = {
     "排序方式": "طريقة الترتيب",
     "占用体积降序": "الحجم: من الأكبر إلى الأصغر",
     "创建时间最旧优先": "تاريخ الإنشاء: الأقدم أولًا",
-    "创建时间最新优先": "تاريخ الإنشاء: الأحدث أولًا"
+    "创建时间最新优先": "تاريخ الإنشاء: الأحدث أولًا",
+    "搜索标题、链接或 ID": "ابحث بالعنوان أو الرابط أو المعرّف",
+    "搜索任务": "البحث في المهام",
+    "清除搜索": "مسح البحث",
+    "按目标语言筛选": "تصفية حسب اللغة المستهدفة",
+    "全部语言": "كل اللغات",
+    "加载更多": "تحميل المزيد",
+    "加载更多任务失败": "فشل تحميل المزيد من المهام"
   },
   "fr": {
     "创作工作台": "Espace de création",
@@ -3398,7 +3426,14 @@ export const LOCALIZED_TEXT = {
     "排序方式": "Mode de tri",
     "占用体积降序": "Taille : décroissante",
     "创建时间最旧优先": "Création : plus anciens d'abord",
-    "创建时间最新优先": "Création : plus récents d'abord"
+    "创建时间最新优先": "Création : plus récents d'abord",
+    "搜索标题、链接或 ID": "Rechercher par titre, lien ou ID",
+    "搜索任务": "Rechercher des tâches",
+    "清除搜索": "Effacer la recherche",
+    "按目标语言筛选": "Filtrer par langue cible",
+    "全部语言": "Toutes les langues",
+    "加载更多": "Charger plus",
+    "加载更多任务失败": "Échec du chargement de tâches supplémentaires"
   },
   "pt": {
     "创作工作台": "Espaço de criação",
@@ -4078,7 +4113,14 @@ export const LOCALIZED_TEXT = {
     "排序方式": "Critério de ordenação",
     "占用体积降序": "Tamanho: maior primeiro",
     "创建时间最旧优先": "Criação: mais antigos primeiro",
-    "创建时间最新优先": "Criação: mais recentes primeiro"
+    "创建时间最新优先": "Criação: mais recentes primeiro",
+    "搜索标题、链接或 ID": "Pesquisar título, link ou ID",
+    "搜索任务": "Pesquisar tarefas",
+    "清除搜索": "Limpar pesquisa",
+    "按目标语言筛选": "Filtrar por idioma de destino",
+    "全部语言": "Todos os idiomas",
+    "加载更多": "Carregar mais",
+    "加载更多任务失败": "Falha ao carregar mais tarefas"
   },
   "ru": {
     "创作工作台": "Творческая студия",
@@ -4758,7 +4800,14 @@ export const LOCALIZED_TEXT = {
     "排序方式": "Порядок сортировки",
     "占用体积降序": "Размер: сначала больше",
     "创建时间最旧优先": "Создано: сначала старые",
-    "创建时间最新优先": "Создано: сначала новые"
+    "创建时间最新优先": "Создано: сначала новые",
+    "搜索标题、链接或 ID": "Поиск по названию, ссылке или ID",
+    "搜索任务": "Поиск задач",
+    "清除搜索": "Очистить поиск",
+    "按目标语言筛选": "Фильтр по целевому языку",
+    "全部语言": "Все языки",
+    "加载更多": "Загрузить ещё",
+    "加载更多任务失败": "Не удалось загрузить дополнительные задачи"
   }
 };
 export const LOCALIZED_TEMPLATES = {

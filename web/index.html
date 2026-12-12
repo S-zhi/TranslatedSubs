@@ -264,14 +264,29 @@
           <section class="queue">
             <div class="queue__head">
               <h2>处理队列</h2>
-              <div class="filters" id="filters" role="tablist" aria-label="按状态筛选">
-                <button class="chip is-active" data-filter="all" role="tab">全部</button>
-                <button class="chip" data-filter="active" role="tab">进行中</button>
-                <button class="chip" data-filter="done" role="tab">已完成</button>
-                <button class="chip" data-filter="failed" role="tab">失败</button>
+              <div class="queue__controls">
+                <div class="queue__search">
+                  <i class="ph ph-magnifying-glass" aria-hidden="true"></i>
+                  <input class="queue__search-input" id="taskSearch" type="search" placeholder="搜索标题、链接或 ID" aria-label="搜索任务" autocomplete="off" />
+                  <button class="iconbtn queue__search-clear" id="taskSearchClear" type="button" title="清除搜索" aria-label="清除搜索" hidden>
+                    <i class="ph ph-x" aria-hidden="true"></i>
+                  </button>
+                </div>
+                <select class="select select--sm queue__lang-filter" id="taskLangFilter" aria-label="按目标语言筛选">
+                  <option value="all">全部语言</option>
+                </select>
+                <div class="filters" id="filters" role="tablist" aria-label="按状态筛选">
+                  <button class="chip is-active" data-filter="all" role="tab">全部</button>
+                  <button class="chip" data-filter="active" role="tab">进行中</button>
+                  <button class="chip" data-filter="done" role="tab">已完成</button>
+                  <button class="chip" data-filter="failed" role="tab">失败</button>
+                </div>
               </div>
             </div>
             <div class="queue__list" id="taskList" aria-live="polite"></div>
+            <div class="queue__more" id="taskListMore" hidden>
+              <button class="btn btn--ghost btn--sm" id="taskLoadMore" type="button">加载更多</button>
+            </div>
           </section>
         </section>
 
@@ -324,14 +339,29 @@
           <section class="queue">
             <div class="queue__head">
               <h2>MCP 处理队列</h2>
-              <div class="filters" id="mcpFilters" role="tablist" aria-label="按状态筛选">
-                <button class="chip is-active" data-filter="all" role="tab">全部</button>
-                <button class="chip" data-filter="active" role="tab">进行中</button>
-                <button class="chip" data-filter="done" role="tab">已完成</button>
-                <button class="chip" data-filter="failed" role="tab">失败</button>
+              <div class="queue__controls">
+                <div class="queue__search">
+                  <i class="ph ph-magnifying-glass" aria-hidden="true"></i>
+                  <input class="queue__search-input" id="mcpTaskSearch" type="search" placeholder="搜索标题、链接或 ID" aria-label="搜索任务" autocomplete="off" />
+                  <button class="iconbtn queue__search-clear" id="mcpTaskSearchClear" type="button" title="清除搜索" aria-label="清除搜索" hidden>
+                    <i class="ph ph-x" aria-hidden="true"></i>
+                  </button>
+                </div>
+                <select class="select select--sm queue__lang-filter" id="mcpTaskLangFilter" aria-label="按目标语言筛选">
+                  <option value="all">全部语言</option>
+                </select>
+                <div class="filters" id="mcpFilters" role="tablist" aria-label="按状态筛选">
+                  <button class="chip is-active" data-filter="all" role="tab">全部</button>
+                  <button class="chip" data-filter="active" role="tab">进行中</button>
+                  <button class="chip" data-filter="done" role="tab">已完成</button>
+                  <button class="chip" data-filter="failed" role="tab">失败</button>
+                </div>
               </div>
             </div>
             <div class="queue__list" id="mcpTaskList" aria-live="polite"></div>
+            <div class="queue__more" id="mcpTaskListMore" hidden>
+              <button class="btn btn--ghost btn--sm" id="mcpTaskLoadMore" type="button">加载更多</button>
+            </div>
           </section>
         </section>
 

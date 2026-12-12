@@ -30,6 +30,7 @@ STATUSES = (
     "FAILED",
     "CANCELLED",
 )
+ACTIVE_STATUSES = tuple(s for s in STATUSES if s not in {"SUCCESS", "FAILED", "CANCELLED"})
 
 # 资源可用性：与流水线 status 解耦，专门描述"任务已经成功 / 失败，
 # 但磁盘上的产物是否还在"。服务重启或运行中下载时若发现资源缺失，
@@ -372,6 +373,9 @@ class TaskStore(SqliteStore):
         before_id: Optional[str] = None,
         after_id: Optional[str] = None,
         task_origin: Optional[str] = None,
+        q: Optional[str] = None,
+        status: Optional[str] = None,
+        target_lang: Optional[str] = None,
     ) -> List[TaskRecord]:
         where_clauses = []
         params = []
@@ -393,6 +397,42 @@ class TaskStore(SqliteStore):
         if task_origin:
             where_clauses.append("task_origin = ?")
             params.append(task_origin)
+
+        q_norm = (q or "").strip()
+        if q_norm:
+            escaped = q_norm.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            pattern = f"%{escaped}%"
+            where_clauses.append(
+                "(LOWER(COALESCE(title, '')) LIKE LOWER(?) ESCAPE '\\' "
+                "OR LOWER(COALESCE(url, '')) LIKE LOWER(?) ESCAPE '\\' "
+                "OR LOWER(id) LIKE LOWER(?) ESCAPE '\\')"
+            )
+            params.extend([pattern, pattern, pattern])
+
+        status_norm = (status or "").strip()
+        if status_norm and status_norm.lower() != "all":
+            lowered = status_norm.lower()
+            if lowered == "active":
+                placeholders = ", ".join(["?"] * len(ACTIVE_STATUSES))
+                where_clauses.append(f"status IN ({placeholders})")
+                params.extend(ACTIVE_STATUSES)
+            elif lowered == "done":
+                where_clauses.append("status = ?")
+                params.append("SUCCESS")
+            elif status_norm == "failed":
+                where_clauses.append("status IN (?, ?)")
+                params.extend(["FAILED", "CANCELLED"])
+            elif status_norm.upper() in STATUSES:
+                where_clauses.append("status = ?")
+                params.append(status_norm.upper())
+            else:
+                where_clauses.append("status = ?")
+                params.append(status_norm)
+
+        lang_norm = (target_lang or "").strip()
+        if lang_norm and lang_norm.lower() != "all":
+            where_clauses.append("target_lang = ?")
+            params.append(lang_norm)
 
         sql = "SELECT * FROM tasks"
         if where_clauses:

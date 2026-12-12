@@ -124,6 +124,67 @@ def test_list_cursor_before_and_after(store):
     assert store.list(after_id="task_nonexistent") == []
 
 
+def test_list_keyword_search_matches_title_url_and_id_case_insensitive(store):
+    r1 = _create(store, url="https://example.com/watch?v=alpha_1")
+    store.update(r1.id, title="Python Async Tutorial")
+    time.sleep(0.002)
+    r2 = _create(store, url="https://example.com/100%_complete")
+    store.update(r2.id, title="Rust Ownership")
+    time.sleep(0.002)
+    r3 = _create(store, url="https://example.com/other")
+    store.update(r3.id, title="Go Concurrency")
+
+    assert [r.id for r in store.list(q="  python ")] == [r1.id]
+    assert [r.id for r in store.list(q="100%")] == [r2.id]
+    assert [r.id for r in store.list(q="alpha_1")] == [r1.id]
+    assert [r.id for r in store.list(q=r3.id.upper())] == [r3.id]
+    assert [r.id for r in store.list(q="   ")] == [r3.id, r2.id, r1.id]
+
+
+def test_list_status_and_target_lang_filters(store):
+    r_pending = _create(store, url="https://example.com/1", target_lang="zh-CN")
+    time.sleep(0.002)
+    r_active = _create(store, url="https://example.com/2", target_lang="en")
+    store.update(r_active.id, status="TRANSLATING")
+    time.sleep(0.002)
+    r_done = _create(store, url="https://example.com/3", target_lang="en")
+    store.update(r_done.id, status="SUCCESS")
+    time.sleep(0.002)
+    r_failed = _create(store, url="https://example.com/4", target_lang="ja")
+    store.update(r_failed.id, status="FAILED")
+    time.sleep(0.002)
+    r_cancelled = _create(store, url="https://example.com/5", target_lang="ja")
+    store.update(r_cancelled.id, status="CANCELLED")
+
+    assert [r.id for r in store.list(status="active")] == [r_active.id, r_pending.id]
+    assert [r.id for r in store.list(status="done")] == [r_done.id]
+    assert [r.id for r in store.list(status="failed")] == [r_cancelled.id, r_failed.id]
+    assert [r.id for r in store.list(status="FAILED")] == [r_failed.id]
+    assert [r.id for r in store.list(status="CANCELLED")] == [r_cancelled.id]
+    assert [r.id for r in store.list(target_lang="en")] == [r_done.id, r_active.id]
+    assert [r.id for r in store.list(target_lang="ja", status="FAILED")] == [r_failed.id]
+
+
+def test_list_filters_combine_with_cursor_pagination(store):
+    matched = []
+    for idx in range(5):
+        rec = _create(store, url=f"https://example.com/video/{idx}", target_lang="en")
+        store.update(rec.id, title=f"Lecture {idx}", status="SUCCESS")
+        matched.append(rec)
+        time.sleep(0.002)
+    other = _create(store, url="https://example.com/other", target_lang="ja")
+    store.update(other.id, title="Lecture X", status="FAILED")
+
+    page1 = store.list(limit=2, q="lecture", status="done", target_lang="en")
+    assert [r.id for r in page1] == [matched[4].id, matched[3].id]
+
+    page2 = store.list(limit=2, before_id=page1[-1].id, q="lecture", status="done", target_lang="en")
+    assert [r.id for r in page2] == [matched[2].id, matched[1].id]
+
+    page3 = store.list(limit=2, before_id=page2[-1].id, q="lecture", status="done", target_lang="en")
+    assert [r.id for r in page3] == [matched[0].id]
+
+
 def test_update_partial(store):
     rec = _create(store)
     before = rec.updated_at

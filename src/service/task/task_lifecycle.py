@@ -44,7 +44,7 @@ from src.service.plugin_plan import (
 from src.service.plugin_preflight import preflight_plugin_plan
 from src.plugin_system import PluginError
 from src.service.task_operations import get_task_operation_lock
-from src.store import DEFAULT_TRANSLATION_ENGINE_ID, ProbeStore, TaskStore, TranslationEngineStore
+from src.store import DEFAULT_TRANSLATION_ENGINE_ID, STATUSES, ProbeStore, TaskStore, TranslationEngineStore
 from src.service.asset_resolver import AssetResolver
 from src.service.task.task import task_error_boundary
 
@@ -628,6 +628,9 @@ def create_upload_task(
     return store.get(rec.id) or rec
 
 
+_VALID_STATUS_FILTERS = frozenset({"all", "active", "done", "failed", *(s.lower() for s in STATUSES)})
+
+
 def list_tasks(
     *,
     store: Any,
@@ -637,17 +640,24 @@ def list_tasks(
     before_id: str | None = None,
     after_id: str | None = None,
     origin: str | None = None,
+    q: str | None = None,
+    status: str | None = None,
+    target_lang: str | None = None,
 ) -> list[Any]:
-    return [
-        to_out(r)
-        for r in store.list(
-            limit=limit,
-            offset=offset,
-            before_id=before_id,
-            after_id=after_id,
-            task_origin=origin,
-        )
-    ]
+    kwargs: dict[str, Any] = {
+        "limit": limit,
+        "offset": offset,
+        "before_id": before_id,
+        "after_id": after_id,
+        "task_origin": origin,
+    }
+    if q is not None:
+        kwargs["q"] = q
+    if status is not None:
+        kwargs["status"] = status
+    if target_lang is not None:
+        kwargs["target_lang"] = target_lang
+    return [to_out(r) for r in store.list(**kwargs)]
 
 
 def get_task(*, store: Any, task_id: str, to_out: Callable[..., Any]) -> Any:
@@ -849,9 +859,21 @@ def list_tasks_route(
     before_id: Optional[str] = Query(None, description="游标：仅返回 ID 早于该任务的记录"),
     after_id: Optional[str] = Query(None, description="游标：仅返回 ID 晚于该任务的记录"),
     origin: Optional[Literal["web", "mcp"]] = Query(None, description="任务来源"),
+    q: Optional[str] = Query(None, description="关键字模糊搜索，匹配标题、链接或任务 ID"),
+    status: Optional[str] = Query(
+        None,
+        description="按状态或筛选分组过滤（all / active / done / failed 或具体任务状态）",
+    ),
+    target_lang: Optional[str] = Query(None, description="按目标语言代码过滤"),
     store: TaskStore = Depends(get_store),
 ) -> List[TaskOut]:
     from src.handler import tasks as compat
+
+    q_norm = q.strip() if q and q.strip() else None
+    status_norm = status.strip() if status and status.strip() else None
+    if status_norm is not None and status_norm.lower() not in _VALID_STATUS_FILTERS:
+        raise HTTPException(status_code=422, detail=f"不支持的任务状态过滤: {status}")
+    target_lang_norm = target_lang.strip() if target_lang and target_lang.strip() else None
 
     return compat._task_lifecycle.list_tasks(
         store=store,
@@ -861,6 +883,9 @@ def list_tasks_route(
         before_id=before_id,
         after_id=after_id,
         origin=origin,
+        q=q_norm,
+        status=status_norm,
+        target_lang=target_lang_norm,
     )
 
 

@@ -531,8 +531,23 @@ const RealApi = {
     if (!res.ok) throw await readError(res, "删除测试记录失败");
   },
 
-  async listTasks() {
-    const res = await request(this.base, "/api/tasks");
+  async listTasks(params = {}) {
+    const query = new URLSearchParams();
+    if (params.limit != null) query.set("limit", String(params.limit));
+    if (params.offset != null) query.set("offset", String(params.offset));
+    const beforeId = params.beforeId ?? params.before_id;
+    if (beforeId) query.set("before_id", String(beforeId));
+    const afterId = params.afterId ?? params.after_id;
+    if (afterId) query.set("after_id", String(afterId));
+    if (params.origin) query.set("origin", String(params.origin));
+    const q = String(params.q ?? "").trim();
+    if (q) query.set("q", q);
+    const status = String(params.status ?? "").trim();
+    if (status && status.toLowerCase() !== "all") query.set("status", status);
+    const targetLang = String(params.targetLang ?? params.target_lang ?? "").trim();
+    if (targetLang && targetLang.toLowerCase() !== "all") query.set("target_lang", targetLang);
+    const qs = query.toString();
+    const res = await request(this.base, qs ? `/api/tasks?${qs}` : "/api/tasks");
     if (!res.ok) throw await readError(res, "获取任务列表失败");
     return res.json();
   },
@@ -1318,7 +1333,52 @@ const MockApi = (() => {
       const arr = _loadProbe().filter((r) => r.id !== id);
       _saveProbe(arr);
     },
-    async listTasks() { await delay(300); return tasks.map((t) => ({ ...t })); },
+    async listTasks(params = {}) {
+      await delay(300);
+      let list = tasks.map((t) => ({ ...t }));
+      if (params.origin) {
+        list = list.filter((t) => (t.taskOrigin || "web") === params.origin);
+      }
+      const q = String(params.q ?? "").trim().toLowerCase();
+      if (q) {
+        list = list.filter((t) =>
+          String(t.title || "").toLowerCase().includes(q)
+          || String(t.url || "").toLowerCase().includes(q)
+          || String(t.id || "").toLowerCase().includes(q));
+      }
+      const status = String(params.status ?? "").trim();
+      if (status && status.toLowerCase() !== "all") {
+        const lower = status.toLowerCase();
+        if (lower === "active") {
+          list = list.filter((t) => !TERMINAL.has(t.status));
+        } else if (lower === "done") {
+          list = list.filter((t) => t.status === "SUCCESS");
+        } else if (status === "failed") {
+          list = list.filter((t) => t.status === "FAILED" || t.status === "CANCELLED");
+        } else {
+          list = list.filter((t) => t.status === status.toUpperCase());
+        }
+      }
+      const targetLang = String(params.targetLang ?? params.target_lang ?? "").trim();
+      if (targetLang && targetLang.toLowerCase() !== "all") {
+        list = list.filter((t) => t.targetLang === targetLang);
+      }
+      const beforeId = params.beforeId ?? params.before_id;
+      if (beforeId) {
+        const idx = list.findIndex((t) => t.id === beforeId);
+        list = idx >= 0 ? list.slice(idx + 1) : [];
+      }
+      const afterId = params.afterId ?? params.after_id;
+      if (afterId) {
+        const idx = list.findIndex((t) => t.id === afterId);
+        list = idx >= 0 ? list.slice(0, idx) : [];
+      }
+      const offset = Number(params.offset) || 0;
+      if (offset > 0) list = list.slice(offset);
+      const limit = Number(params.limit) || 0;
+      if (limit > 0) list = list.slice(0, limit);
+      return list;
+    },
     // 示例模式下返回常用源语言选项。
     async listVideoLanguages() { await delay(80); return ["en", "zh", "hi", "es", "ar", "fr", "pt", "ru", "de", "ko", "ja"]; },
     // 示例模式下返回目标语言选项。

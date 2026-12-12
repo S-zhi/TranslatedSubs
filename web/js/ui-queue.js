@@ -4,18 +4,42 @@ import { STEPS, STATUS_META, LANG_LABEL, TERMINAL } from "./constants.js";
 import { $, el, escapeHtml, shortUrl, progressToStepIndex } from "./utils.js";
 import {
   state, subscribe, visibleTasks,
-  cancelTask, retryTask, deleteTask, loadTasks, setView, setPreviewId,
+  cancelTask, retryTask, deleteTask, loadTasks, loadMoreTasks,
+  setView, setPreviewId, setSearchQuery, setLangFilter,
 } from "./store.js";
 import { Api, USE_MOCK } from "./api.js";
 import { toast } from "./toast.js";
 import { getLocale, translate } from "./i18n.js";
 
+export const SEARCH_DEBOUNCE_MS = 250;
+
 const queues = new Set();
 let localeListenerBound = false;
 
-export function initQueue({ listSelector = "#taskList", origin = "web" } = {}) {
-  const queue = { listEl: $(listSelector), rows: new Map(), renderedSpecial: false, origin };
+export function initQueue({
+  listSelector = "#taskList",
+  origin = "web",
+  searchSelector,
+  clearSelector,
+  langSelector,
+  moreSelector,
+  loadMoreSelector,
+  debounceMs = SEARCH_DEBOUNCE_MS,
+} = {}) {
+  const isMcp = listSelector === "#mcpTaskList";
+  const queue = {
+    listEl: $(listSelector),
+    searchEl: $(searchSelector || (isMcp ? "#mcpTaskSearch" : "#taskSearch")),
+    clearEl: $(clearSelector || (isMcp ? "#mcpTaskSearchClear" : "#taskSearchClear")),
+    langEl: $(langSelector || (isMcp ? "#mcpTaskLangFilter" : "#taskLangFilter")),
+    moreEl: $(moreSelector || (isMcp ? "#mcpTaskListMore" : "#taskListMore")),
+    loadMoreBtn: $(loadMoreSelector || (isMcp ? "#mcpTaskLoadMore" : "#taskLoadMore")),
+    rows: new Map(),
+    renderedSpecial: false,
+    origin,
+  };
   queues.add(queue);
+  bindQueueControls(queue, debounceMs);
   subscribe(() => renderQueue(queue));
   if (!localeListenerBound) {
     localeListenerBound = true;
@@ -26,8 +50,116 @@ export function initQueue({ listSelector = "#taskList", origin = "web" } = {}) {
   renderQueue(queue);
 }
 
+function bindQueueControls(queue, debounceMs) {
+  let searchTimer = null;
+  const clearPendingSearch = () => {
+    if (searchTimer !== null) {
+      clearTimeout(searchTimer);
+      searchTimer = null;
+    }
+  };
+
+  if (queue.searchEl) {
+    queue.searchEl.addEventListener("input", async () => {
+      const value = String(queue.searchEl.value || "");
+      if (queue.clearEl) queue.clearEl.hidden = !value.trim();
+      clearPendingSearch();
+      if (debounceMs <= 0) {
+        await setSearchQuery(value);
+        return;
+      }
+      searchTimer = setTimeout(() => {
+        searchTimer = null;
+        setSearchQuery(value);
+      }, debounceMs);
+    });
+    queue.searchEl.addEventListener("keydown", async (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault?.();
+      clearPendingSearch();
+      await setSearchQuery(queue.searchEl.value || "");
+    });
+  }
+
+  if (queue.clearEl && queue.searchEl) {
+    queue.clearEl.addEventListener("click", async () => {
+      clearPendingSearch();
+      queue.searchEl.value = "";
+      queue.clearEl.hidden = true;
+      await setSearchQuery("");
+      queue.searchEl.focus?.();
+    });
+  }
+
+  if (queue.langEl) {
+    populateLanguageOptions(queue);
+    queue.langEl.addEventListener("change", async () => {
+      await setLangFilter(queue.langEl.value || "all");
+    });
+  }
+
+  if (queue.loadMoreBtn) {
+    queue.loadMoreBtn.addEventListener("click", async () => {
+      try {
+        await loadMoreTasks();
+      } catch (e) {
+        toast(e.message || translate("加载更多任务失败"), "ph-warning-circle");
+      }
+    });
+  }
+}
+
+function populateLanguageOptions(queue) {
+  const langEl = queue.langEl;
+  if (!langEl || typeof langEl.replaceChildren !== "function") return;
+  const knownCodes = new Set(Object.keys(LANG_LABEL).filter((code) => code !== "auto"));
+  for (const t of state.tasks) {
+    if (t?.targetLang) knownCodes.add(t.targetLang);
+  }
+  const makeOption = (value, label) => {
+    const opt = document.createElement("option");
+    opt.value = value;
+    opt.textContent = label;
+    return opt;
+  };
+  const opts = [makeOption("all", translate("全部语言"))];
+  for (const code of knownCodes) {
+    opts.push(makeOption(code, translate(LANG_LABEL[code] || code)));
+  }
+  langEl.replaceChildren(...opts);
+  if (langEl.dataset) langEl.dataset.populated = "1";
+  langEl.value = state.langFilter || "all";
+}
+
+function syncQueueControls(queue, { forceLocaleRefresh = false } = {}) {
+  if (queue.searchEl && String(queue.searchEl.value || "").trim() !== state.searchQuery) {
+    queue.searchEl.value = state.searchQuery;
+  }
+  if (queue.clearEl) {
+    const raw = queue.searchEl ? queue.searchEl.value : state.searchQuery;
+    queue.clearEl.hidden = !String(raw || "").trim();
+  }
+  if (queue.langEl) {
+    if (forceLocaleRefresh || queue.langEl.dataset?.populated !== "1") {
+      populateLanguageOptions(queue);
+    } else {
+      const existingValues = new Set([...(queue.langEl.children || [])].map((opt) => opt.value));
+      const hasMissing = state.tasks.some((t) => t?.targetLang && !existingValues.has(t.targetLang));
+      if (hasMissing) populateLanguageOptions(queue);
+    }
+    queue.langEl.value = state.langFilter || "all";
+  }
+  const showMore = !state.loading && !state.loadError && Boolean(state.hasMore);
+  if (queue.moreEl) queue.moreEl.hidden = !showMore;
+  if (queue.loadMoreBtn) {
+    queue.loadMoreBtn.disabled = Boolean(state.loadingMore);
+    queue.loadMoreBtn.textContent = translate(state.loadingMore ? "加载中" : "加载更多");
+  }
+}
+
 /* ---------- 整体渲染（复用节点） ---------- */
 function renderQueue(queue, { forceLocaleRefresh = false } = {}) {
+  syncQueueControls(queue, { forceLocaleRefresh });
   const { listEl, rows } = queue;
   if (state.loading) {
     listEl.replaceChildren(skeleton());
@@ -417,7 +549,10 @@ function skeleton() {
 }
 
 function emptyState() {
-  const filtered = state.tasks.length > 0;
+  const hasActiveCriteria = state.filter !== "all"
+    || Boolean(String(state.searchQuery || "").trim())
+    || (Boolean(state.langFilter) && state.langFilter !== "all");
+  const filtered = state.tasks.length > 0 || hasActiveCriteria;
   const e = el("div", "state");
   const title = translate(filtered ? "该筛选下没有任务" : "队列为空");
   const desc = translate(

@@ -4,9 +4,15 @@ import { Api } from "./api.js";
 import { TERMINAL } from "./constants.js";
 import { createNotifications } from "./notifications.js";
 
+export const TASK_PAGE_SIZE = 50;
+
 export const state = {
   tasks: [],
   filter: "all",       // all | active | done | failed
+  searchQuery: "",     // 标题 / URL / ID 关键字搜索
+  langFilter: "all",   // all | 目标语言代码
+  hasMore: false,
+  loadingMore: false,
   view: "tasks",       // tasks | preview | editor | storage | model-settings | other-settings
   modelKind: "llm",
   settingsTab: "engines", // engines | audio | probe | drive | plugins
@@ -18,6 +24,7 @@ export const state = {
 
 const listeners = new Set();
 const subs = new Map(); // taskId -> unsubscribe
+let loadSeq = 0;
 
 // 通知管理器：闭包持有节流/seen 状态，通过 dispatch 入口触发。
 // 仅在浏览器环境下创建（window 存在）；SSR/测试环境可能没有 Notification。
@@ -38,7 +45,27 @@ function emit(detail) {
 }
 
 /* ---- 视图 / 筛选 / 预览选择 ---- */
-export function setFilter(f) { state.filter = f; emit({ type: "filter" }); }
+export function setFilter(f) {
+  const next = f || "all";
+  if (state.filter === next) return Promise.resolve();
+  state.filter = next;
+  emit({ type: "filter" });
+  return loadTasks({ preserveList: true });
+}
+export function setSearchQuery(q) {
+  const next = String(q ?? "").trim();
+  if (state.searchQuery === next) return Promise.resolve();
+  state.searchQuery = next;
+  emit({ type: "filter" });
+  return loadTasks({ preserveList: true });
+}
+export function setLangFilter(lang) {
+  const next = String(lang ?? "all").trim() || "all";
+  if (state.langFilter === next) return Promise.resolve();
+  state.langFilter = next;
+  emit({ type: "filter" });
+  return loadTasks({ preserveList: true });
+}
 export function setView(v, options = {}) {
   if (!v || state.view === v) return;
   state.view = v;
@@ -69,21 +96,77 @@ export function setSettingsTab(tab, options = {}) {
 export function setPreviewId(id) { state.previewId = id; emit({ type: "preview" }); }
 
 /* ---- 数据动作 ---- */
-export async function loadTasks() {
-  state.loading = true;
-  state.loadError = null;
-  state.loadErrorStatus = null;
-  emit({ type: "loading" });
+export async function loadTasks({ preserveList = false } = {}) {
+  const seq = ++loadSeq;
+  if (!preserveList) {
+    state.loading = true;
+    state.loadError = null;
+    state.loadErrorStatus = null;
+    emit({ type: "loading" });
+  }
   try {
-    state.tasks = await Api.listTasks();
+    const params = { limit: TASK_PAGE_SIZE + 1 };
+    if (state.searchQuery) params.q = state.searchQuery;
+    if (state.filter && state.filter !== "all") params.status = state.filter;
+    if (state.langFilter && state.langFilter !== "all") params.targetLang = state.langFilter;
+    const rows = await Api.listTasks(params);
+    if (seq !== loadSeq) return;
+    const list = Array.isArray(rows) ? rows : [];
+    const hasMore = list.length > TASK_PAGE_SIZE;
+    state.tasks = hasMore ? list.slice(0, TASK_PAGE_SIZE) : list;
+    state.hasMore = hasMore;
     state.loading = false;
+    state.loadingMore = false;
+    state.loadError = null;
+    state.loadErrorStatus = null;
     emit({ type: "loaded" });
     state.tasks.forEach(track);
   } catch (e) {
+    if (seq !== loadSeq) return;
     state.loading = false;
-    state.loadError = e.message || "无法连接后端";
-    state.loadErrorStatus = e.status || null;
-    emit({ type: "loaderror" });
+    state.loadingMore = false;
+    if (!preserveList) {
+      state.loadError = e.message || "无法连接后端";
+      state.loadErrorStatus = e.status || null;
+    }
+    emit({ type: "loaderror", preserveList, error: e });
+  }
+}
+
+export async function loadMoreTasks() {
+  if (state.loading || state.loadingMore || !state.hasMore) return [];
+  const beforeId = state.tasks[state.tasks.length - 1]?.id;
+  if (!beforeId) {
+    state.hasMore = false;
+    emit({ type: "loaded-more", addedCount: 0 });
+    return [];
+  }
+  const seq = loadSeq;
+  state.loadingMore = true;
+  emit({ type: "loading-more" });
+  try {
+    const params = { limit: TASK_PAGE_SIZE + 1, beforeId };
+    if (state.searchQuery) params.q = state.searchQuery;
+    if (state.filter && state.filter !== "all") params.status = state.filter;
+    if (state.langFilter && state.langFilter !== "all") params.targetLang = state.langFilter;
+    const rows = await Api.listTasks(params);
+    if (seq !== loadSeq) return [];
+    const list = Array.isArray(rows) ? rows : [];
+    const hasMore = list.length > TASK_PAGE_SIZE;
+    const page = hasMore ? list.slice(0, TASK_PAGE_SIZE) : list;
+    const existingIds = new Set(state.tasks.map((item) => item.id));
+    const added = page.filter((item) => item && !existingIds.has(item.id));
+    state.tasks = [...state.tasks, ...added];
+    state.hasMore = hasMore;
+    state.loadingMore = false;
+    emit({ type: "loaded-more", addedCount: added.length });
+    added.forEach(track);
+    return added;
+  } catch (e) {
+    if (seq !== loadSeq) return [];
+    state.loadingMore = false;
+    emit({ type: "load-more-error", error: e });
+    throw e;
   }
 }
 
@@ -91,10 +174,16 @@ export async function createTask(payload, options = {}) {
   const t = payload.file
     ? await Api.createUploadTask(payload, options)
     : await Api.createTask(payload);
+  const hadFilters = state.filter !== "all" || state.searchQuery !== "" || state.langFilter !== "all";
   state.tasks.unshift(t);
   state.filter = "all";
+  state.searchQuery = "";
+  state.langFilter = "all";
   emit({ type: "created", id: t.id });
   track(t);
+  if (hadFilters) {
+    loadTasks({ preserveList: true });
+  }
   return t;
 }
 
@@ -168,12 +257,20 @@ export function notificationsApi() {
 /* ---- 选择器 ---- */
 export function visibleTasks(origin = null) {
   const f = state.filter;
+  const q = String(state.searchQuery || "").trim().toLowerCase();
+  const lang = String(state.langFilter || "all").trim();
   return state.tasks.filter((t) => {
     if (origin && (t.taskOrigin || "web") !== origin) return false;
-    if (f === "all") return true;
-    if (f === "done") return t.status === "SUCCESS";
-    if (f === "failed") return t.status === "FAILED" || t.status === "CANCELLED";
-    if (f === "active") return !TERMINAL.has(t.status);
+    if (f === "done" && t.status !== "SUCCESS") return false;
+    if (f === "failed" && t.status !== "FAILED" && t.status !== "CANCELLED") return false;
+    if (f === "active" && TERMINAL.has(t.status)) return false;
+    if (lang && lang !== "all" && t.targetLang !== lang) return false;
+    if (q) {
+      const title = String(t.title || "").toLowerCase();
+      const url = String(t.url || "").toLowerCase();
+      const id = String(t.id || "").toLowerCase();
+      if (!title.includes(q) && !url.includes(q) && !id.includes(q)) return false;
+    }
     return true;
   });
 }

@@ -509,6 +509,46 @@ def test_list_tasks_pagination_and_cursors(client):
     assert client.get("/api/tasks", params={"offset": -1}).status_code == 422
 
 
+def test_list_tasks_filters_by_q_status_target_lang_and_cursor(client):
+    t1 = client.post("/api/tasks", json=_payload(url="https://x/alpha", targetLang="en")).json()["id"]
+    t2 = client.post("/api/tasks", json=_payload(url="https://x/beta", targetLang="zh-CN")).json()["id"]
+    t3 = client.post("/api/tasks", json=_payload(url="https://x/gamma", targetLang="en")).json()["id"]
+    t4 = client.post("/api/tasks", json=_payload(url="https://x/delta", targetLang="en")).json()["id"]
+
+    store = client._store
+    store.update(t1, title="Alpha Talk", status="SUCCESS")
+    store.update(t2, title="Beta Talk", status="FAILED")
+    store.update(t3, title="Gamma Talk", status="SUCCESS")
+    store.update(t4, title="Delta Talk", status="CANCELLED")
+
+    # 关键字 + 语言 + 状态分组联合过滤 + 游标分页
+    r_done_en = client.get(
+        "/api/tasks",
+        params={"q": "talk", "status": "done", "target_lang": "en", "limit": 1},
+    )
+    assert r_done_en.status_code == 200
+    assert [t["id"] for t in r_done_en.json()] == [t3]
+
+    r_done_en_next = client.get(
+        "/api/tasks",
+        params={"q": "talk", "status": "done", "target_lang": "en", "limit": 1, "before_id": t3},
+    )
+    assert r_done_en_next.status_code == 200
+    assert [t["id"] for t in r_done_en_next.json()] == [t1]
+
+    # URL 与 ID 搜索
+    assert [t["id"] for t in client.get("/api/tasks", params={"q": "x/beta"}).json()] == [t2]
+    assert [t["id"] for t in client.get("/api/tasks", params={"q": t4}).json()] == [t4]
+
+    # failed 分组涵盖 FAILED + CANCELLED；精确 FAILED 仅返回 FAILED
+    assert [t["id"] for t in client.get("/api/tasks", params={"status": "failed"}).json()] == [t4, t2]
+    assert [t["id"] for t in client.get("/api/tasks", params={"status": "FAILED"}).json()] == [t2]
+
+    # 空串忽略、非法状态返回 422
+    assert len(client.get("/api/tasks", params={"q": "  ", "status": "all", "target_lang": ""}).json()) == 4
+    assert client.get("/api/tasks", params={"status": "INVALID_STATUS"}).status_code == 422
+
+
 def test_get_task(client):
     cid = client.post("/api/tasks", json=_payload()).json()["id"]
     r = client.get(f"/api/tasks/{cid}")
