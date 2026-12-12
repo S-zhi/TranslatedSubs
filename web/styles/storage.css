@@ -211,6 +211,7 @@
 }
 .storage-badge--success { background: var(--ok-soft); color: var(--ok-text); border-color: transparent; }
 .storage-badge--failed { background: var(--danger-soft); color: var(--danger-text); border-color: transparent; }
+.storage-badge--cancelled { background: var(--surface-2); color: var(--text-3); border-color: var(--border); }
 .storage-badge--active { background: var(--accent-soft); color: var(--accent-text); border-color: transparent; }
 .storage-badge--pending { background: var(--surface-2); color: var(--text-2); }
 
