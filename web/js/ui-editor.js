@@ -7,6 +7,7 @@ import { $, el, escapeHtml } from "./utils.js";
 import { state, subscribe } from "./store.js";
 import { Api } from "./api.js";
 import { toast } from "./toast.js";
+import { translate } from "./i18n.js";
 
 let listEl, hintEl, titleEl, subEl, actionsEl, versionSelect, versionInput;
 let subsEl;
@@ -43,6 +44,19 @@ export function initEditor() {
   setRailCollapsed(readRailCollapsed());
 
   subscribe(renderIfActive);
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.removeEventListener?.("localechange", onLocaleChange);
+    document.addEventListener("localechange", onLocaleChange);
+  }
+  renderIfActive();
+}
+
+function onLocaleChange() {
+  if (railEl && railToggle) {
+    const editor = railEl.closest(".editor");
+    const collapsed = editor ? editor.classList.contains("is-rail-collapsed") : readRailCollapsed();
+    setRailCollapsed(collapsed);
+  }
   renderIfActive();
 }
 
@@ -55,9 +69,9 @@ function setRailCollapsed(collapsed) {
   if (!editor || !railToggle) return;
   editor.classList.toggle("is-rail-collapsed", collapsed);
   railToggle.setAttribute("aria-expanded", String(!collapsed));
-  railToggle.title = collapsed ? "展开任务面板" : "收起任务面板";
+  const label = translate(collapsed ? "展开任务面板" : "收起任务面板");
+  railToggle.title = label;
   railToggle.querySelector("i").className = `ph ${collapsed ? "ph-caret-right" : "ph-caret-left"}`;
-  const label = collapsed ? "展开任务面板" : "收起任务面板";
   railToggle.querySelector(".sr-only").textContent = label;
 }
 
@@ -74,9 +88,10 @@ function renderIfActive() {
     // 任务可能已被删/重试：始终以 state 为准同步一次
     const t = state.tasks.find((x) => x.id === currentTaskId);
     if (t) {
-      titleEl.textContent = t.title || "字幕编辑";
+      titleEl.textContent = t.title || translate("字幕编辑");
     }
   }
+  syncDocumentTitle();
 }
 
 /* ---------- 左侧任务列 ---------- */
@@ -85,18 +100,20 @@ function renderList() {
   const candidates = state.tasks.filter((t) => t.status === "SUCCESS" && t.needSubtitle !== false);
   listEl.replaceChildren();
   if (candidates.length === 0) {
-    hintEl.textContent = "完成一个需要字幕的任务后会自动出现在这里";
+    hintEl.textContent = translate("完成一个需要字幕的任务后会自动出现在这里");
     const e = el("div", "state");
     e.innerHTML = `
       <div class="state__icon"><i class="ph ph-text-aa" aria-hidden="true"></i></div>
-      <div class="state__title">还没有可编辑的任务</div>
-      <div class="state__desc">先在「任务」里跑一次完整流水线，生成 original.srt / translated.srt 后再回来。</div>`;
+      <div class="state__title">${escapeHtml(translate("还没有可编辑的任务"))}</div>
+      <div class="state__desc">${escapeHtml(translate("先在「任务」里跑一次完整流水线，生成 original.srt / translated.srt 后再回来。"))}</div>`;
     listEl.append(e);
     actionsEl.hidden = true;
+    if (titleEl) titleEl.textContent = translate("字幕编辑");
+    if (subEl) subEl.textContent = translate("左侧选任务，逐条对照编辑原文和译文");
     renderSubsEmpty("未选择任务");
     return;
   }
-  hintEl.textContent = "共 " + candidates.length + " 个可编辑任务";
+  hintEl.textContent = translate(`共 ${candidates.length} 个可编辑任务`);
 
   // 如果当前选中的任务已经不在列表里，重置
   if (currentTaskId && !candidates.some((t) => t.id === currentTaskId)) {
@@ -114,11 +131,13 @@ function renderList() {
     const item = el("button", "editem" + (t.id === currentTaskId ? " is-active" : ""));
     item.type = "button";
     item.dataset.id = t.id;
+    const targetLangText = translate(LANG_LABEL[t.targetLang] || t.targetLang || "");
+    const burnText = translate(t.burn === "hard" ? "硬字幕" : "软字幕（可开关）");
     item.innerHTML = `
       <span class="editem__thumb" aria-hidden="true"><i class="ph ph-text-aa"></i></span>
       <span class="editem__body">
-        <span class="editem__title">${escapeHtml(t.title || "成品视频")}</span>
-        <span class="editem__meta">${LANG_LABEL[t.targetLang] || t.targetLang} · ${t.burn === "hard" ? "硬字幕" : "软字幕（可开关）"}</span>
+        <span class="editem__title">${escapeHtml(t.title || translate("成品视频"))}</span>
+        <span class="editem__meta">${escapeHtml(targetLangText)} · ${escapeHtml(burnText)}</span>
       </span>`;
     item.addEventListener("click", () => selectTask(t.id));
     listEl.append(item);
@@ -130,7 +149,7 @@ function renderList() {
 
 function selectTask(id) {
   if (id === currentTaskId) return;
-  if (dirty && !confirm("当前修改尚未保存，切换任务会丢失。确定继续？")) return;
+  if (dirty && !confirm(translate("当前修改尚未保存，切换任务会丢失。确定继续？"))) return;
   currentTaskId = id;
   currentVersion = null;
   clearDirty();
@@ -147,7 +166,7 @@ function renderVersionOptions(versions = [], activeVersion = null) {
   versionSelect.replaceChildren();
   const mainOption = document.createElement("option");
   mainOption.value = "";
-  mainOption.textContent = "当前主字幕";
+  mainOption.textContent = translate("当前主字幕");
   versionSelect.append(mainOption);
   const merged = Array.from(
     new Set([
@@ -189,8 +208,8 @@ async function ensureLoaded() {
     renderMain();
   } catch (e) {
     if (seq !== loadSeq || taskId !== currentTaskId) return;
-    toast(e.message || "加载字幕失败", "ph-warning-circle");
-    renderSubsEmpty(e.message || "无法加载字幕");
+    toast(e.message || translate("加载字幕失败"), "ph-warning-circle");
+    renderSubsEmpty(e.message || translate("无法加载字幕"));
   }
 }
 
@@ -199,7 +218,7 @@ async function onVersionChange() {
   const prevVersion = currentVersion;
   const nextVersion = (versionSelect.value || "").trim() || null;
   if (nextVersion === prevVersion) return;
-  if (dirty && !confirm("当前修改尚未保存，切换版本会丢失。确定继续？")) {
+  if (dirty && !confirm(translate("当前修改尚未保存，切换版本会丢失。确定继续？"))) {
     versionSelect.value = prevVersion || "";
     return;
   }
@@ -221,7 +240,7 @@ async function onVersionChange() {
   } catch (e) {
     if (seq !== loadSeq || taskId !== currentTaskId) return;
     versionSelect.value = prevVersion || "";
-    toast(e.message || "加载字幕版本失败", "ph-warning-circle");
+    toast(e.message || translate("加载字幕版本失败"), "ph-warning-circle");
   } finally {
     if (versionSelect) versionSelect.disabled = false;
   }
@@ -230,11 +249,11 @@ async function onVersionChange() {
 function renderMain() {
   if (!currentDoc) return;
   const t = state.tasks.find((x) => x.id === currentTaskId);
-  titleEl.textContent = t ? (t.title || "字幕编辑") : "字幕编辑";
-  const burn = t ? (t.burn === "hard" ? "硬字幕" : "软字幕（可开关）") : "";
+  titleEl.textContent = t ? (t.title || translate("字幕编辑")) : translate("字幕编辑");
+  const burn = t ? translate(t.burn === "hard" ? "硬字幕" : "软字幕（可开关）") : "";
   subEl.textContent = currentVersion
-    ? `当前查看历史版本：${currentVersion} · 清空版本号保存可恢复覆盖主字幕 · 共 ${entryCount()} 条`
-    : `烧录方式：${burn} · 原文与译文对照编辑 · 共 ${entryCount()} 条`;
+    ? translate(`当前查看历史版本：${currentVersion} · 清空版本号保存可恢复覆盖主字幕 · 共 ${entryCount()} 条`)
+    : translate(`烧录方式：${burn} · 原文与译文对照编辑 · 共 ${entryCount()} 条`);
   renderVersionOptions(currentDoc.versions || [], currentVersion);
   actionsEl.hidden = false;
   renderSubs();
@@ -267,7 +286,7 @@ function renderSubsEmpty(msg) {
   const e = el("div", "state");
   e.innerHTML = `
     <div class="state__icon"><i class="ph ph-text-aa" aria-hidden="true"></i></div>
-    <div class="state__title">${escapeHtml(msg || "没有字幕")}</div>`;
+    <div class="state__title">${escapeHtml(translate(msg || "没有字幕"))}</div>`;
   subsEl.append(e);
 }
 
@@ -301,20 +320,29 @@ function buildRow(i, { forceHours = false } = {}) {
   const timing = translated || original;
   if (!timing) return el("div");
 
+  const startAriaLabel = translate(`第 ${i + 1} 条字幕开始时间`);
+  const endAriaLabel = translate(`第 ${i + 1} 条字幕结束时间`);
+  const mergeTitle = translate("与下一条合并");
+  const mergeAriaLabel = translate(`将第 ${i + 1} 条字幕与下一条合并`);
+  const splitTitle = translate("从中间拆成两条");
+  const splitAriaLabel = translate(`将第 ${i + 1} 条字幕拆成两条`);
+  const deleteTitle = translate("删除该条");
+  const deleteAriaLabel = translate(`删除第 ${i + 1} 条字幕`);
+
   const row = el("div", "subrow");
   row.dataset.index = String(i);
   row.innerHTML = `
     <div class="subrow__head">
       <span class="subrow__num num">${i + 1}</span>
       <div class="subrow__times">
-        <input class="subrow__time num" data-field="start" type="text" inputmode="decimal" value="${fmtTime(timing.start, { forceHours })}" aria-label="第 ${i + 1} 条字幕开始时间" />
+        <input class="subrow__time num" data-field="start" type="text" inputmode="decimal" value="${fmtTime(timing.start, { forceHours })}" aria-label="${escapeHtml(startAriaLabel)}" />
         <span class="subrow__arrow" aria-hidden="true">→</span>
-        <input class="subrow__time num" data-field="end" type="text" inputmode="decimal" value="${fmtTime(timing.end, { forceHours })}" aria-label="第 ${i + 1} 条字幕结束时间" />
+        <input class="subrow__time num" data-field="end" type="text" inputmode="decimal" value="${fmtTime(timing.end, { forceHours })}" aria-label="${escapeHtml(endAriaLabel)}" />
       </div>
       <div class="subrow__ops">
-        <button class="iconbtn" type="button" data-op="merge-next" title="与下一条合并" aria-label="将第 ${i + 1} 条字幕与下一条合并"><i class="ph ph-arrows-in-line-vertical"></i></button>
-        <button class="iconbtn" type="button" data-op="split" title="从中间拆成两条" aria-label="将第 ${i + 1} 条字幕拆成两条"><i class="ph ph-scissors"></i></button>
-        <button class="iconbtn iconbtn--danger" type="button" data-op="delete" title="删除该条" aria-label="删除第 ${i + 1} 条字幕"><i class="ph ph-trash"></i></button>
+        <button class="iconbtn" type="button" data-op="merge-next" title="${escapeHtml(mergeTitle)}" aria-label="${escapeHtml(mergeAriaLabel)}"><i class="ph ph-arrows-in-line-vertical"></i></button>
+        <button class="iconbtn" type="button" data-op="split" title="${escapeHtml(splitTitle)}" aria-label="${escapeHtml(splitAriaLabel)}"><i class="ph ph-scissors"></i></button>
+        <button class="iconbtn iconbtn--danger" type="button" data-op="delete" title="${escapeHtml(deleteTitle)}" aria-label="${escapeHtml(deleteAriaLabel)}"><i class="ph ph-trash"></i></button>
       </div>
     </div>
     <div class="subrow__languages">
@@ -371,11 +399,14 @@ function buildRow(i, { forceHours = false } = {}) {
 
 function languageField(locale, label, index, missing) {
   const disabled = missing ? " disabled" : "";
-  const hint = missing ? `没有${label}字幕` : `编辑第 ${index + 1} 条${label}`;
+  const localizedLabel = translate(label);
+  const hint = missing
+    ? translate(`没有${localizedLabel}字幕`)
+    : translate(`编辑第 ${index + 1} 条${localizedLabel}`);
   return `
     <label class="subrow__field subrow__field--${locale}">
-      <span class="subrow__fieldlabel">${label}</span>
-      <textarea class="subrow__text" data-locale="${locale}" rows="2" placeholder="${hint}" aria-label="${hint}" spellcheck="false"${disabled}></textarea>
+      <span class="subrow__fieldlabel">${escapeHtml(localizedLabel)}</span>
+      <textarea class="subrow__text" data-locale="${locale}" rows="2" placeholder="${escapeHtml(hint)}" aria-label="${escapeHtml(hint)}" spellcheck="false"${disabled}></textarea>
     </label>`;
 }
 
@@ -408,7 +439,7 @@ function handleOp(op, idx) {
   }
   if (op === "merge-next") {
     if (idx >= total - 1) {
-      toast("已经是最后一条，无法与下一条合并", "ph-info");
+      toast(translate("已经是最后一条，无法与下一条合并"), "ph-info");
       return;
     }
     editableLocales().forEach((locale) => {
@@ -430,7 +461,7 @@ function handleOp(op, idx) {
     const a = entryAt("translated", idx) || entryAt("original", idx);
     if (!a) return;
     if (a.end - a.start < 0.4) {
-      toast("当前条目时长太短，无法再拆分", "ph-info");
+      toast(translate("当前条目时长太短，无法再拆分"), "ph-info");
       return;
     }
     const mid = (a.start + a.end) / 2;
@@ -469,18 +500,23 @@ function onAdd() {
 
 /* ---------- 工具：dirty / 保存 / 烧录 ---------- */
 
+function syncDocumentTitle() {
+  if (typeof document === "undefined") return;
+  document.title = translate(dirty ? "• 字幕编辑" : "字幕编辑");
+}
+
 function markDirty() {
   dirty = true;
   saveBtn.classList.add("btn--accent");
   saveBtn.classList.remove("btn--ghost");
-  document.title = "• 字幕编辑";
+  syncDocumentTitle();
 }
 
 function clearDirty() {
   dirty = false;
   saveBtn.classList.remove("btn--accent");
   saveBtn.classList.add("btn--ghost");
-  document.title = "字幕编辑";
+  syncDocumentTitle();
 }
 
 async function onSave() {
@@ -488,7 +524,7 @@ async function onSave() {
   // 提交前再做一次全表校验
   const rows = subsEl.querySelectorAll(".subrow");
   for (const r of rows) if (!validateRow(r)) {
-    toast("存在非法时间，请修正后再保存", "ph-warning-circle");
+    toast(translate("存在非法时间，请修正后再保存"), "ph-warning-circle");
     return;
   }
   const version = (versionInput.value || "").trim() || null;
@@ -512,18 +548,18 @@ async function onSave() {
         new Set([...(currentDoc.versions || []), version]),
       ).sort();
       renderVersionOptions(currentDoc.versions, currentVersion);
-      toast(`已保存原文和译文版本 ${version}（共 ${count} 条）`, "ph-floppy-disk");
+      toast(translate(`已保存原文和译文版本 ${version}（共 ${count} 条）`), "ph-floppy-disk");
     } else if (currentVersion !== null) {
       const restoredFrom = currentVersion;
       currentVersion = null;
       currentDoc.currentVersion = null;
       renderMain();
-      toast(`已将历史版本 ${restoredFrom} 恢复并覆盖保存为主字幕（共 ${count} 条）`, "ph-floppy-disk");
+      toast(translate(`已将历史版本 ${restoredFrom} 恢复并覆盖保存为主字幕（共 ${count} 条）`), "ph-floppy-disk");
     } else {
-      toast(`已保存原文和译文（共 ${count} 条）`, "ph-floppy-disk");
+      toast(translate(`已保存原文和译文（共 ${count} 条）`), "ph-floppy-disk");
     }
   } catch (e) {
-    toast(e.message || "保存失败", "ph-warning-circle");
+    toast(e.message || translate("保存失败"), "ph-warning-circle");
   } finally {
     saveBtn.disabled = false;
   }
@@ -531,13 +567,13 @@ async function onSave() {
 
 async function onReburn() {
   if (!currentTaskId) return;
-  if (!confirm("将基于当前 translated.srt 重新烧录并生成带模式标识的成品视频。确定继续？")) return;
+  if (!confirm(translate("将基于当前 translated.srt 重新烧录并生成带模式标识的成品视频。确定继续？"))) return;
   reburnBtn.disabled = true;
   try {
     const res = await Api.reburnSubtitles(currentTaskId, {});
-    toast(`已重新烧录 ${res.outputPath}（${res.mode}）`, "ph-fire");
+    toast(translate(`已重新烧录 ${res.outputPath}（${res.mode}）`), "ph-fire");
   } catch (e) {
-    toast(e.message || "重新烧录失败", "ph-warning-circle");
+    toast(e.message || translate("重新烧录失败"), "ph-warning-circle");
   } finally {
     reburnBtn.disabled = false;
   }

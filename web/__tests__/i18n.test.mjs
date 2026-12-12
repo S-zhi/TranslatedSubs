@@ -56,3 +56,43 @@ test("localized guidance keeps subtitle filenames exact", () => {
     assert.ok(translate(guidance, locale).includes("translated.srt"), locale);
   }
 });
+
+test("subtitle editor copy and templates translate cleanly in every supported locale", () => {
+  const cjk = /[\u4e00-\u9fff]/;
+  const editorKeys = [
+    "当前主字幕",
+    "当前修改尚未保存，切换版本会丢失。确定继续？",
+    "加载字幕版本失败",
+    "选择要预览或恢复的字幕版本",
+    "查看",
+    "切换字幕版本",
+  ];
+  for (const locale of Object.keys(UI_LOCALES).filter((item) => item !== "zh-CN")) {
+    for (const source of editorKeys) {
+      const target = LOCALIZED_TEXT[locale][source];
+      assert.ok(target?.trim(), `${locale}: ${source}`);
+      assert.notEqual(target, source, `${locale}: ${source}`);
+      assert.equal(cjk.test(target), false, `${locale}: ${source}`);
+    }
+    const burn = translate("硬字幕", locale);
+    const orig = translate("原文", locale);
+    const trans = translate("译文", locale);
+    const samples = [
+      translate("共 3 个可编辑任务", locale),
+      translate("当前查看历史版本：v1 · 清空版本号保存可恢复覆盖主字幕 · 共 5 条", locale),
+      translate(`烧录方式：${burn} · 原文与译文对照编辑 · 共 5 条`, locale),
+      translate("第 2 条字幕开始时间", locale),
+      translate("第 2 条字幕结束时间", locale),
+      translate("将第 2 条字幕与下一条合并", locale),
+      translate("将第 2 条字幕拆成两条", locale),
+      translate("删除第 2 条字幕", locale),
+      translate(`没有${orig}字幕`, locale),
+      translate(`编辑第 2 条${trans}`, locale),
+      translate("已保存原文和译文版本 v1（共 10 条）", locale),
+      translate("已将历史版本 v1 恢复并覆盖保存为主字幕（共 10 条）", locale),
+    ];
+    for (const out of samples) {
+      assert.equal(cjk.test(out), false, `${locale}: ${out}`);
+    }
+  }
+});
