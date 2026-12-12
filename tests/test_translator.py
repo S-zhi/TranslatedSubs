@@ -692,3 +692,118 @@ def test_translate_texts_concurrent_single_item_error_preserves_global_line_numb
         translate_texts(["a", "b", "c"], "en", "zh-CN", engine_config=cfg)
     assert exc_info.value.code == "invalid_response"
     assert "第 3 条字幕翻译失败" in str(exc_info.value)
+
+
+def test_translate_fallback_preserves_primary_error_over_deeper_invalid_response(
+    fake_settings, monkeypatch
+):
+    """外层先触发高优先级错误后，深层拆分产生的 invalid_response 不应覆盖主错误码和消息。"""
+    def fake_retry(sub_batch, *_args, **_kwargs):
+        if len(sub_batch) == 2:
+            raise TranslateError("引擎内部异常", code="engine_error")
+        raise TranslateError("单条响应解析失败", code="invalid_response")
+
+    monkeypatch.setattr(translator, "_translate_batch_with_retry", fake_retry)
+
+    with pytest.raises(TranslateError) as exc_info:
+        translate_texts(["a", "b"], "en", "zh-CN", engine_config=fake_settings.engine_config)
+
+    assert exc_info.value.code == "engine_error"
+    assert "引擎内部异常" in str(exc_info.value)
+    assert exc_info.value.causes == (
+        "engine_error: 引擎内部异常",
+        "invalid_response: 单条响应解析失败",
+    )
+
+
+def test_translate_fallback_preserves_primary_error_over_uncoded_exception(
+    fake_settings, monkeypatch
+):
+    """深层抛出无 code 异常时，不应把外层显式错误码降级覆盖为 invalid_response。"""
+    def fake_retry(sub_batch, *_args, **_kwargs):
+        if len(sub_batch) == 2:
+            raise TranslateError("批量翻译异常", code="translate_error")
+        raise ValueError("unexpected parse error")
+
+    monkeypatch.setattr(translator, "_translate_batch_with_retry", fake_retry)
+
+    with pytest.raises(TranslateError) as exc_info:
+        translate_texts(["a", "b"], "en", "zh-CN", engine_config=fake_settings.engine_config)
+
+    assert exc_info.value.code == "translate_error"
+    assert "批量翻译异常" in str(exc_info.value)
+    assert exc_info.value.causes == (
+        "translate_error: 批量翻译异常",
+        "invalid_response: unexpected parse error",
+    )
+
+
+def test_translate_fallback_upgrades_to_higher_priority_error(
+    fake_settings, monkeypatch
+):
+    """外层为较低优先级错误而深层触发更高优先级错误时，主错误应升级并保留完整 causes。"""
+    def fake_retry(sub_batch, *_args, **_kwargs):
+        if len(sub_batch) == 2:
+            raise TranslateError("JSON 截断，只恢复了 1/2 条", code="invalid_response")
+        raise TranslateError("引擎执行失败", code="engine_error")
+
+    monkeypatch.setattr(translator, "_translate_batch_with_retry", fake_retry)
+
+    with pytest.raises(TranslateError) as exc_info:
+        translate_texts(["a", "b"], "en", "zh-CN", engine_config=fake_settings.engine_config)
+
+    assert exc_info.value.code == "engine_error"
+    assert "引擎执行失败" in str(exc_info.value)
+    assert exc_info.value.causes == (
+        "invalid_response: JSON 截断，只恢复了 1/2 条",
+        "engine_error: 引擎执行失败",
+    )
+
+
+def test_translate_fallback_keeps_first_error_on_same_priority(
+    fake_settings, monkeypatch
+):
+    """同优先级异常在递归中再次出现时，应保留首次失败原因并收集全部 causes。"""
+    def fake_retry(sub_batch, *_args, **_kwargs):
+        if len(sub_batch) == 2:
+            raise TranslateError("首次异常", code="translate_error")
+        raise TranslateError("次要异常", code="engine_error")
+
+    monkeypatch.setattr(translator, "_translate_batch_with_retry", fake_retry)
+
+    with pytest.raises(TranslateError) as exc_info:
+        translate_texts(["a", "b"], "en", "zh-CN", engine_config=fake_settings.engine_config)
+
+    assert exc_info.value.code == "translate_error"
+    assert "首次异常" in str(exc_info.value)
+    assert exc_info.value.causes == (
+        "translate_error: 首次异常",
+        "engine_error: 次要异常",
+    )
+
+
+def test_translate_fallback_preserves_upstream_last_error_priority(monkeypatch):
+    """直接传入更高优先级 last_error 时，深层 invalid_response 不得覆盖该错误。"""
+    monkeypatch.setattr(
+        translator,
+        "_translate_batch_with_retry",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            TranslateError("格式无效", code="invalid_response")
+        ),
+    )
+
+    with pytest.raises(TranslateError) as exc_info:
+        translator._translate_with_fallback(
+            ["a"],
+            "en",
+            "zh-CN",
+            "key",
+            last_error=TranslateError("上游 502", code="upstream_error"),
+        )
+
+    assert exc_info.value.code == "upstream_error"
+    assert "上游 502" in str(exc_info.value)
+    assert exc_info.value.causes == (
+        "upstream_error: 上游 502",
+        "invalid_response: 格式无效",
+    )
