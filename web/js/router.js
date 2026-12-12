@@ -31,6 +31,28 @@ export function pathForView(view) {
 
 const SETTINGS_TABS = new Set(["engines", "audio", "probe", "drive", "plugins"]);
 
+const ROUTE_QUERY_PARAMS = Object.freeze({
+  "other-settings": new Set(["tab"]),
+  "model-settings": new Set(["kind"]),
+});
+
+export function initialUrlForView(
+  view,
+  currentSearch = window.location.search,
+  currentHash = window.location.hash,
+) {
+  const [targetPath, targetQuery = ""] = pathForView(view).split("?");
+  const merged = new URLSearchParams(targetQuery);
+  const controlled = ROUTE_QUERY_PARAMS[view];
+  for (const [key, value] of new URLSearchParams(currentSearch || "")) {
+    if (controlled?.has(key)) continue;
+    merged.append(key, value);
+  }
+  const query = merged.toString();
+  const hash = currentHash || "";
+  return `${targetPath}${query ? `?${query}` : ""}${hash}`;
+}
+
 function settingsTabFromLocation() {
   const path = window.location.pathname.replace(/\/$/, "");
   if (path === "/probe") return "probe";
@@ -54,8 +76,10 @@ export function initRouter() {
   const initialView = viewFromPath();
   setModelKind(modelKindFromLocation(), { history: false });
   if (initialView === "other-settings") setSettingsTab(settingsTabFromLocation(), { history: false });
-  if (window.location.pathname !== pathForView(initialView)) {
-    window.history.replaceState({ view: initialView }, "", pathForView(initialView));
+  const currentUrl = `${window.location.pathname}${window.location.search || ""}${window.location.hash || ""}`;
+  const targetUrl = initialUrlForView(initialView);
+  if (currentUrl !== targetUrl) {
+    window.history.replaceState({ view: initialView }, "", targetUrl);
   }
   setView(initialView, { history: false });
   updateDocument(initialView);
