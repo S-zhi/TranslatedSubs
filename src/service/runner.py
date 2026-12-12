@@ -843,6 +843,7 @@ def _run(task_id: str) -> None:
     last_state = {
         "status": rec.status,
         "progress": rec.progress,
+        "current_step": getattr(rec, "current_step", None),
         "title": rec.title,
     }
 
@@ -852,21 +853,30 @@ def _run(task_id: str) -> None:
             current = store.get(task_id)
             if is_cancelled_signal(task_id) or current is None or current.status in {"CANCELLED", "SUCCESS", "FAILED"}:
                 return
+            ev_current_step = getattr(ev, "current_step", None)
             status_changed = ev.status != last_state["status"]
             progress_decade_changed = (ev.progress // 10) != (last_state["progress"] // 10)
+            current_step_changed = ev_current_step != last_state["current_step"]
             progress_reached_100 = ev.progress == 100
             is_terminal = ev.status in {"SUCCESS", "FAILED", "CANCELLED"}
             has_extra = (
                 ev.title is not None and ev.title != last_state["title"]
             ) or ev.error is not None or ev.error_code is not None or bool(ev.outputs) or ev.tts_status is not None or ev.tts_error is not None
 
-            if not (status_changed or progress_decade_changed or progress_reached_100 or is_terminal or has_extra):
+            if not (
+                status_changed
+                or progress_decade_changed
+                or current_step_changed
+                or progress_reached_100
+                or is_terminal
+                or has_extra
+            ):
                 return
 
             fields: dict = {
                 "status": ev.status,
                 "progress": ev.progress,
-                "current_step": ev.current_step,
+                "current_step": ev_current_step,
             }
             if ev.title is not None:
                 fields["title"] = ev.title
@@ -890,6 +900,7 @@ def _run(task_id: str) -> None:
             store.update(task_id, **fields)
             last_state["status"] = ev.status
             last_state["progress"] = ev.progress
+            last_state["current_step"] = ev_current_step
 
     def resolve_credential(ref: str) -> str:
         allowed_refs = {
