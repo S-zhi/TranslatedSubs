@@ -1376,6 +1376,165 @@ def test_cors_rejects_untrusted_origin(client):
     assert "access-control-allow-origin" not in r.headers
 
 
+def _build_dynamic_cors_harness(monkeypatch, settings_obj, *, count_constructions=False):
+    import importlib
+    from fastapi.middleware.cors import CORSMiddleware
+    app_module = importlib.import_module("src.handler.app")
+
+    seen_scopes = []
+    construct_calls = 0
+    real_cors = CORSMiddleware
+
+    async def dummy_app(scope, receive, send):
+        seen_scopes.append(scope["type"])
+        if scope["type"] == "http":
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+
+    monkeypatch.setattr(app_module, "settings", settings_obj)
+    middleware = app_module.DynamicCORSMiddleware(
+        dummy_app,
+        allow_origins=[],
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Authorization"],
+    )
+
+    if count_constructions:
+        def counting_cors(*args, **kwargs):
+            nonlocal construct_calls
+            construct_calls += 1
+            return real_cors(*args, **kwargs)
+
+        monkeypatch.setattr(app_module, "CORSMiddleware", counting_cors)
+
+    return middleware, seen_scopes, lambda: construct_calls
+
+
+def test_cors_reuses_cached_middleware_and_skips_non_http_scope(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from fastapi.middleware.cors import CORSMiddleware
+
+    fake_settings = SimpleNamespace(cors_allow_origins=["http://localhost:5273"])
+    middleware, seen_scopes, get_construct_calls = _build_dynamic_cors_harness(
+        monkeypatch, fake_settings, count_constructions=True
+    )
+    assert isinstance(middleware, CORSMiddleware)
+
+    # Non-HTTP scope should delegate straight to wrapped app without building cache.
+    asyncio.run(middleware({"type": "websocket"}, None, None))
+    assert seen_scopes == ["websocket"]
+    assert get_construct_calls() == 0
+    assert middleware._cache is None
+
+    test_client = TestClient(middleware)
+    headers = {
+        "Origin": "http://localhost:5273",
+        "Access-Control-Request-Method": "GET",
+    }
+    r1 = test_client.options("/ping", headers=headers)
+    first_cached = middleware._cache[1]
+    r2 = test_client.options("/ping", headers=headers)
+    r3 = test_client.get("/ping", headers={"Origin": "http://localhost:5273"})
+
+    assert r1.status_code == 200
+    assert r2.status_code == 200
+    assert r3.status_code == 200
+    assert r1.headers["access-control-allow-origin"] == "http://localhost:5273"
+    assert get_construct_calls() == 1
+    assert middleware._cache[1] is first_cached
+
+
+def test_cors_rebuilds_on_origin_update_and_inplace_mutation(monkeypatch):
+    from types import SimpleNamespace
+
+    origins = ["http://localhost:5273"]
+    fake_settings = SimpleNamespace(cors_allow_origins=origins)
+    middleware, _, get_construct_calls = _build_dynamic_cors_harness(
+        monkeypatch, fake_settings, count_constructions=True
+    )
+
+    test_client = TestClient(middleware)
+    r1 = test_client.options(
+        "/ping",
+        headers={
+            "Origin": "https://app.example",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert r1.status_code == 400
+    assert get_construct_calls() == 1
+
+    # In-place list mutation must invalidate the tuple cache key.
+    origins.append("https://app.example")
+    r2 = test_client.options(
+        "/ping",
+        headers={
+            "Origin": "https://app.example",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert r2.status_code == 200
+    assert r2.headers["access-control-allow-origin"] == "https://app.example"
+    assert get_construct_calls() == 2
+
+    # Replacing settings.cors_allow_origins removes old origin immediately.
+    fake_settings.cors_allow_origins = ["https://next.example"]
+    r3 = test_client.options(
+        "/ping",
+        headers={
+            "Origin": "https://app.example",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    r4 = test_client.options(
+        "/ping",
+        headers={
+            "Origin": "https://next.example",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert r3.status_code == 400
+    assert r4.status_code == 200
+    assert r4.headers["access-control-allow-origin"] == "https://next.example"
+    assert get_construct_calls() == 3
+
+
+def test_cors_fail_closed_on_config_error_and_recovers(monkeypatch):
+    from src.config.config_repository import ConfigUnavailable
+
+    class FlakySettings:
+        def __init__(self):
+            self.fail = False
+            self.origins = ["http://localhost:5273"]
+
+        @property
+        def cors_allow_origins(self):
+            if self.fail:
+                raise ConfigUnavailable("redis down")
+            return self.origins
+
+    flaky = FlakySettings()
+    middleware, _, _ = _build_dynamic_cors_harness(monkeypatch, flaky)
+
+    headers = {
+        "Origin": "http://localhost:5273",
+        "Access-Control-Request-Method": "GET",
+    }
+    test_client = TestClient(middleware)
+    assert test_client.options("/ping", headers=headers).status_code == 200
+
+    flaky.fail = True
+    r_down = test_client.options("/ping", headers=headers)
+    assert r_down.status_code == 400
+    assert "access-control-allow-origin" not in r_down.headers
+
+    flaky.fail = False
+    r_recovered = test_client.options("/ping", headers=headers)
+    assert r_recovered.status_code == 200
+    assert r_recovered.headers["access-control-allow-origin"] == "http://localhost:5273"
+
+
 # ---------- /api/tasks/probe 探针端点 ----------
 
 def test_probe_returns_probe_result_shape(client, monkeypatch):

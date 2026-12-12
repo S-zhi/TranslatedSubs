@@ -73,22 +73,34 @@ logger = logging.getLogger(__name__)
 
 class DynamicCORSMiddleware(CORSMiddleware):
     """Refresh allowed origins from the shared business snapshot per request."""
+
     def __init__(self, app, **kwargs):
         self._app = app
-        self._cors_options = kwargs
+        self._cors_options = {key: value for key, value in kwargs.items() if key != "allow_origins"}
+        self._cache: tuple[tuple[str, ...], CORSMiddleware] | None = None
         super().__init__(app, **kwargs)
 
-    async def __call__(self, scope, receive, send):
+    def _get_middleware(self) -> CORSMiddleware:
         try:
-            origins = list(settings.cors_allow_origins)
+            origins = tuple(settings.cors_allow_origins)
         except Exception:
-            origins = []
-        dynamic = CORSMiddleware(
+            origins = ()
+        cached = self._cache
+        if cached is not None and cached[0] == origins:
+            return cached[1]
+        middleware = CORSMiddleware(
             self._app,
-            allow_origins=origins,
-            **{key: value for key, value in self._cors_options.items() if key != "allow_origins"},
+            allow_origins=list(origins),
+            **self._cors_options,
         )
-        await dynamic(scope, receive, send)
+        self._cache = (origins, middleware)
+        return middleware
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+        await self._get_middleware()(scope, receive, send)
 
 def resolve_web_dir() -> Path:
     """PyInstaller places collected web assets directly below its bundle root."""
