@@ -11,6 +11,7 @@ import os
 
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import List, Optional
 
@@ -86,7 +87,7 @@ class _ProbeContext:
     def __init__(self, credential_resolver):
         self._task_id = "probe"
         self._invocation_id = str(uuid.uuid4())
-        self._task_dir = Path("/tmp/subtrans-plugin-probe")
+        self._task_dir = Path(tempfile.gettempdir()) / "subtrans-plugin-probe"
         self._credential_resolver = credential_resolver
 
     @property
