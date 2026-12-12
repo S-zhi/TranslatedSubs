@@ -422,7 +422,7 @@ function renderTargetLanguages(languages) {
     : (available[0] || "zh-CN");
 }
 
-function modelLabel(model) {
+export function modelLabel(model) {
   // 生成 Whisper 模型下拉框展示文案。
   const [backend, rawModel] = String(model).includes(":") ? String(model).split(":", 2) : ["local", model];
   const labels = {
@@ -436,12 +436,14 @@ function modelLabel(model) {
     medium: "medium · 较准",
     "large-v1": "large-v1 · 高精度",
     "large-v2": "large-v2 · 高精度",
+    "large-v3": "large-v3 · 高精度",
+    "large-v3-turbo": "large-v3-turbo · 高精度快",
   };
   const label = labels[rawModel] || rawModel;
   return `${backend === "local" ? "本地" : backend} · ${label}`;
 }
 
-function renderModelWeights(state) {
+export function renderModelWeights(state) {
   // 任务页只显示库存中的 READY 模型；托管配置始终服从运行时有效配置。
   const sel = $("#model");
   if (!sel) return;
