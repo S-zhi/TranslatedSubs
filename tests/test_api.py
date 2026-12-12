@@ -2229,6 +2229,45 @@ def test_sse_stream_keepalive(client, monkeypatch):
     assert ":keepalive" in lines
 
 
+def test_sse_stream_emits_event_when_current_step_changes_at_same_progress(client, monkeypatch):
+    """相同 status 和 progress 下 current_step 变化应立即推送新 SSE 事件并保持去重。"""
+    import json
+    import time
+
+    cid = client.post("/api/tasks", json=_payload()).json()["id"]
+    client._store.update(cid, status="DOWNLOADING", progress=10, current_step="step_one")
+
+    monkeypatch.setattr(time, "time", lambda: 100.0)
+
+    sleep_count = 0
+
+    def fake_sleep(sec):
+        nonlocal sleep_count
+        sleep_count += 1
+        if sleep_count == 1:
+            # 保持 status/progress/current_step 不变，验证去重不重复发送
+            return
+        if sleep_count == 2:
+            # 仅变更 current_step，保持 status 与 progress 不变
+            client._store.update(cid, current_step="step_two")
+            return
+        client._store.update(cid, status="SUCCESS", progress=100, current_step="done")
+
+    monkeypatch.setattr(time, "sleep", fake_sleep)
+
+    with client.stream("GET", f"/api/tasks/{cid}/stream") as res:
+        lines = [line for line in res.iter_lines() if line]
+
+    assert res.status_code == 200
+    payloads = [json.loads(line[len("data: "):]) for line in lines if line.startswith("data: ")]
+    assert [(p["status"], p["progress"], p["currentStep"]) for p in payloads] == [
+        ("DOWNLOADING", 10, "step_one"),
+        ("DOWNLOADING", 10, "step_two"),
+        ("SUCCESS", 100, "done"),
+    ]
+    assert lines.count("event: end") == 1
+
+
 def test_create_task_duplicate_url_returns_existing_task_id(client):
     first = client.post("/api/tasks", json=_payload())
     duplicate = client.post("/api/tasks", json=_payload())
