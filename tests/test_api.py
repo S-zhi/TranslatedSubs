@@ -2090,12 +2090,25 @@ def test_download_409_when_only_source_no_output(client, tmp_path):
     assert r.content == b"SRC"
 
 
-def test_download_subtitle_409_when_need_subtitle_false(client, tmp_path):
+def test_download_subtitle_409_when_need_subtitle_false(client):
     """need_subtitle=False 的任务不应能下载字幕（链路不会生成）。"""
     cid = client.post("/api/tasks", json=_payload(needSubtitle=False)).json()["id"]
     client._store.update(cid, status="SUCCESS", progress=100, need_subtitle=0)
-    # 即便前端误调，物理文件也不应被读到
-    assert client.get(f"/api/tasks/{cid}/subtitle").status_code == 409
+
+    r_missing = client.get(f"/api/tasks/{cid}/subtitle")
+    assert r_missing.status_code == 409
+    assert r_missing.json()["detail"] == "译文字幕尚未生成"
+    assert client._store.get(cid).resource_status == RESOURCE_STATUS_AVAILABLE
+
+    # 即使存在残留物理文件也不应被读取或返回，且不应触发资源缺失降级
+    task_path = client._tmp / cid
+    task_path.mkdir(parents=True, exist_ok=True)
+    (task_path / "translated.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nleftover\n", encoding="utf-8")
+
+    r = client.get(f"/api/tasks/{cid}/subtitle")
+    assert r.status_code == 409
+    assert r.json()["detail"] == "译文字幕尚未生成"
+    assert client._store.get(cid).resource_status == RESOURCE_STATUS_AVAILABLE
 
 
 def test_success_task_outputs_skip_subtitle_when_need_subtitle_false(client):
