@@ -1,11 +1,136 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+function makeElement(tag) {
+  const element = {
+    tag,
+    nodeType: 1,
+    className: "",
+    innerHTML: "",
+    textContent: "",
+    title: "",
+    hidden: false,
+    disabled: false,
+    type: "",
+    src: "",
+    controls: false,
+    preload: "",
+    dataset: {},
+    style: {},
+    attributes: {},
+    children: [],
+    listeners: {},
+    classList: {
+      add(...names) {
+        const current = new Set(element.className.split(/\s+/).filter(Boolean));
+        names.forEach((n) => current.add(n));
+        element.className = [...current].join(" ");
+      },
+      remove(...names) {
+        const current = new Set(element.className.split(/\s+/).filter(Boolean));
+        names.forEach((n) => current.delete(n));
+        element.className = [...current].join(" ");
+      },
+    },
+    setAttribute(name, value) {
+      element.attributes[name] = String(value);
+      if (name === "aria-label") element.ariaLabel = String(value);
+    },
+    getAttribute(name) {
+      return element.attributes[name] ?? null;
+    },
+    hasAttribute(name) {
+      return name in element.attributes;
+    },
+    addEventListener(type, callback) {
+      element.listeners[type] ??= [];
+      element.listeners[type].push(callback);
+    },
+    click() {
+      (element.listeners.click || []).forEach((fn) => fn({ target: element }));
+    },
+    append(...nodes) {
+      element.children.push(...nodes);
+    },
+    replaceChildren(...nodes) {
+      element.children = [...nodes];
+    },
+    contains(target) {
+      if (element === target) return true;
+      return element.children.some((child) => typeof child?.contains === "function" && child.contains(target));
+    },
+    closest() {
+      return null;
+    },
+    querySelector(selector) {
+      if (selector === "span") {
+        element.__span ??= makeElement("span");
+        return element.__span;
+      }
+      return null;
+    },
+  };
+  return element;
+}
+
+function collectNodeStats(node, out = { texts: [], titles: [], ariaLabels: [] }) {
+  if (!node) return out;
+  if (node.title) out.titles.push(node.title);
+  if (node.attributes?.["aria-label"]) out.ariaLabels.push(node.attributes["aria-label"]);
+  if (node.textContent) out.texts.push(node.textContent);
+  if (node.innerHTML) out.texts.push(node.innerHTML.replace(/<[^>]+>/g, " "));
+  for (const child of node.children || []) {
+    collectNodeStats(child, out);
+  }
+  return out;
+}
+
+const stageEl = makeElement("div");
+const listEl = makeElement("div");
+const toastEl = makeElement("div");
+const docListeners = new Map();
+
 globalThis.window = {
   APP_CONFIG: {
     USE_MOCK: false,
     API_BASE_URL: "http://localhost:8000",
     API_TIMEOUT_MS: 15000,
+  },
+  localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  sessionStorage: { getItem: () => "", setItem: () => {}, removeItem: () => {} },
+  open: () => ({}),
+};
+globalThis.NodeFilter = { SHOW_ELEMENT: 1, SHOW_TEXT: 4 };
+globalThis.CustomEvent = class CustomEvent {
+  constructor(type, init = {}) {
+    this.type = type;
+    this.detail = init.detail;
+  }
+};
+globalThis.requestAnimationFrame = (fn) => fn();
+globalThis.document = {
+  documentElement: makeElement("html"),
+  createElement: makeElement,
+  createTreeWalker: () => ({ nextNode: () => false }),
+  getElementById: () => null,
+  querySelector(selector) {
+    if (selector === "#previewStage") return stageEl;
+    if (selector === "#previewList") return listEl;
+    if (selector === "#toast") return toastEl;
+    return null;
+  },
+  addEventListener(type, cb) {
+    if (!docListeners.has(type)) docListeners.set(type, new Set());
+    docListeners.get(type).add(cb);
+  },
+  removeEventListener(type, cb) {
+    docListeners.get(type)?.delete(cb);
+  },
+  dispatchEvent(event) {
+    for (const cb of [...(docListeners.get(event.type) || [])]) {
+      cb(event);
+    }
+    return true;
   },
 };
 
@@ -13,8 +138,14 @@ const {
   VIDEO_MISSING_TITLE,
   checkVideoAvailability,
   dubbedTrackState,
+  initPreview,
   isVideoKnownMissing,
 } = await import("../js/ui-preview.js");
+const { setLocale, translate, UI_LOCALES } = await import("../js/i18n.js");
+const { state, setView, setPreviewId } = await import("../js/store.js");
+const { Api } = await import("../js/api.js");
+
+initPreview();
 
 test("missing resource uses the explicit missing-video copy", () => {
   assert.equal(VIDEO_MISSING_TITLE, "视频找不到了");
@@ -79,4 +210,189 @@ test("dubbed track is disabled with explicit cleaned hint when ttsStatus is MISS
   });
   assert.equal(isVideoKnownMissing({ resourceStatus: "AVAILABLE", ttsStatus: "MISSING" }, "dubbed"), true);
   assert.equal(isVideoKnownMissing({ resourceStatus: "AVAILABLE", ttsStatus: "SUCCESS" }, "dubbed"), false);
+});
+
+test("dubbedTrackState localizes disabled titles when locale changes", () => {
+  try {
+    setLocale("en", { persist: false });
+    assert.deepEqual(dubbedTrackState({ ttsStatus: "MISSING" }), {
+      disabled: true,
+      title: translate("配音视频已清理或不可用", "en"),
+    });
+    assert.deepEqual(dubbedTrackState({ ttsStatus: "FAILED" }), {
+      disabled: true,
+      title: translate("配音生成失败", "en"),
+    });
+    assert.deepEqual(dubbedTrackState({ ttsStatus: "FAILED", ttsError: "custom error" }), {
+      disabled: true,
+      title: "custom error",
+    });
+    assert.deepEqual(dubbedTrackState({ ttsStatus: "PENDING" }), {
+      disabled: true,
+      title: translate("配音尚未生成", "en"),
+    });
+  } finally {
+    setLocale("zh-CN", { persist: false });
+  }
+});
+
+test("preview empty and populated states localize cleanly in every supported locale without CJK leaks", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: false, status: 409 });
+  try {
+    state.view = "preview";
+
+    // 1. Empty state across all locales
+    state.tasks = [];
+    state.previewId = null;
+    for (const loc of Object.keys(UI_LOCALES)) {
+      setLocale(loc, { persist: false });
+      const listStats = collectNodeStats(listEl);
+      const stageStats = collectNodeStats(stageEl);
+      assert.ok(listStats.texts.join(" ").includes(translate("还没有成品", loc)), loc);
+      assert.ok(stageStats.texts.join(" ").includes(translate("选择一个成品", loc)), loc);
+      if (loc !== "zh-CN") {
+        assert.equal(/[\u4e00-\u9fff]/.test(listStats.texts.join(" ")), false, `${loc} list empty leaked CJK`);
+        assert.equal(/[\u4e00-\u9fff]/.test(stageStats.texts.join(" ")), false, `${loc} stage empty leaked CJK`);
+      }
+    }
+
+    // 2. Populated state (including auto source language, hard/soft, needSubtitle=false, and missing resource)
+    state.tasks = [
+      {
+        id: "t_ready",
+        title: "Sample English Talk",
+        status: "SUCCESS",
+        sourceLang: "auto",
+        targetLang: "zh-CN",
+        mode: "bilingual",
+        burn: "hard",
+        needSubtitle: true,
+        ttsStatus: "PENDING",
+        resourceStatus: "AVAILABLE",
+      },
+      {
+        id: "t_missing",
+        title: "Missing Demo",
+        status: "SUCCESS",
+        sourceLang: "en",
+        targetLang: "ja",
+        mode: "translate",
+        burn: "soft",
+        needSubtitle: false,
+        ttsStatus: "MISSING",
+        resourceStatus: "MISSING",
+      },
+    ];
+
+    for (const loc of Object.keys(UI_LOCALES)) {
+      state.previewId = "t_ready";
+      setLocale(loc, { persist: false });
+
+      // Checking state
+      const listStats = collectNodeStats(listEl);
+      const checkingStats = collectNodeStats(stageEl);
+      const allCheckingText = [
+        ...listStats.texts,
+        ...listStats.ariaLabels,
+        ...checkingStats.texts,
+        ...checkingStats.titles,
+        ...checkingStats.ariaLabels,
+      ].join(" | ");
+      assert.ok(allCheckingText.includes(translate("正在确认带字幕视频", loc)), loc);
+      assert.ok(allCheckingText.includes(translate("下载带字幕视频", loc)), loc);
+      assert.ok(allCheckingText.includes(translate("打开文件夹", loc)), loc);
+      assert.ok(allCheckingText.includes(translate("下载字幕", loc)), loc);
+      assert.ok(allCheckingText.includes(translate("双语", loc)), loc);
+      assert.ok(allCheckingText.includes(translate("硬字幕", loc)), loc);
+      assert.ok(allCheckingText.includes(translate("视频轨道", loc)), loc);
+      if (loc !== "zh-CN") {
+        assert.equal(/[\u4e00-\u9fff]/.test(allCheckingText), false, `${loc} checking leaked CJK: ${allCheckingText}`);
+      }
+
+      // Missing state (needSubtitle=false -> falls back to source track and known missing)
+      setPreviewId("t_missing");
+      const missingStats = collectNodeStats(stageEl);
+      const allMissingText = [
+        ...missingStats.texts,
+        ...missingStats.titles,
+        ...missingStats.ariaLabels,
+      ].join(" | ");
+      assert.ok(allMissingText.includes(translate(VIDEO_MISSING_TITLE, loc)), loc);
+      assert.ok(allMissingText.includes(translate("源视频不可用", loc)), loc);
+      assert.ok(allMissingText.includes(translate("源视频文件可能已被清理或移动。", loc)), loc);
+      assert.ok(allMissingText.includes(translate("该任务未生成字幕成品", loc)), loc);
+      assert.ok(allMissingText.includes(translate("该任务未生成字幕", loc)), loc);
+      assert.ok(allMissingText.includes(translate("配音视频已清理或不可用", loc)), loc);
+      if (loc !== "zh-CN") {
+        assert.equal(/[\u4e00-\u9fff]/.test(allMissingText), false, `${loc} missing leaked CJK: ${allMissingText}`);
+      }
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    state.tasks = [];
+    state.previewId = null;
+    state.view = "tasks";
+    setLocale("zh-CN", { persist: false });
+  }
+});
+
+test("changing locale while viewing preview immediately re-renders stage and list and localizes folder toasts", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalOpenFolder = Api.openFolder;
+  globalThis.fetch = async () => ({ ok: true, status: 204 });
+  try {
+    state.tasks = [
+      {
+        id: "t_live",
+        title: "Demo Clip",
+        status: "SUCCESS",
+        sourceLang: "en",
+        targetLang: "zh-CN",
+        mode: "translate",
+        burn: "hard",
+        needSubtitle: true,
+        ttsStatus: "SUCCESS",
+        resourceStatus: "AVAILABLE",
+      },
+    ];
+    state.previewId = "t_live";
+    setLocale("zh-CN", { persist: false });
+    setView("preview");
+
+    const zhStage = collectNodeStats(stageEl).texts.join(" ");
+    assert.ok(zhStage.includes("打开文件夹"));
+
+    // Switch locale while staying on the same preview item (selKey unchanged)
+    setLocale("en", { persist: false });
+    const enList = collectNodeStats(listEl).texts.join(" ");
+    const enStage = collectNodeStats(stageEl).texts.join(" ");
+    assert.ok(enList.includes(translate("硬字幕", "en")));
+    assert.ok(enStage.includes("Open folder") || enStage.includes(translate("打开文件夹", "en")));
+    assert.ok(enStage.includes(translate("下载带字幕视频", "en")));
+    assert.equal(/[\u4e00-\u9fff]/.test(`${enList} ${enStage}`), false);
+
+    // Find the folder button in stageEl -> bar -> actions -> folder
+    const stageNode = stageEl.children[0];
+    const barNode = stageNode.children[1];
+    const actionsNode = barNode.children[2];
+    const folderBtn = actionsNode.children[0];
+
+    Api.openFolder = async () => ({ ok: true });
+    folderBtn.click();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(toastEl.querySelector("span").textContent, translate("已打开任务文件夹", "en"));
+
+    Api.openFolder = async () => { throw new Error(""); };
+    folderBtn.click();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(toastEl.querySelector("span").textContent, translate("打开文件夹失败", "en"));
+  } finally {
+    globalThis.fetch = originalFetch;
+    Api.openFolder = originalOpenFolder;
+    state.tasks = [];
+    state.previewId = null;
+    state.view = "tasks";
+    setLocale("zh-CN", { persist: false });
+  }
 });

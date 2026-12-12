@@ -678,7 +678,24 @@ export const LOCALIZED_TEXT = {
     "排序方式": "Sort order",
     "占用体积降序": "Size: largest first",
     "创建时间最旧优先": "Created: oldest first",
-    "创建时间最新优先": "Created: newest first"
+    "创建时间最新优先": "Created: newest first",
+    "配音视频": "Dubbed video",
+    "配音视频已清理或不可用": "Dubbed video cleaned up or unavailable",
+    "配音生成失败": "Dubbing generation failed",
+    "配音尚未生成": "Dubbing has not been generated yet",
+    "无法打开保存对话框，请重试。": "Unable to open the save dialog. Please try again.",
+    "视频轨道": "Video tracks",
+    "下载源视频": "Download source video",
+    "下载带字幕视频": "Download subtitled video",
+    "源视频不可用": "Source video unavailable",
+    "带字幕视频不可用": "Subtitled video unavailable",
+    "配音视频不可用": "Dubbed video unavailable",
+    "正在确认源视频": "Checking source video",
+    "正在确认带字幕视频": "Checking subtitled video",
+    "正在确认配音视频": "Checking dubbed video",
+    "源视频文件可能已被清理或移动。": "The source video file may have been cleaned up or moved.",
+    "带字幕视频文件可能已被清理或移动。": "The subtitled video file may have been cleaned up or moved.",
+    "配音视频文件可能已被清理或移动。": "The dubbed video file may have been cleaned up or moved."
   },
   "hi": {
     "创作工作台": "रचनात्मक कार्यक्षेत्र",
@@ -1358,7 +1375,24 @@ export const LOCALIZED_TEXT = {
     "排序方式": "क्रमबद्ध करने का तरीका",
     "占用体积降序": "आकार: सबसे बड़ा पहले",
     "创建时间最旧优先": "निर्माण समय: सबसे पुराना पहले",
-    "创建时间最新优先": "निर्माण समय: सबसे नया पहले"
+    "创建时间最新优先": "निर्माण समय: सबसे नया पहले",
+    "配音视频": "डब किया गया वीडियो",
+    "配音视频已清理或不可用": "डब किया गया वीडियो साफ़ कर दिया गया है या उपलब्ध नहीं है",
+    "配音生成失败": "डबिंग जनरेशन विफल रही",
+    "配音尚未生成": "डबिंग अभी तक जनरेट नहीं हुई है",
+    "无法打开保存对话框，请重试。": "सहेजें संवाद खोला नहीं जा सका। कृपया पुनः प्रयास करें।",
+    "视频轨道": "वीडियो ट्रैक",
+    "下载源视频": "स्रोत वीडियो डाउनलोड करें",
+    "下载带字幕视频": "उपशीर्षक वाला वीडियो डाउनलोड करें",
+    "源视频不可用": "स्रोत वीडियो उपलब्ध नहीं है",
+    "带字幕视频不可用": "उपशीर्षक वाला वीडियो उपलब्ध नहीं है",
+    "配音视频不可用": "डब किया गया वीडियो उपलब्ध नहीं है",
+    "正在确认源视频": "स्रोत वीडियो की पुष्टि की जा रही है",
+    "正在确认带字幕视频": "उपशीर्षक वाले वीडियो की पुष्टि की जा रही है",
+    "正在确认配音视频": "डब किए गए वीडियो की पुष्टि की जा रही है",
+    "源视频文件可能已被清理或移动。": "स्रोत वीडियो फ़ाइल शायद साफ़ कर दी गई है या स्थानांतरित की गई है।",
+    "带字幕视频文件可能已被清理或移动。": "उपशीर्षक वाली वीडियो फ़ाइल शायद साफ़ कर दी गई है या स्थानांतरित की गई है।",
+    "配音视频文件可能已被清理或移动。": "डब की गई वीडियो फ़ाइल शायद साफ़ कर दी गई है या स्थानांतरित की गई है।"
   },
   "es": {
     "创作工作台": "Espacio creativo",
@@ -2038,7 +2072,24 @@ export const LOCALIZED_TEXT = {
     "排序方式": "Criterio de ordenación",
     "占用体积降序": "Tamaño: mayor primero",
     "创建时间最旧优先": "Creación: más antiguos primero",
-    "创建时间最新优先": "Creación: más recientes primero"
+    "创建时间最新优先": "Creación: más recientes primero",
+    "配音视频": "Vídeo doblado",
+    "配音视频已清理或不可用": "El vídeo doblado se ha limpiado o no está disponible",
+    "配音生成失败": "Error al generar el doblaje",
+    "配音尚未生成": "El doblaje aún no se ha generado",
+    "无法打开保存对话框，请重试。": "No se pudo abrir el cuadro de diálogo para guardar. Inténtalo de nuevo.",
+    "视频轨道": "Pistas de vídeo",
+    "下载源视频": "Descargar vídeo de origen",
+    "下载带字幕视频": "Descargar vídeo con subtítulos",
+    "源视频不可用": "Vídeo de origen no disponible",
+    "带字幕视频不可用": "Vídeo con subtítulos no disponible",
+    "配音视频不可用": "Vídeo doblado no disponible",
+    "正在确认源视频": "Verificando el vídeo de origen",
+    "正在确认带字幕视频": "Verificando el vídeo con subtítulos",
+    "正在确认配音视频": "Verificando el vídeo doblado",
+    "源视频文件可能已被清理或移动。": "Es posible que el archivo del vídeo de origen se haya limpiado o movido.",
+    "带字幕视频文件可能已被清理或移动。": "Es posible que el archivo del vídeo con subtítulos se haya limpiado o movido.",
+    "配音视频文件可能已被清理或移动。": "Es posible que el archivo del vídeo doblado se haya limpiado o movido."
   },
   "ar": {
     "创作工作台": "مساحة الإبداع",
@@ -2718,7 +2769,24 @@ export const LOCALIZED_TEXT = {
     "排序方式": "طريقة الترتيب",
     "占用体积降序": "الحجم: من الأكبر إلى الأصغر",
     "创建时间最旧优先": "تاريخ الإنشاء: الأقدم أولًا",
-    "创建时间最新优先": "تاريخ الإنشاء: الأحدث أولًا"
+    "创建时间最新优先": "تاريخ الإنشاء: الأحدث أولًا",
+    "配音视频": "فيديو مدبلج",
+    "配音视频已清理或不可用": "تم تنظيف الفيديو المدبلج أو أنه غير متاح",
+    "配音生成失败": "فشل إنشاء الدبلجة",
+    "配音尚未生成": "لم يتم إنشاء الدبلجة بعد",
+    "无法打开保存对话框，请重试。": "تعذر فتح مربع حوار الحفظ. يُرجى المحاولة مرة أخرى.",
+    "视频轨道": "مسارات الفيديو",
+    "下载源视频": "تنزيل الفيديو الأصلي",
+    "下载带字幕视频": "تنزيل الفيديو المترجم",
+    "源视频不可用": "الفيديو الأصلي غير متاح",
+    "带字幕视频不可用": "الفيديو المترجم غير متاح",
+    "配音视频不可用": "الفيديو المدبلج غير متاح",
+    "正在确认源视频": "جارٍ التحقق من الفيديو الأصلي",
+    "正在确认带字幕视频": "جارٍ التحقق من الفيديو المترجم",
+    "正在确认配音视频": "جارٍ التحقق من الفيديو المدبلج",
+    "源视频文件可能已被清理或移动。": "ربما تم تنظيف ملف الفيديو الأصلي أو نقله.",
+    "带字幕视频文件可能已被清理或移动。": "ربما تم تنظيف ملف الفيديو المترجم أو نقله.",
+    "配音视频文件可能已被清理或移动。": "ربما تم تنظيف ملف الفيديو المدبلج أو نقله."
   },
   "fr": {
     "创作工作台": "Espace de création",
@@ -3398,7 +3466,24 @@ export const LOCALIZED_TEXT = {
     "排序方式": "Mode de tri",
     "占用体积降序": "Taille : décroissante",
     "创建时间最旧优先": "Création : plus anciens d'abord",
-    "创建时间最新优先": "Création : plus récents d'abord"
+    "创建时间最新优先": "Création : plus récents d'abord",
+    "配音视频": "Vidéo doublée",
+    "配音视频已清理或不可用": "La vidéo doublée a été nettoyée ou est indisponible",
+    "配音生成失败": "Échec de la génération du doublage",
+    "配音尚未生成": "Le doublage n'a pas encore été généré",
+    "无法打开保存对话框，请重试。": "Impossible d'ouvrir la boîte de dialogue d'enregistrement. Veuillez réessayer.",
+    "视频轨道": "Pistes vidéo",
+    "下载源视频": "Télécharger la vidéo source",
+    "下载带字幕视频": "Télécharger la vidéo sous-titrée",
+    "源视频不可用": "Vidéo source indisponible",
+    "带字幕视频不可用": "Vidéo sous-titrée indisponible",
+    "配音视频不可用": "Vidéo doublée indisponible",
+    "正在确认源视频": "Vérification de la vidéo source",
+    "正在确认带字幕视频": "Vérification de la vidéo sous-titrée",
+    "正在确认配音视频": "Vérification de la vidéo doublée",
+    "源视频文件可能已被清理或移动。": "Le fichier vidéo source a peut-être été nettoyé ou déplacé.",
+    "带字幕视频文件可能已被清理或移动。": "Le fichier vidéo sous-titrée a peut-être été nettoyé ou déplacé.",
+    "配音视频文件可能已被清理或移动。": "Le fichier vidéo doublée a peut-être été nettoyé ou déplacé."
   },
   "pt": {
     "创作工作台": "Espaço de criação",
@@ -4078,7 +4163,24 @@ export const LOCALIZED_TEXT = {
     "排序方式": "Critério de ordenação",
     "占用体积降序": "Tamanho: maior primeiro",
     "创建时间最旧优先": "Criação: mais antigos primeiro",
-    "创建时间最新优先": "Criação: mais recentes primeiro"
+    "创建时间最新优先": "Criação: mais recentes primeiro",
+    "配音视频": "Vídeo dublado",
+    "配音视频已清理或不可用": "O vídeo dublado foi limpo ou está indisponível",
+    "配音生成失败": "Falha ao gerar a dublagem",
+    "配音尚未生成": "A dublagem ainda não foi gerada",
+    "无法打开保存对话框，请重试。": "Não foi possível abrir a caixa de diálogo para salvar. Tente novamente.",
+    "视频轨道": "Faixas de vídeo",
+    "下载源视频": "Baixar vídeo fonte",
+    "下载带字幕视频": "Baixar vídeo legendado",
+    "源视频不可用": "Vídeo fonte indisponível",
+    "带字幕视频不可用": "Vídeo legendado indisponível",
+    "配音视频不可用": "Vídeo dublado indisponível",
+    "正在确认源视频": "Verificando o vídeo fonte",
+    "正在确认带字幕视频": "Verificando o vídeo legendado",
+    "正在确认配音视频": "Verificando o vídeo dublado",
+    "源视频文件可能已被清理或移动。": "O arquivo de vídeo fonte pode ter sido limpo ou movido.",
+    "带字幕视频文件可能已被清理或移动。": "O arquivo de vídeo legendado pode ter sido limpo ou movido.",
+    "配音视频文件可能已被清理或移动。": "O arquivo de vídeo dublado pode ter sido limpo ou movido."
   },
   "ru": {
     "创作工作台": "Творческая студия",
@@ -4758,7 +4860,24 @@ export const LOCALIZED_TEXT = {
     "排序方式": "Порядок сортировки",
     "占用体积降序": "Размер: сначала больше",
     "创建时间最旧优先": "Создано: сначала старые",
-    "创建时间最新优先": "Создано: сначала новые"
+    "创建时间最新优先": "Создано: сначала новые",
+    "配音视频": "Озвученное видео",
+    "配音视频已清理或不可用": "Озвученное видео удалено или недоступно",
+    "配音生成失败": "Не удалось создать озвучку",
+    "配音尚未生成": "Озвучка ещё не создана",
+    "无法打开保存对话框，请重试。": "Не удалось открыть диалог сохранения. Попробуйте ещё раз.",
+    "视频轨道": "Видеодорожки",
+    "下载源视频": "Скачать исходное видео",
+    "下载带字幕视频": "Скачать видео с субтитрами",
+    "源视频不可用": "Исходное видео недоступно",
+    "带字幕视频不可用": "Видео с субтитрами недоступно",
+    "配音视频不可用": "Озвученное видео недоступно",
+    "正在确认源视频": "Проверка исходного видео",
+    "正在确认带字幕视频": "Проверка видео с субтитрами",
+    "正在确认配音视频": "Проверка озвученного видео",
+    "源视频文件可能已被清理或移动。": "Файл исходного видео мог быть удалён или перемещён.",
+    "带字幕视频文件可能已被清理或移动。": "Файл видео с субтитрами мог быть удалён или перемещён.",
+    "配音视频文件可能已被清理或移动。": "Файл озвученного видео мог быть удалён или перемещён."
   }
 };
 export const LOCALIZED_TEMPLATES = {
@@ -4803,7 +4922,11 @@ export const LOCALIZED_TEMPLATES = {
     "共 ⟦1⟧ 个已完成任务": "⟦1⟧ completed tasks",
     "源视频 ⟦1⟧ · 共 ⟦2⟧ 个已完成任务": "Source video ⟦1⟧ · ⟦2⟧ completed tasks",
     "⟦1⟧/⟦2⟧ 个任务 · ⟦3⟧/⟦4⟧ 个产物已完成 · ⟦5⟧": "⟦1⟧/⟦2⟧ tasks · ⟦3⟧/⟦4⟧ artifacts completed · ⟦5⟧",
-    "确定要清理所选任务的「⟦1⟧」类产物吗？\n\n当前仅清理该类别产物，运行中任务会被自动跳过。\n该操作不可撤销。": "Clean up \"⟦1⟧\" artifacts for the selected tasks?\n\nOnly this artifact type will be removed, and running tasks will be skipped automatically.\nThis action cannot be undone."
+    "确定要清理所选任务的「⟦1⟧」类产物吗？\n\n当前仅清理该类别产物，运行中任务会被自动跳过。\n该操作不可撤销。": "Clean up \"⟦1⟧\" artifacts for the selected tasks?\n\nOnly this artifact type will be removed, and running tasks will be skipped automatically.\nThis action cannot be undone.",
+    "下载⟦1⟧": "Download ⟦1⟧",
+    "⟦1⟧不可用": "⟦1⟧ unavailable",
+    "正在确认⟦1⟧": "Checking ⟦1⟧",
+    "⟦1⟧文件可能已被清理或移动。": "The ⟦1⟧ file may have been cleaned up or moved."
   },
   "hi": {
     " (重连中 ⟦1⟧ 次...)": "(⟦1⟧ बार पुनः कनेक्ट हो रहा है...)",
@@ -4846,7 +4969,11 @@ export const LOCALIZED_TEMPLATES = {
     "共 ⟦1⟧ 个已完成任务": "कुल ⟦1⟧ पूर्ण कार्य",
     "源视频 ⟦1⟧ · 共 ⟦2⟧ 个已完成任务": "स्रोत वीडियो ⟦1⟧ · कुल ⟦2⟧ पूर्ण कार्य",
     "⟦1⟧/⟦2⟧ 个任务 · ⟦3⟧/⟦4⟧ 个产物已完成 · ⟦5⟧": "⟦1⟧/⟦2⟧ कार्य · ⟦3⟧/⟦4⟧ आर्टिफैक्ट पूर्ण · ⟦5⟧",
-    "确定要清理所选任务的「⟦1⟧」类产物吗？\n\n当前仅清理该类别产物，运行中任务会被自动跳过。\n该操作不可撤销。": "क्या चयनित कार्यों के \"⟦1⟧\" प्रकार के आर्टिफैक्ट साफ़ करने हैं?\n\nकेवल इसी श्रेणी के आर्टिफैक्ट हटाए जाएंगे, और चल रहे कार्य अपने आप छोड़ दिए जाएंगे।\nयह क्रिया पूर्ववत नहीं की जा सकती।"
+    "确定要清理所选任务的「⟦1⟧」类产物吗？\n\n当前仅清理该类别产物，运行中任务会被自动跳过。\n该操作不可撤销。": "क्या चयनित कार्यों के \"⟦1⟧\" प्रकार के आर्टिफैक्ट साफ़ करने हैं?\n\nकेवल इसी श्रेणी के आर्टिफैक्ट हटाए जाएंगे, और चल रहे कार्य अपने आप छोड़ दिए जाएंगे।\nयह क्रिया पूर्ववत नहीं की जा सकती।",
+    "下载⟦1⟧": "⟦1⟧ डाउनलोड करें",
+    "⟦1⟧不可用": "⟦1⟧ उपलब्ध नहीं है",
+    "正在确认⟦1⟧": "⟦1⟧ की पुष्टि की जा रही है",
+    "⟦1⟧文件可能已被清理或移动。": "⟦1⟧ फ़ाइल शायद साफ़ कर दी गई है या स्थानांतरित की गई है।"
   },
   "es": {
     " (重连中 ⟦1⟧ 次...)": "(Reconectando ⟦1⟧ veces...)",
@@ -4889,7 +5016,11 @@ export const LOCALIZED_TEMPLATES = {
     "共 ⟦1⟧ 个已完成任务": "⟦1⟧ tareas completadas",
     "源视频 ⟦1⟧ · 共 ⟦2⟧ 个已完成任务": "Video fuente ⟦1⟧ · ⟦2⟧ tareas completadas",
     "⟦1⟧/⟦2⟧ 个任务 · ⟦3⟧/⟦4⟧ 个产物已完成 · ⟦5⟧": "⟦1⟧/⟦2⟧ tareas · ⟦3⟧/⟦4⟧ artefactos completados · ⟦5⟧",
-    "确定要清理所选任务的「⟦1⟧」类产物吗？\n\n当前仅清理该类别产物，运行中任务会被自动跳过。\n该操作不可撤销。": "¿Limpiar los artefactos de tipo «⟦1⟧» de las tareas seleccionadas?\n\nSolo se eliminará esta categoría y las tareas en ejecución se omitirán automáticamente.\nEsta acción no se puede deshacer."
+    "确定要清理所选任务的「⟦1⟧」类产物吗？\n\n当前仅清理该类别产物，运行中任务会被自动跳过。\n该操作不可撤销。": "¿Limpiar los artefactos de tipo «⟦1⟧» de las tareas seleccionadas?\n\nSolo se eliminará esta categoría y las tareas en ejecución se omitirán automáticamente.\nEsta acción no se puede deshacer.",
+    "下载⟦1⟧": "Descargar ⟦1⟧",
+    "⟦1⟧不可用": "⟦1⟧ no disponible",
+    "正在确认⟦1⟧": "Verificando ⟦1⟧",
+    "⟦1⟧文件可能已被清理或移动。": "Es posible que el archivo de ⟦1⟧ se haya limpiado o movido."
   },
   "ar": {
     " (重连中 ⟦1⟧ 次...)": "(إعادة الاتصال ⟦1⟧ مرات...)",
@@ -4932,7 +5063,11 @@ export const LOCALIZED_TEMPLATES = {
     "共 ⟦1⟧ 个已完成任务": "إجمالي ⟦1⟧ مهام مكتملة",
     "源视频 ⟦1⟧ · 共 ⟦2⟧ 个已完成任务": "الفيديو المصدر ⟦1⟧ · إجمالي ⟦2⟧ مهام مكتملة",
     "⟦1⟧/⟦2⟧ 个任务 · ⟦3⟧/⟦4⟧ 个产物已完成 · ⟦5⟧": "⟦1⟧/⟦2⟧ مهام · اكتمل ⟦3⟧/⟦4⟧ مخرجات · ⟦5⟧",
-    "确定要清理所选任务的「⟦1⟧」类产物吗？\n\n当前仅清理该类别产物，运行中任务会被自动跳过。\n该操作不可撤销。": "هل تريد تنظيف مخرجات فئة «⟦1⟧» للمهام المحددة؟\n\nسيتم حذف هذه الفئة فقط، وسيتم تخطي المهام قيد التشغيل تلقائيًا.\nلا يمكن التراجع عن هذا الإجراء."
+    "确定要清理所选任务的「⟦1⟧」类产物吗？\n\n当前仅清理该类别产物，运行中任务会被自动跳过。\n该操作不可撤销。": "هل تريد تنظيف مخرجات فئة «⟦1⟧» للمهام المحددة؟\n\nسيتم حذف هذه الفئة فقط، وسيتم تخطي المهام قيد التشغيل تلقائيًا.\nلا يمكن التراجع عن هذا الإجراء.",
+    "下载⟦1⟧": "تنزيل ⟦1⟧",
+    "⟦1⟧不可用": "⟦1⟧ غير متاح",
+    "正在确认⟦1⟧": "جارٍ التحقق من ⟦1⟧",
+    "⟦1⟧文件可能已被清理或移动。": "ربما تم تنظيف ملف ⟦1⟧ أو نقله."
   },
   "fr": {
     " (重连中 ⟦1⟧ 次...)": "(Reconnexion ⟦1⟧ fois...)",
@@ -4975,7 +5110,11 @@ export const LOCALIZED_TEMPLATES = {
     "共 ⟦1⟧ 个已完成任务": "⟦1⟧ tâches terminées",
     "源视频 ⟦1⟧ · 共 ⟦2⟧ 个已完成任务": "Vidéo source ⟦1⟧ · ⟦2⟧ tâches terminées",
     "⟦1⟧/⟦2⟧ 个任务 · ⟦3⟧/⟦4⟧ 个产物已完成 · ⟦5⟧": "⟦1⟧/⟦2⟧ tâches · ⟦3⟧/⟦4⟧ artefacts terminés · ⟦5⟧",
-    "确定要清理所选任务的「⟦1⟧」类产物吗？\n\n当前仅清理该类别产物，运行中任务会被自动跳过。\n该操作不可撤销。": "Nettoyer les artefacts de type « ⟦1⟧ » pour les tâches sélectionnées ?\n\nSeule cette catégorie sera supprimée et les tâches en cours seront automatiquement ignorées.\nCette action est irréversible."
+    "确定要清理所选任务的「⟦1⟧」类产物吗？\n\n当前仅清理该类别产物，运行中任务会被自动跳过。\n该操作不可撤销。": "Nettoyer les artefacts de type « ⟦1⟧ » pour les tâches sélectionnées ?\n\nSeule cette catégorie sera supprimée et les tâches en cours seront automatiquement ignorées.\nCette action est irréversible.",
+    "下载⟦1⟧": "Télécharger ⟦1⟧",
+    "⟦1⟧不可用": "⟦1⟧ indisponible",
+    "正在确认⟦1⟧": "Vérification de ⟦1⟧",
+    "⟦1⟧文件可能已被清理或移动。": "Le fichier ⟦1⟧ a peut-être été nettoyé ou déplacé."
   },
   "pt": {
     " (重连中 ⟦1⟧ 次...)": "(Reconectando ⟦1⟧ vezes...)",
@@ -5018,7 +5157,11 @@ export const LOCALIZED_TEMPLATES = {
     "共 ⟦1⟧ 个已完成任务": "⟦1⟧ tarefas concluídas",
     "源视频 ⟦1⟧ · 共 ⟦2⟧ 个已完成任务": "Vídeo de origem ⟦1⟧ · ⟦2⟧ tarefas concluídas",
     "⟦1⟧/⟦2⟧ 个任务 · ⟦3⟧/⟦4⟧ 个产物已完成 · ⟦5⟧": "⟦1⟧/⟦2⟧ tarefas · ⟦3⟧/⟦4⟧ artefatos concluídos · ⟦5⟧",
-    "确定要清理所选任务的「⟦1⟧」类产物吗？\n\n当前仅清理该类别产物，运行中任务会被自动跳过。\n该操作不可撤销。": "Limpar os artefatos do tipo \"⟦1⟧\" das tarefas selecionadas?\n\nApenas esta categoria será removida e as tarefas em execução serão ignoradas automaticamente.\nEsta ação não pode ser desfeita."
+    "确定要清理所选任务的「⟦1⟧」类产物吗？\n\n当前仅清理该类别产物，运行中任务会被自动跳过。\n该操作不可撤销。": "Limpar os artefatos do tipo \"⟦1⟧\" das tarefas selecionadas?\n\nApenas esta categoria será removida e as tarefas em execução serão ignoradas automaticamente.\nEsta ação não pode ser desfeita.",
+    "下载⟦1⟧": "Baixar ⟦1⟧",
+    "⟦1⟧不可用": "⟦1⟧ indisponível",
+    "正在确认⟦1⟧": "Verificando ⟦1⟧",
+    "⟦1⟧文件可能已被清理或移动。": "O arquivo de ⟦1⟧ pode ter sido limpo ou movido."
   },
   "ru": {
     " (重连中 ⟦1⟧ 次...)": "(Повторное подключение ⟦1⟧ раз...)",
@@ -5061,6 +5204,10 @@ export const LOCALIZED_TEMPLATES = {
     "共 ⟦1⟧ 个已完成任务": "Всего выполнено задач: ⟦1⟧",
     "源视频 ⟦1⟧ · 共 ⟦2⟧ 个已完成任务": "Исходное видео ⟦1⟧ · Всего выполнено задач: ⟦2⟧",
     "⟦1⟧/⟦2⟧ 个任务 · ⟦3⟧/⟦4⟧ 个产物已完成 · ⟦5⟧": "Задачи: ⟦1⟧/⟦2⟧ · Артефакты: ⟦3⟧/⟦4⟧ · ⟦5⟧",
-    "确定要清理所选任务的「⟦1⟧」类产物吗？\n\n当前仅清理该类别产物，运行中任务会被自动跳过。\n该操作不可撤销。": "Очистить артефакты категории «⟦1⟧» для выбранных задач?\n\nБудет удалена только эта категория, а выполняющиеся задачи будут автоматически пропущены.\nЭто действие необратимо."
+    "确定要清理所选任务的「⟦1⟧」类产物吗？\n\n当前仅清理该类别产物，运行中任务会被自动跳过。\n该操作不可撤销。": "Очистить артефакты категории «⟦1⟧» для выбранных задач?\n\nБудет удалена только эта категория, а выполняющиеся задачи будут автоматически пропущены.\nЭто действие необратимо.",
+    "下载⟦1⟧": "Скачать ⟦1⟧",
+    "⟦1⟧不可用": "⟦1⟧ недоступно",
+    "正在确认⟦1⟧": "Проверка ⟦1⟧",
+    "⟦1⟧文件可能已被清理或移动。": "Файл «⟦1⟧» мог быть удалён или перемещён."
   }
 };
