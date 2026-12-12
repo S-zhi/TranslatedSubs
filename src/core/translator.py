@@ -22,7 +22,7 @@ import time
 from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable, List, Optional, Sequence
 
 from src.config import settings, ensure_task_dir, TRANSLATED_SRT
 from src.core.translation_engines import TranslationEngineError, make_engine_client
@@ -38,9 +38,16 @@ logger = logging.getLogger(__name__)
 class TranslateError(RuntimeError):
     """翻译阶段失败。"""
 
-    def __init__(self, message: str, *, code: str = "translate_error"):
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "translate_error",
+        causes: Optional[Sequence[str]] = None,
+    ):
         super().__init__(message)
         self.code = code
+        self.causes: tuple[str, ...] = tuple(causes or ())
 
 
 class _BatchAbortedError(RuntimeError):
@@ -277,6 +284,46 @@ def translate_texts(
     return out
 
 
+# 递归拆批失败时按错误语义优先级保留主异常，避免深层通用解析异常覆盖真实故障根因。
+_ERROR_CODE_PRIORITY = {
+    "upstream_error": 50,
+    "network_error": 40,
+    "invalid_response": 20,
+}
+
+
+def _error_priority(exc: Exception) -> int:
+    """计算异常在递归拆批兜底中的保留优先级。"""
+    code = getattr(exc, "code", None)
+    if code is None:
+        return 10
+    if code in _ERROR_CODE_PRIORITY:
+        return _ERROR_CODE_PRIORITY[code]
+    return 30
+
+
+def _pick_primary_error(existing: Optional[Exception], candidate: Exception) -> Exception:
+    """仅当新异常优先级严格更高时替换主异常，否则保留首次失败。"""
+    if existing is None:
+        return candidate
+    if _error_priority(candidate) > _error_priority(existing):
+        return candidate
+    return existing
+
+
+def _format_error_cause(exc: Exception) -> str:
+    """格式化异常摘要，用于透传完整失败链路。"""
+    code = getattr(exc, "code", None) or "invalid_response"
+    return f"{code}: {exc}"
+
+
+def _append_error_cause(causes: list[str], exc: Exception) -> None:
+    """记录去重后的异常摘要，保持出现顺序。"""
+    summary = _format_error_cause(exc)
+    if summary not in causes:
+        causes.append(summary)
+
+
 def _translate_with_fallback(
     batch: List[str],
     source_lang: str,
@@ -290,6 +337,7 @@ def _translate_with_fallback(
     total_count: int = 0,
     completed_offset: int = 0,
     last_error: Optional[Exception] = None,
+    causes: Optional[Sequence[str]] = None,
     cancel_check: Optional[Callable[[], None]] = None,
 ) -> List[str]:
     """翻译一个批次，数量不匹配时自动减半拆分重试（对已成功部分做 dedup 去重）。"""
@@ -306,6 +354,9 @@ def _translate_with_fallback(
     idx_to_item = dict(zip(indices, batch))
     sub_batch = [idx_to_item[idx] for idx in missing_indices]
     current_error = last_error
+    error_causes = list(causes or ())
+    if last_error is not None:
+        _append_error_cause(error_causes, last_error)
     try:
         translated = _translate_batch_with_retry(
             sub_batch, source_lang, target_lang, api_key,
@@ -337,7 +388,8 @@ def _translate_with_fallback(
             *_RETRYABLE_ERROR_CODES,
         ):
             raise
-        current_error = exc
+        _append_error_cause(error_causes, exc)
+        current_error = _pick_primary_error(current_error, exc)
 
     if size <= 1:
         if partial:
@@ -352,13 +404,14 @@ def _translate_with_fallback(
         line_num = completed_offset + indices[0] + 1
         if current_error:
             err_msg = str(current_error)
-            err_code = getattr(current_error, "code", "invalid_response")
+            err_code = getattr(current_error, "code", None) or "invalid_response"
         else:
             err_msg = "即使单条也无法获得匹配结果"
             err_code = "invalid_response"
         raise TranslateError(
             f"第 {line_num} 条字幕翻译失败：{err_msg}",
             code=err_code,
+            causes=error_causes,
         ) from current_error
 
     # 减半拆分：递归处理两个子批
@@ -368,13 +421,13 @@ def _translate_with_fallback(
         batch[:half], source_lang, target_lang, api_key,
         engine_config=engine_config, partial=partial, indices=indices[:half],
         on_batch=on_batch, total_count=total_count, completed_offset=completed_offset,
-        last_error=current_error, cancel_check=cancel_check,
+        last_error=current_error, causes=list(error_causes), cancel_check=cancel_check,
     )
     right = _translate_with_fallback(
         batch[half:], source_lang, target_lang, api_key,
         engine_config=engine_config, partial=partial, indices=indices[half:],
         on_batch=on_batch, total_count=total_count, completed_offset=completed_offset,
-        last_error=current_error, cancel_check=cancel_check,
+        last_error=current_error, causes=list(error_causes), cancel_check=cancel_check,
     )
     return left + right
 
