@@ -9,6 +9,7 @@ import { Api } from "./api.js";
 import { LANG_LABEL } from "./constants.js";
 import { resolveTaskWhisperState } from "./task-whisper.js";
 import { collectTaskPluginInstances, createTaskPluginController } from "./task-plugins.js";
+import { PROBE_PREFILL_EVENT } from "./ui-probe.js";
 
 const CFG = window.APP_CONFIG;
 const FALLBACK_LANGUAGES = [
@@ -49,6 +50,28 @@ let taskSubmitSync = () => {};
 
 export function localTranslationLanguagePair() {
   return { sourceLang: "en", targetLang: "zh-CN" };
+}
+
+/**
+ * 将探针识别到的语言码匹配到任务控制台源语言可用选项。
+ */
+export function resolveMatchedSourceLanguage(detectedLanguage, availableCodes = []) {
+  const raw = String(detectedLanguage || "").trim();
+  if (!raw) return null;
+  const byLower = new Map();
+  for (const item of availableCodes || []) {
+    const code = String(item || "").trim();
+    if (!code || code === "auto" || UNSUPPORTED_LANGUAGES.has(code.toLowerCase())) continue;
+    const lower = code.toLowerCase();
+    if (!byLower.has(lower)) byLower.set(lower, code);
+  }
+  const exact = byLower.get(raw.toLowerCase());
+  if (exact) return exact;
+  if (/[-_]/.test(raw)) {
+    const primary = raw.split(/[-_]/)[0].trim().toLowerCase();
+    if (primary && byLower.has(primary)) return byLower.get(primary);
+  }
+  return null;
 }
 
 export function ttsHintForTarget(targetLang, enabled) {
@@ -804,6 +827,45 @@ export function initConsole({ desktop = null } = {}) {
     scheduleProbe();
     return true;
   }
+
+  function applyProbePrefill(detail) {
+    const url = String(detail?.url || "").trim();
+    if (!url || !isValidUrl(url) || detail?.probe?.ok !== true) return false;
+
+    if (currentVideoFile() || selectedFile || urlInput.dataset?.sourceType === "upload") {
+      clearSelectedFile();
+    }
+    clearProbeTimer();
+    probeSeq += 1;
+
+    urlInput.value = url;
+    probeState.url = url;
+    probeState.key = currentProbeKey();
+    qualityController.setAvailableQualities(detail.probe.availableQualities);
+    setProbeState("ok", probeOkMessage(detail.probe), false, detail.probe);
+
+    const sourceSelect = $("#sourceLang");
+    const availableCodes = Array.from(sourceSelect?.options || []).map((item) => item.value);
+    const matchedLang = resolveMatchedSourceLanguage(detail.probe.language, availableCodes);
+    const locked = Boolean(engineLanguageController?.isLocked());
+    if (matchedLang && !locked && sourceSelect) {
+      sourceSelect.value = matchedLang;
+    }
+
+    if (matchedLang && locked && sourceSelect && matchedLang !== sourceSelect.value) {
+      toast("已从探针带入链接；源语言因本地翻译引擎保持锁定", "ph-info");
+    } else if (matchedLang && !locked) {
+      toast(`已从探针带入链接并预选源语言（${languageLabel(matchedLang)}）`, "ph-check-circle");
+    } else {
+      toast("已从探针带入链接", "ph-check-circle");
+    }
+    if (typeof urlInput.focus === "function") urlInput.focus();
+    return true;
+  }
+
+  document.addEventListener?.(PROBE_PREFILL_EVENT, (event) => {
+    applyProbePrefill(event?.detail);
+  });
 
   urlInput.addEventListener("input", scheduleProbe);
   qualitySelect?.addEventListener("change", () => {
