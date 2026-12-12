@@ -103,6 +103,9 @@ export function translate(source, selectedLocale = locale) {
   if (source.endsWith(" · TranslatedSubs")) {
     return `${translate(source.slice(0, -" · TranslatedSubs".length), selectedLocale)} · TranslatedSubs`;
   }
+  if (source.startsWith("• ")) {
+    return `• ${translate(source.slice(2), selectedLocale)}`;
+  }
   const pair = source.split(" → ");
   if (pair.length === 2 && pair.every((name) => LANGUAGE_CODES.has(name))) {
     try {

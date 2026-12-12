@@ -46,6 +46,8 @@ test("dynamic task labels localize without changing task values", () => {
   assert.equal(translate("英语 → 简体中文", "en"), "English → Chinese (China)");
   assert.equal(translate("已选 3 项", "en"), "3 items selected");
   assert.equal(translate("任务 · TranslatedSubs", "en"), "Task · TranslatedSubs");
+  assert.equal(translate("• 字幕编辑 · TranslatedSubs", "en"), "• Subtitle editing · TranslatedSubs");
+  assert.equal(translate("• 任务 · TranslatedSubs", "en"), "• Task · TranslatedSubs");
   assert.equal(translate("开始处理", "zh-CN"), "开始处理");
 });
 

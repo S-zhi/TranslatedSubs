@@ -11,6 +11,7 @@ export const state = {
   modelKind: "llm",
   settingsTab: "engines", // engines | audio | probe | drive | plugins
   previewId: null,
+  editorDirty: false,
   loading: true,
   loadError: null,
   loadErrorStatus: null,
@@ -67,6 +68,12 @@ export function setSettingsTab(tab, options = {}) {
   emit({ type: "settings-tab", settingsTab: tab, history: options.history !== false });
 }
 export function setPreviewId(id) { state.previewId = id; emit({ type: "preview" }); }
+export function setEditorDirty(dirty) {
+  const next = Boolean(dirty);
+  if (state.editorDirty === next) return;
+  state.editorDirty = next;
+  emit({ type: "editor-dirty", dirty: next });
+}
 
 /* ---- 数据动作 ---- */
 export async function loadTasks() {
