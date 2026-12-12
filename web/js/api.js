@@ -1806,9 +1806,13 @@ const MockApi = (() => {
         count: items.reduce((sum, item) => sum + item.count, 0),
       };
     },
-    async reburnSubtitles(id /* , payload */) {
+    async reburnSubtitles(id, payload = {}) {
       await delay(900);
-      return { ok: true, taskId: id, mode: "hard", outputPath: "output_hard.mp4" };
+      const requested = payload?.mode;
+      const fallback = find(id)?.burn === "soft" ? "soft" : "hard";
+      const mode = requested === "hard" || requested === "soft" ? requested : fallback;
+      const outputPath = mode === "soft" ? "output_soft.mp4" : "output_hard.mp4";
+      return { ok: true, taskId: id, mode, outputPath };
     },
     subscribeProgress(id, onUpdate) {
       const t = find(id);
@@ -1833,4 +1837,5 @@ const MockApi = (() => {
   };
 })();
 
+export { MockApi };
 export const Api = USE_MOCK ? MockApi : RealApi;
