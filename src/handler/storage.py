@@ -42,6 +42,7 @@ from src.service.drive_sync import (
     DriveSyncError,
     get_drive_sync_manager,
 )
+from src.service.task_operations import get_task_operation_lock
 from src.store import DOWNGRADE_REASON_USER_CLEANED, ProbeStore, TaskStore, TaskRecord
 
 logger = logging.getLogger(__name__)
@@ -623,7 +624,7 @@ def _execute_cleanup_unlocked(
     store: TaskStore,
     probes: ProbeStore,
 ) -> CleanupResponse:
-    candidates, skipped, artifacts_by_task = _collect_targets(store, body)
+    candidates, skipped, _ = _collect_targets(store, body)
     skipped_storage = [
         _build_task_storage(r, _scan_artifacts(r.id, r), skipped=True) for r in skipped
     ]
@@ -633,68 +634,69 @@ def _execute_cleanup_unlocked(
     partial: List[TaskStorage] = []
 
     for rec in candidates:
-        # 二次校验：状态可能在预览与执行之间发生变化
-        current = store.get(rec.id)
-        if current is None:
-            continue
-        if current.status in _RUNNING_STATUSES:
-            skipped_storage.append(
-                _build_task_storage(current, _scan_artifacts(current.id, current), skipped=True)
-            )
-            continue
-        artifacts = artifacts_by_task[rec.id]
-        d = task_dir(rec.id)
-        if not d.exists():
-            # 目录不存在，统计上记为 0；视为一个空任务被清理
-            if not artifacts:
+        with get_task_operation_lock(rec.id):
+            # 二次校验：持锁重读任务记录，防止与 retry/delete 等生命周期操作交错竞态
+            current = store.get(rec.id)
+            if current is None:
+                continue
+            if current.status in _RUNNING_STATUSES:
+                skipped_storage.append(
+                    _build_task_storage(current, _scan_artifacts(current.id, current), skipped=True)
+                )
+                continue
+            artifacts = _filter_kinds(_scan_artifacts(current.id, current), body.kinds)
+            d = task_dir(rec.id)
+            if not d.exists():
+                # 目录不存在，统计上记为 0；视为一个空任务被清理
+                if not artifacts:
+                    continue
+
+            # kind 为空时默认是整任务清理（删除目录 + 记录）；自动保留策略
+            # 显式设置 preserveTaskRecords，确保只删产物并保留任务记录。
+            full_task_cleanup = not body.kinds and not body.preserveTaskRecords
+            if full_task_cleanup:
+                freed = _dir_size(d)
+                # 联动降级：删除记录前先将 resource_status 设为 MISSING
+                _mark_resource_missing(
+                    store, rec.id, _DELETED_MESSAGE, DOWNGRADE_REASON_USER_CLEANED
+                )
+                # 复用 delete_task 同等的清理动作：删记录 + 删目录
+                store.delete(rec.id)
+                shutil.rmtree(d, ignore_errors=True)
+                release_lock(rec.id)
+                deleted_tasks += 1
+                deleted_bytes += freed
                 continue
 
-        # kind 为空时默认是整任务清理（删除目录 + 记录）；自动保留策略
-        # 显式设置 preserveTaskRecords，确保只删产物并保留任务记录。
-        full_task_cleanup = not body.kinds and not body.preserveTaskRecords
-        if full_task_cleanup:
-            freed = _dir_size(d)
-            # 联动降级：删除记录前先将 resource_status 设为 MISSING
-            _mark_resource_missing(
-                store, rec.id, _DELETED_MESSAGE, DOWNGRADE_REASON_USER_CLEANED
-            )
-            # 复用 delete_task 同等的清理动作：删记录 + 删目录
-            store.delete(rec.id)
-            shutil.rmtree(d, ignore_errors=True)
-            release_lock(rec.id)
-            deleted_tasks += 1
-            deleted_bytes += freed
-            continue
-
-        # 部分清理：按文件删除指定类别
-        removed: List[StorageArtifact] = []
-        for a in artifacts:
-            fp = d / a.name
-            try:
-                if fp.exists() and fp.is_file():
-                    fp.unlink()
-                    removed.append(a)
-            except OSError as e:
-                logger.warning("删除产物失败 %s: %s", fp, e)
-        if removed:
-            # 单任务联动降级检测：如果有文件被删除，触发 scan_missing_terminal
-            scan_missing_terminal(
-                store,
-                task_id=rec.id,
-                downgrade_reason=DOWNGRADE_REASON_USER_CLEANED,
-            )
-            # 产物全部清理后移除空目录；任务记录仍保留在数据库中。
-            try:
-                if d.exists() and not any(d.iterdir()):
-                    d.rmdir()
-            except OSError as e:
-                logger.debug("清理空任务目录失败 %s: %s", d, e)
-            # 任务保留在 DB，仅记录 partial（剩余的产物可能已被清空），使用更新后的记录
-            updated = store.get(rec.id) or current
-            remaining = _scan_artifacts(rec.id, updated)
-            partial.append(_build_task_storage(updated, remaining))
-            deleted_bytes += sum(a.size for a in removed)
-            release_lock(rec.id)
+            # 部分清理：按文件删除指定类别
+            removed: List[StorageArtifact] = []
+            for a in artifacts:
+                fp = d / a.name
+                try:
+                    if fp.exists() and fp.is_file():
+                        fp.unlink()
+                        removed.append(a)
+                except OSError as e:
+                    logger.warning("删除产物失败 %s: %s", fp, e)
+            if removed:
+                # 单任务联动降级检测：如果有文件被删除，触发 scan_missing_terminal
+                scan_missing_terminal(
+                    store,
+                    task_id=rec.id,
+                    downgrade_reason=DOWNGRADE_REASON_USER_CLEANED,
+                )
+                # 产物全部清理后移除空目录；任务记录仍保留在数据库中。
+                try:
+                    if d.exists() and not any(d.iterdir()):
+                        d.rmdir()
+                except OSError as e:
+                    logger.debug("清理空任务目录失败 %s: %s", d, e)
+                # 任务保留在 DB，仅记录 partial（剩余的产物可能已被清空），使用更新后的记录
+                updated = store.get(rec.id) or current
+                remaining = _scan_artifacts(rec.id, updated)
+                partial.append(_build_task_storage(updated, remaining))
+                deleted_bytes += sum(a.size for a in removed)
+                release_lock(rec.id)
 
     deleted_probes = 0
     if body.cleanupProbeRecordsOlderThanDays is not None:

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 
 import pytest
@@ -27,6 +28,8 @@ from src.handler import tasks as tasks_routes
 from src.handler.app import app
 from src.handler.deps import get_probe_store, get_store
 from src.service import asset_resolver as asset_resolver_mod
+from src.service.task import task_lifecycle
+from src.service.task_operations import get_task_operation_lock
 from src.store import (
     ProbeStore,
     RESOURCE_STATUS_AVAILABLE,
@@ -840,3 +843,130 @@ def test_scan_missing_terminal_dubbed_only_keeps_primary_video_available(client)
     assert dl_resp.status_code == 409
     assert dl_resp.json()["detail"] == "配音视频已清理或不可用"
     assert client._store.get(tid).resource_status == RESOURCE_STATUS_AVAILABLE
+
+
+def _run_cleanup_while_operation_lock_held(
+    client,
+    monkeypatch,
+    tid: str,
+    cleanup_req: storage_routes.CleanupPreviewRequest,
+    on_lock_held,
+):
+    """持有任务操作锁期间启动清理，确认清理阻塞后再执行并发操作并释放锁。"""
+    real_get_lock = get_task_operation_lock
+    cleanup_waiting = threading.Event()
+    cleanup_done = threading.Event()
+    result_box: dict[str, object] = {}
+
+    def instrumented_get_lock(task_id: str):
+        if task_id == tid:
+            cleanup_waiting.set()
+        return real_get_lock(task_id)
+
+    monkeypatch.setattr(storage_routes, "get_task_operation_lock", instrumented_get_lock)
+
+    def run_cleanup():
+        try:
+            result_box["res"] = storage_routes.execute_cleanup(
+                cleanup_req,
+                client._store,
+                client._probe_store,
+            )
+        except BaseException as exc:
+            result_box["exc"] = exc
+        finally:
+            cleanup_done.set()
+
+    op_lock = real_get_lock(tid)
+    worker = threading.Thread(target=run_cleanup)
+    with op_lock:
+        worker.start()
+        assert cleanup_waiting.wait(timeout=5.0)
+        assert not cleanup_done.is_set()
+        on_lock_held()
+        assert not cleanup_done.is_set()
+
+    worker.join(timeout=5.0)
+    assert cleanup_done.is_set()
+    assert "exc" not in result_box
+    return result_box["res"]
+
+
+def test_cleanup_waits_for_task_operation_lock_and_skips_retried_task(client, monkeypatch):
+    """清理在获取任务操作锁后应重读状态；若并发 retry 已将任务置为运行中，必须保留任务及产物。"""
+    store = client._store
+    tid = _seed_task(client, store, title="retry-race", status="FAILED", progress=40)
+    source_file = client._tmp / tid / f"{SOURCE_VIDEO_STEM}.mp4"
+    assert source_file.is_file()
+
+    res = _run_cleanup_while_operation_lock_held(
+        client,
+        monkeypatch,
+        tid,
+        storage_routes.CleanupPreviewRequest(taskIds=[tid]),
+        lambda: task_lifecycle.retry_task(
+            store=store,
+            task_id=tid,
+            enqueue_pipeline=lambda _tid: None,
+            to_out=tasks_routes.to_out,
+        ),
+    )
+
+    assert res.deletedTasks == 0
+    assert tid in {item.taskId for item in res.skippedTasks}
+    rec = store.get(tid)
+    assert rec is not None
+    assert rec.status == "PENDING"
+    assert source_file.is_file()
+
+
+def test_partial_cleanup_waits_for_lock_and_preserves_retried_artifacts(client, monkeypatch):
+    """部分清理（含保留策略模式）遇到并发 retry 时同样必须等待持锁并跳过已重入队任务。"""
+    store = client._store
+    tid = _seed_task(client, store, title="partial-retry-race", status="CANCELLED", progress=60)
+    source_file = client._tmp / tid / f"{SOURCE_VIDEO_STEM}.mp4"
+
+    res = _run_cleanup_while_operation_lock_held(
+        client,
+        monkeypatch,
+        tid,
+        storage_routes.CleanupPreviewRequest(taskIds=[tid], preserveTaskRecords=True),
+        lambda: task_lifecycle.retry_task(
+            store=store,
+            task_id=tid,
+            enqueue_pipeline=lambda _tid: None,
+            to_out=tasks_routes.to_out,
+        ),
+    )
+
+    assert res.deletedTasks == 0
+    assert res.deletedBytes == 0
+    assert res.partial == []
+    assert tid in {item.taskId for item in res.skippedTasks}
+    assert store.get(tid).status == "PENDING"
+    assert source_file.is_file()
+
+
+def test_cleanup_waits_for_concurrent_delete_task_and_handles_missing_record(client, monkeypatch):
+    """清理等待并发 delete_task 释放锁后，重读发现记录已删除应安全跳过且不报错。"""
+    store = client._store
+    tid = _seed_task(client, store, title="delete-race", status="SUCCESS", progress=100)
+
+    res = _run_cleanup_while_operation_lock_held(
+        client,
+        monkeypatch,
+        tid,
+        storage_routes.CleanupPreviewRequest(taskIds=[tid]),
+        lambda: task_lifecycle.delete_task(
+            store=store,
+            task_id=tid,
+            task_dir=lambda task_id: client._tmp / task_id,
+            cleanup_partial_artifacts=tasks_routes._cleanup_partial_artifacts,
+            release_lock=tasks_routes.release_lock,
+        ),
+    )
+
+    assert res.deletedTasks == 0
+    assert res.deletedBytes == 0
+    assert res.skippedTasks == []
+    assert store.get(tid) is None
