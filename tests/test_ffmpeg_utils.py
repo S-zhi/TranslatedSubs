@@ -155,3 +155,65 @@ def test_burn_subtitles_large_stderr_does_not_deadlock(tmp_path, monkeypatch):
 
     with pytest.raises(BurnError, match="退出码"):
         burn_subtitles(video, srt, "task1", mode="soft")
+
+
+def test_has_encoder_caches_by_binary_identity_and_parses_ffmpeg_encoders(monkeypatch):
+    ffmpeg_utils._encoders_cache.clear()
+    mtime = [1]
+    calls = []
+
+    class Stat:
+        st_dev = 1
+        st_size = 1
+
+        def __init__(self, path):
+            self.st_ino = hash(path)
+
+        @property
+        def st_mtime_ns(self):
+            return mtime[0]
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd[0])
+        if cmd[0] == "mac-ffmpeg":
+            stdout = (
+                "Encoders:\n ------\n"
+                " V....D libx264              libx264 H.264\n"
+                " V....D h264_videotoolbox    VideoToolbox H.264 Encoder\n"
+            )
+        else:
+            stdout = (
+                "Encoders:\n ------\n"
+                " V....D libx264              libx264 H.264\n"
+                " V....D h264_nvenc           NVIDIA NVENC H.264 encoder\n"
+            )
+        return subprocess.CompletedProcess(cmd, 0, stdout, "")
+
+    monkeypatch.setattr(ffmpeg_utils.shutil, "which", lambda binary: f"/bin/{binary}")
+    monkeypatch.setattr(ffmpeg_utils.Path, "is_file", lambda self: False)
+    monkeypatch.setattr(ffmpeg_utils.Path, "stat", lambda self: Stat(str(self)))
+    monkeypatch.setattr(ffmpeg_utils.subprocess, "run", fake_run)
+
+    assert ffmpeg_utils.has_encoder("mac-ffmpeg", "h264_videotoolbox") is True
+    assert ffmpeg_utils.has_encoder("mac-ffmpeg", "h264_nvenc") is False
+    assert ffmpeg_utils.has_encoder("linux-ffmpeg", "h264_nvenc") is True
+    assert calls == ["mac-ffmpeg", "linux-ffmpeg"]
+
+    mtime[0] = 2
+    assert ffmpeg_utils.has_encoder("mac-ffmpeg", "libx264") is True
+    assert calls == ["mac-ffmpeg", "linux-ffmpeg", "mac-ffmpeg"]
+
+
+def test_has_encoder_caches_missing_binary(monkeypatch):
+    ffmpeg_utils._encoders_cache.clear()
+    calls = []
+    monkeypatch.setattr(ffmpeg_utils.shutil, "which", lambda _: None)
+    monkeypatch.setattr(
+        ffmpeg_utils.subprocess,
+        "run",
+        lambda *args, **kwargs: calls.append(args) or (_ for _ in ()).throw(FileNotFoundError),
+    )
+
+    assert ffmpeg_utils.has_encoder("missing-ffmpeg", "h264_videotoolbox") is False
+    assert ffmpeg_utils.has_encoder("missing-ffmpeg", "libx264") is False
+    assert len(calls) == 1

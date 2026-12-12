@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import subprocess
 import threading
@@ -38,6 +39,8 @@ def probe_duration(path: Path | str, ffprobe_bin: str = "ffprobe") -> Optional[f
 
 
 _subtitles_filter_cache: dict[tuple[object, ...], bool] = {}
+_encoders_cache: dict[tuple[object, ...], frozenset[str]] = {}
+_ENCODER_LINE_RE = re.compile(r"^\s*[VAS][.A-Z]{5}\s+(\S+)")
 
 
 def _ffmpeg_cache_key(ffmpeg_bin: str) -> tuple[object, ...]:
@@ -84,6 +87,37 @@ def has_subtitles_filter(ffmpeg_bin: str = "ffmpeg") -> bool:
         result = False
     _subtitles_filter_cache[cache_key] = result
     return result
+
+
+def list_encoders(ffmpeg_bin: str = "ffmpeg") -> frozenset[str]:
+    """List encoders supported by ffmpeg, caching per binary identity."""
+    cache_key = _ffmpeg_cache_key(ffmpeg_bin)
+    if cache_key in _encoders_cache:
+        return _encoders_cache[cache_key]
+    encoders: set[str] = set()
+    try:
+        out = subprocess.run(
+            [ffmpeg_bin, "-hide_banner", "-encoders"],
+            capture_output=True, text=True, timeout=15,
+        )
+        if out.returncode == 0:
+            for line in (out.stdout or "").splitlines():
+                match = _ENCODER_LINE_RE.match(line)
+                if match:
+                    encoders.add(match.group(1))
+    except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
+        encoders = set()
+    result = frozenset(encoders)
+    _encoders_cache[cache_key] = result
+    return result
+
+
+def has_encoder(ffmpeg_bin: str = "ffmpeg", encoder_name: str = "") -> bool:
+    """Check whether ffmpeg advertises a given encoder, cached by binary identity."""
+    name = str(encoder_name or "").strip()
+    if not name:
+        return False
+    return name in list_encoders(ffmpeg_bin)
 
 
 def run_ffmpeg(

@@ -92,6 +92,7 @@ _ALIAS_MAP = {
     "max_video_minutes": "_max_video_minutes",
     "ffmpeg_bin": "_ffmpeg_bin",
     "ffprobe_bin": "_ffprobe_bin",
+    "burn_encoder": "_burn_encoder",
     "audio_sample_rate": "_audio_sample_rate",
     "audio_channels": "_audio_channels",
     "vocal_separation_enabled": "_vocal_separation_enabled",
@@ -149,6 +150,7 @@ class Settings:
     _max_video_minutes: Any = field(default=_UNSET, repr=False)
     _ffmpeg_bin: Any = field(default=_UNSET, repr=False)
     _ffprobe_bin: Any = field(default=_UNSET, repr=False)
+    _burn_encoder: Any = field(default=_UNSET, repr=False)
     _audio_sample_rate: Any = field(default=_UNSET, repr=False)
     _audio_channels: Any = field(default=_UNSET, repr=False)
     _vocal_separation_enabled: Any = field(default=_UNSET, repr=False)
@@ -201,6 +203,7 @@ class Settings:
         _max_video_minutes: Any = _UNSET,
         _ffmpeg_bin: Any = _UNSET,
         _ffprobe_bin: Any = _UNSET,
+        _burn_encoder: Any = _UNSET,
         _audio_sample_rate: Any = _UNSET,
         _audio_channels: Any = _UNSET,
         _vocal_separation_enabled: Any = _UNSET,
@@ -253,6 +256,7 @@ class Settings:
             "_max_video_minutes": _max_video_minutes,
             "_ffmpeg_bin": _ffmpeg_bin,
             "_ffprobe_bin": _ffprobe_bin,
+            "_burn_encoder": _burn_encoder,
             "_audio_sample_rate": _audio_sample_rate,
             "_audio_channels": _audio_channels,
             "_vocal_separation_enabled": _vocal_separation_enabled,

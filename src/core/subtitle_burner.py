@@ -16,12 +16,13 @@ from __future__ import annotations
 
 import logging
 import shutil
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
 from src.config import settings, ensure_task_dir, output_video_filename
-from src.core.ffmpeg_utils import has_subtitles_filter, probe_duration, run_ffmpeg
+from src.core.ffmpeg_utils import has_encoder, has_subtitles_filter, probe_duration, run_ffmpeg
 from src.service.asset_resolver import AssetResolver, ResourceState
 
 logger = logging.getLogger(__name__)
@@ -48,7 +49,48 @@ class BurnResult:
 ProgressHook = Callable[[BurnProgress], None]
 
 
-def _hard_cmd(video: Path, srt: Path, out: Path) -> list[str]:
+def platform_hardware_burn_candidates(platform: Optional[str] = None) -> tuple[str, ...]:
+    """Return preferred H.264 hardware encoders for the current OS."""
+    plat = platform or sys.platform
+    if plat == "darwin":
+        return ("h264_videotoolbox",)
+    return ("h264_nvenc",)
+
+
+def detect_hardware_burn_encoders(
+    ffmpeg_bin: str = "ffmpeg",
+    *,
+    platform: Optional[str] = None,
+) -> list[str]:
+    """Return supported hardware encoders available in the given ffmpeg binary."""
+    return [
+        candidate
+        for candidate in platform_hardware_burn_candidates(platform)
+        if has_encoder(ffmpeg_bin, candidate)
+    ]
+
+
+def resolve_burn_encoder(
+    ffmpeg_bin: str = "ffmpeg",
+    configured: Optional[str] = None,
+    *,
+    platform: Optional[str] = None,
+) -> str:
+    """Resolve the video encoder for hard subtitle burning."""
+    policy = str(
+        configured if configured is not None else getattr(settings, "burn_encoder", "auto") or "auto"
+    ).strip()
+    if not policy or policy.lower() == "auto":
+        for candidate in platform_hardware_burn_candidates(platform):
+            if has_encoder(ffmpeg_bin, candidate):
+                return candidate
+        return "libx264"
+    if policy.lower() == "cpu":
+        return "libx264"
+    return policy
+
+
+def _hard_cmd(video: Path, srt: Path, out: Path, *, encoder: str = "libx264") -> list[str]:
     # subtitles 滤镜对路径里的 : ' \ 等极其敏感，转义很脆弱。
     # 改为：把 SRT 拷贝到任务目录下的 safe 临时文件名 tmp_burn.srt，
     # ffmpeg 以 out_dir 为 cwd，滤镜只引用 basename（纯 ASCII 无特殊字符/空格/中文），
@@ -57,6 +99,7 @@ def _hard_cmd(video: Path, srt: Path, out: Path) -> list[str]:
         settings.ffmpeg_bin, "-y",
         "-i", str(video.resolve()),
         "-vf", f"subtitles={srt.name}",
+        "-c:v", encoder,
         "-c:a", "copy",           # 音频直接复制，只重编码视频
         "-progress", "pipe:1",
         "-nostats",
@@ -137,6 +180,7 @@ def burn_subtitles(
 
     tmp_burn_path = out_dir / "tmp_burn.srt"
     cwd: Optional[str] = None
+    selected_encoder = "libx264"
     if mode == "hard":
         if tmp_burn_path.is_symlink():
             raise BurnError("临时字幕路径不能是符号链接")
@@ -147,7 +191,8 @@ def burn_subtitles(
                 "或改用软字幕模式（mode='soft'）。"
             )
         shutil.copy2(srt_path, tmp_burn_path)
-        cmd = _hard_cmd(video_path, tmp_burn_path, out_path)
+        selected_encoder = resolve_burn_encoder(settings.ffmpeg_bin)
+        cmd = _hard_cmd(video_path, tmp_burn_path, out_path, encoder=selected_encoder)
         cwd = str(out_dir.resolve())  # 让滤镜引用 safe basename tmp_burn.srt
     elif mode == "soft":
         cmd = _soft_cmd(video_path, srt_path, out_path)
@@ -164,15 +209,41 @@ def burn_subtitles(
             total_seconds=total,
         ))
 
-    logger.info("开始烧录字幕: task=%s mode=%s", task_id, mode)
+    logger.info("开始烧录字幕: task=%s mode=%s encoder=%s", task_id, mode, selected_encoder if mode == "hard" else "copy")
     try:
-        run_ffmpeg(
-            cmd, _tick,
-            error_cls=BurnError,
-            not_found_msg=f"找不到 ffmpeg（{settings.ffmpeg_bin}）。请在业务设置/API 配置 FFmpeg 可执行文件，或安装 ffmpeg。",
-            cwd=cwd,
-            task_id=task_id,
-        )
+        try:
+            run_ffmpeg(
+                cmd, _tick,
+                error_cls=BurnError,
+                not_found_msg=f"找不到 ffmpeg（{settings.ffmpeg_bin}）。请在业务设置/API 配置 FFmpeg 可执行文件，或安装 ffmpeg。",
+                cwd=cwd,
+                task_id=task_id,
+            )
+        except BurnError as exc:
+            if (
+                mode == "hard"
+                and selected_encoder != "libx264"
+                and not isinstance(exc.__cause__, FileNotFoundError)
+            ):
+                logger.warning(
+                    "硬字幕编码器 %s 执行失败，回退到 libx264 重试: task=%s error=%s",
+                    selected_encoder, task_id, exc,
+                )
+                if out_path.exists():
+                    try:
+                        out_path.unlink()
+                    except OSError:
+                        pass
+                fallback_cmd = _hard_cmd(video_path, tmp_burn_path, out_path, encoder="libx264")
+                run_ffmpeg(
+                    fallback_cmd, _tick,
+                    error_cls=BurnError,
+                    not_found_msg=f"找不到 ffmpeg（{settings.ffmpeg_bin}）。请在业务设置/API 配置 FFmpeg 可执行文件，或安装 ffmpeg。",
+                    cwd=cwd,
+                    task_id=task_id,
+                )
+            else:
+                raise
     finally:
         if tmp_burn_path.exists():
             try:

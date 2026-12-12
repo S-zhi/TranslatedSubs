@@ -300,3 +300,36 @@ def test_local_whisper_cpu_threads_optional_passthrough_and_validation(tmp_path,
         assert exc_info.value.code == "invalid_input"
         assert "cpu_threads" in exc_info.value.message
         bad_session.close()
+
+
+def test_local_whisper_device_and_compute_type_passthrough_and_validation(tmp_path, monkeypatch):
+    task_dir = tmp_path / "task"
+    task_dir.mkdir()
+    audio = task_dir / "audio.wav"
+    audio.write_bytes(b"audio")
+    captured = {}
+
+    def fake_transcribe(audio_path, task_id, **kwargs):
+        captured.update(kwargs)
+        output = task_dir / "original.srt"
+        output.write_text("1\n00:00:00,000 --> 00:00:01,000\nhello\n", encoding="utf-8")
+        return transcriber.TranscribeResult(output, "en", 0.99, 1, 1.0)
+
+    monkeypatch.setattr(transcriber_whisper.transcriber, "transcribe", fake_transcribe)
+    context = FakeContext(task_id="task", task_dir=task_dir, purpose="transcribe")
+
+    for device, compute_type in (("auto", "int8"), ("cuda", "float16"), ("mps", "float32")):
+        session = transcriber_whisper.factory.create_session(
+            _config(device=device, compute_type=compute_type), context
+        )
+        session.run(_request(task_dir, audio))
+        assert captured["service"].device == device
+        assert captured["service"].compute_type == compute_type
+        session.close()
+
+    for bad_override in ({"device": "tpu"}, {"device": 123}, {"compute_type": "bf16"}, {"compute_type": None}):
+        bad_session = transcriber_whisper.factory.create_session(_config(**bad_override), context)
+        with pytest.raises(PluginError) as exc_info:
+            bad_session.run(_request(task_dir, audio))
+        assert exc_info.value.code == "invalid_input"
+        bad_session.close()

@@ -439,3 +439,25 @@ def test_transcribe_cpu_threads_optional_validation_and_ensure_plan():
     )
     plan = parse_plugin_plan(updated.plugin_plan_json)
     assert plan["slots"]["transcribe"]["config"]["cpu_threads"] == 6
+
+
+def test_plugin_plan_and_schema_support_whisper_device_and_burn_encoder():
+    from src.config.schema import BUSINESS_DEFAULTS, validate_business_value
+
+    assert BUSINESS_DEFAULTS["burn_encoder"] == "auto"
+    validate_business_value("burn_encoder", "h264_videotoolbox")
+    validate_business_value("local_whisper_device", "auto")
+    validate_business_value("local_whisper_compute_type", "float16")
+    with pytest.raises(ValueError, match="burn_encoder"):
+        validate_business_value("burn_encoder", "h264;rm -rf")
+    with pytest.raises(ValueError, match="local_whisper_device"):
+        validate_business_value("local_whisper_device", "tpu")
+
+    plan = _resolve(
+        settings=_settings(
+            local_whisper_device="cuda",
+            local_whisper_compute_type="float16",
+        )
+    )
+    assert plan["slots"]["transcribe"]["config"]["device"] == "cuda"
+    assert plan["slots"]["transcribe"]["config"]["compute_type"] == "float16"

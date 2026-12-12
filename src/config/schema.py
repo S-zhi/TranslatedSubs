@@ -1,6 +1,7 @@
 """Shared configuration document defaults and validation schema."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 DEFAULT_LANG_NAMES: dict[str, str] = {
@@ -68,6 +69,7 @@ BUSINESS_DEFAULTS: dict[str, Any] = {
     "max_video_minutes": 180,
     "ffmpeg_bin": "ffmpeg",
     "ffprobe_bin": "ffprobe",
+    "burn_encoder": "auto",
     "audio_sample_rate": 16000,
     "audio_channels": 1,
     "vocal_separation_enabled": False,
@@ -122,7 +124,11 @@ BUSINESS_ENUMS = {
     "vocal_separation_backend": {"demucs"},
     "vocal_separation_model": {"htdemucs", "mdx_q"},
     "transcriber_backend": {"local_whisper", "http"},
+    "local_whisper_device": {"auto", "cpu", "cuda", "mps"},
+    "local_whisper_compute_type": {"int8", "float16", "float32"},
 }
+
+_ENCODER_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 DISABLED_TARGET_LANGUAGES = frozenset({"bn", "ur"})
 QUALITY_FORMATS = {
@@ -190,6 +196,8 @@ def validate_business_value(key: str, value: Any, *, allow_reset: bool = False) 
         raise ValueError("audio_channels must be 1 or 2")
     if key == "retention_days" and value < 0:
         raise ValueError("retention_days must be nonnegative or null")
+    if key == "burn_encoder" and not _ENCODER_NAME_RE.fullmatch(value):
+        raise ValueError("unsupported value for business setting: burn_encoder")
     allowed = BUSINESS_ENUMS.get(key)
     if allowed is not None and value not in allowed:
         raise ValueError(f"unsupported value for business setting: {key}")

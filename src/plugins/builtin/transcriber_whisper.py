@@ -31,6 +31,8 @@ _OPTIONAL_CONFIG_KEYS = frozenset({"word_timestamps", "cpu_threads"})
 _ALLOWED_CONFIG_KEYS = _REQUIRED_CONFIG_KEYS | _OPTIONAL_CONFIG_KEYS
 _LOCAL_BACKENDS = {"local", "local_whisper", "whisper", "faster_whisper"}
 _HTTP_BACKENDS = {"http", "custom", "custom_http"}
+_SUPPORTED_DEVICES = frozenset({"auto", "cpu", "cuda", "mps"})
+_SUPPORTED_COMPUTE_TYPES = frozenset({"int8", "float16", "float32"})
 
 
 def _canonical_backend(value: str) -> str | None:
@@ -211,10 +213,12 @@ class WhisperSession(BuiltinSessionBase):
         else:
             if service_url is not None or credential_ref is not None:
                 raise ValueError("local transcription must not declare HTTP configuration")
-            if self._config["device"] != "cpu":
-                raise ValueError("local transcription device must be cpu")
-            if self._config["compute_type"] != "int8":
-                raise ValueError("local transcription compute type must be int8")
+            device = self._config["device"]
+            if not isinstance(device, str) or device not in _SUPPORTED_DEVICES:
+                raise ValueError("local transcription device is unsupported")
+            compute_type = self._config["compute_type"]
+            if not isinstance(compute_type, str) or compute_type not in _SUPPORTED_COMPUTE_TYPES:
+                raise ValueError("local transcription compute type is unsupported")
             if self._config["download_root"] is not None:
                 raise ValueError("local transcription download root is unsupported")
 
@@ -261,8 +265,8 @@ class WhisperSession(BuiltinSessionBase):
             )
         return transcriber.LocalWhisperTranscriber(
             model_name=self._config["model"],
-            device="cpu",
-            compute_type="int8",
+            device=self._config["device"],
+            compute_type=self._config["compute_type"],
             download_root=None,
             beam_size=self._config["beam_size"],
             word_timestamps=bool(self._config.get("word_timestamps", False)),

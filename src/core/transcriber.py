@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import math
 import re
+import sys
 import threading
 import wave
 from dataclasses import dataclass
@@ -225,6 +226,109 @@ class HttpTranscriber:
         )
 
 
+_SUPPORTED_WHISPER_DEVICES = frozenset({"auto", "cpu", "cuda", "mps"})
+_SUPPORTED_WHISPER_COMPUTE_TYPES = frozenset({"int8", "float16", "float32"})
+
+
+def _probe_torch_accelerators(*, allow_import: bool = True) -> tuple[bool, bool]:
+    """Safely probe torch CUDA and MPS availability without failing when torch is absent."""
+    torch_mod = sys.modules.get("torch")
+    if torch_mod is None:
+        if "torch" in sys.modules or not allow_import:
+            return False, False
+        try:
+            import torch as torch_mod  # type: ignore[import-not-found]
+        except Exception:
+            return False, False
+    cuda_ok = False
+    mps_ok = False
+    try:
+        cuda = getattr(torch_mod, "cuda", None)
+        if cuda is not None and callable(getattr(cuda, "is_available", None)):
+            cuda_ok = bool(cuda.is_available())
+    except Exception:
+        cuda_ok = False
+    try:
+        backends = getattr(torch_mod, "backends", None)
+        mps = getattr(backends, "mps", None) if backends is not None else None
+        if mps is not None and callable(getattr(mps, "is_available", None)):
+            mps_ok = bool(mps.is_available())
+    except Exception:
+        mps_ok = False
+    return cuda_ok, mps_ok
+
+
+def _probe_ctranslate2_cuda() -> bool:
+    """Safely check whether CTranslate2 reports at least one CUDA device."""
+    try:
+        import ctranslate2  # type: ignore[import-not-found]
+        getter = getattr(ctranslate2, "get_cuda_device_count", None)
+        return bool(callable(getter) and int(getter()) > 0)
+    except Exception:
+        return False
+
+
+def detect_available_whisper_devices(*, allow_torch_import: bool = False) -> list[str]:
+    """Return available Whisper inference devices in priority order."""
+    devices = ["cpu"]
+    cuda_ok, mps_ok = _probe_torch_accelerators(allow_import=allow_torch_import)
+    if not cuda_ok:
+        cuda_ok = _probe_ctranslate2_cuda()
+    if cuda_ok:
+        devices.append("cuda")
+    if mps_ok:
+        devices.append("mps")
+    return devices
+
+
+def resolve_whisper_device(
+    device: Optional[str],
+    *,
+    is_hf: bool = False,
+    allow_torch_import: bool = True,
+) -> str:
+    """Resolve configured Whisper device ('auto', 'cpu', 'cuda', 'mps') with safe fallback."""
+    normalized = str(device or "cpu").strip().lower()
+    if normalized == "auto":
+        cuda_ok, mps_ok = _probe_torch_accelerators(allow_import=allow_torch_import)
+        if not cuda_ok:
+            cuda_ok = _probe_ctranslate2_cuda()
+        if cuda_ok:
+            return "cuda"
+        if is_hf and mps_ok:
+            return "mps"
+        return "cpu"
+    if normalized == "cpu":
+        return "cpu"
+    if normalized == "cuda":
+        return "cuda"
+    if normalized == "mps":
+        if is_hf:
+            return "mps"
+        logger.warning("faster-whisper (CTranslate2) 不支持 mps 设备，自动回退到 cpu")
+        return "cpu"
+    logger.warning("未知的 Whisper 推理设备 %r，自动回退到 cpu", device)
+    return "cpu"
+
+
+def resolve_whisper_compute_type(
+    compute_type: Optional[str],
+    *,
+    device: str,
+    requested_device: Optional[str] = None,
+) -> str:
+    """Resolve compute_type for the effective device, falling back to int8 when invalid."""
+    normalized = str(compute_type or "int8").strip().lower()
+    if normalized not in _SUPPORTED_WHISPER_COMPUTE_TYPES:
+        logger.warning("未知的 Whisper 精度类型 %r，自动回退到 int8", compute_type)
+        return "int8"
+    req_dev = str(requested_device or device).strip().lower()
+    if device == "cpu" and normalized == "float16" and req_dev != "cpu":
+        logger.warning("设备 %r 回退到 cpu，精度类型由 float16 同步回退到 int8", requested_device)
+        return "int8"
+    return normalized
+
+
 class LocalWhisperTranscriber:
     """使用受管目录中的 CTranslate2 或 Hugging Face Whisper 模型。"""
 
@@ -256,6 +360,31 @@ class LocalWhisperTranscriber:
         self._loaded_model_identity: Optional[tuple[int, int]] = None
         self._model_lock = threading.Lock()
 
+    def _load_model_engine(self, model_ref: str, *, is_hf: bool, device: str, compute_type: str):
+        if is_hf:
+            from transformers import WhisperForConditionalGeneration, WhisperProcessor, pipeline
+
+            processor = WhisperProcessor.from_pretrained(model_ref, local_files_only=True, trust_remote_code=False)
+            model = WhisperForConditionalGeneration.from_pretrained(
+                model_ref, local_files_only=True, trust_remote_code=False,
+            )
+            return pipeline(
+                "automatic-speech-recognition",
+                model=model,
+                tokenizer=processor.tokenizer,
+                feature_extractor=processor.feature_extractor,
+                device=device,
+            )
+        from faster_whisper import WhisperModel
+
+        return WhisperModel(
+            model_ref,
+            device=device,
+            compute_type=compute_type,
+            cpu_threads=self.cpu_threads,
+            local_files_only=True,
+        )
+
     def _get_model(self, model_name: Optional[str] = None):
         selected_model = model_name or self.model_name
         with self._model_lock:
@@ -266,34 +395,53 @@ class LocalWhisperTranscriber:
             except Exception as exc:
                 raise TranscribeError(str(exc), code="model_not_ready") from exc
             if self._model is None or self._loaded_model_name != selected_model or self._loaded_model_identity != identity:
+                is_hf = model_manager.is_hf(selected_model)
+                resolved_device = resolve_whisper_device(self.device, is_hf=is_hf)
+                resolved_compute_type = resolve_whisper_compute_type(
+                    self.compute_type,
+                    device=resolved_device,
+                    requested_device=self.device,
+                )
                 try:
-                    if model_manager.is_hf(selected_model):
-                        from transformers import WhisperForConditionalGeneration, WhisperProcessor, pipeline
-
-                        processor = WhisperProcessor.from_pretrained(model_ref, local_files_only=True, trust_remote_code=False)
-                        model = WhisperForConditionalGeneration.from_pretrained(
-                            model_ref, local_files_only=True, trust_remote_code=False,
-                        )
-                        self._model = pipeline(
-                            "automatic-speech-recognition", model=model,
-                            tokenizer=processor.tokenizer,
-                            feature_extractor=processor.feature_extractor,
-                            device="cpu",
-                        )
-                    else:
-                        from faster_whisper import WhisperModel
-                        self._model = WhisperModel(
-                            model_ref, device="cpu", compute_type="int8",
-                            cpu_threads=self.cpu_threads,
-                            local_files_only=True,
-                        )
+                    self._model = self._load_model_engine(
+                        model_ref,
+                        is_hf=is_hf,
+                        device=resolved_device,
+                        compute_type=resolved_compute_type,
+                    )
                 except ImportError as exc:
                     raise TranscribeError("本地模型推理依赖未安装", code="missing_dependency") from exc
                 except Exception as exc:
-                    raise TranscribeError(
-                        f"本地 Whisper 模型加载失败: {exc}",
-                        code="model_error",
-                    ) from exc
+                    fallback_needed = (
+                        resolved_device != "cpu"
+                        if is_hf
+                        else (resolved_device, resolved_compute_type) != ("cpu", "int8")
+                    )
+                    if not fallback_needed:
+                        raise TranscribeError(
+                            f"本地 Whisper 模型加载失败: {exc}",
+                            code="model_error",
+                        ) from exc
+                    logger.warning(
+                        "本地 Whisper 使用 device=%s, compute_type=%s 加载失败，自动回退到 cpu/int8: %s",
+                        resolved_device,
+                        resolved_compute_type,
+                        exc,
+                    )
+                    try:
+                        self._model = self._load_model_engine(
+                            model_ref,
+                            is_hf=is_hf,
+                            device="cpu",
+                            compute_type="int8",
+                        )
+                    except ImportError as fallback_exc:
+                        raise TranscribeError("本地模型推理依赖未安装", code="missing_dependency") from fallback_exc
+                    except Exception as fallback_exc:
+                        raise TranscribeError(
+                            f"本地 Whisper 模型加载失败: {fallback_exc}",
+                            code="model_error",
+                        ) from fallback_exc
                 self._loaded_model_name = selected_model
                 self._loaded_model_identity = identity
             return self._model
