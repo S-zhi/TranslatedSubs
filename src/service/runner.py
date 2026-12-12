@@ -853,14 +853,14 @@ def _run(task_id: str) -> None:
             if is_cancelled_signal(task_id) or current is None or current.status in {"CANCELLED", "SUCCESS", "FAILED"}:
                 return
             status_changed = ev.status != last_state["status"]
-            progress_decade_changed = (ev.progress // 10) != (last_state["progress"] // 10)
+            progress_step_changed = (ev.progress - (last_state["progress"] or 0)) >= 2
             progress_reached_100 = ev.progress == 100
             is_terminal = ev.status in {"SUCCESS", "FAILED", "CANCELLED"}
             has_extra = (
                 ev.title is not None and ev.title != last_state["title"]
             ) or ev.error is not None or ev.error_code is not None or bool(ev.outputs) or ev.tts_status is not None or ev.tts_error is not None
 
-            if not (status_changed or progress_decade_changed or progress_reached_100 or is_terminal or has_extra):
+            if not (status_changed or progress_step_changed or progress_reached_100 or is_terminal or has_extra):
                 return
 
             fields: dict = {
