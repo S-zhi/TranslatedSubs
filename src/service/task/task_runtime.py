@@ -281,7 +281,7 @@ def progress_events(
 ) -> Iterable[str]:
     """生成任务 SSE 事件，包含心跳、终态和超时事件。"""
 
-    last: tuple[str, int] | None = None
+    last: tuple[str, int, str | None] | None = None
     start_time = time.time()
     last_sent = time.time()
     timeout_sec = max(1, settings.stream_timeout_sec)
@@ -291,7 +291,7 @@ def progress_events(
             yield 'data: {"error":"任务不存在"}\n\n'
             return
 
-        snapshot = (rec.status, rec.progress)
+        snapshot = (rec.status, rec.progress, rec.current_step)
         now = time.time()
         if snapshot != last:
             if rec.status in TERMINAL:
