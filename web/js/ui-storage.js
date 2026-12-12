@@ -24,7 +24,7 @@ const KIND_LABEL = {
   other: "其它",
 };
 
-const STATUS_LABEL = {
+export const STATUS_LABEL = {
   PENDING: "排队中",
   DOWNLOADING: "下载中",
   EXTRACTING: "提取中",
@@ -35,6 +35,7 @@ const STATUS_LABEL = {
   DUBBING: "封装配音中",
   SUCCESS: "已完成",
   FAILED: "失败",
+  CANCELLED: "已取消",
 };
 
 const EMPTY_TEXT_DEFAULT = "暂无任务产物";
@@ -686,15 +687,17 @@ function formatBytes(n) {
   return `${fixed} ${units[i]}`;
 }
 
-function badgeClass(s) {
+export function badgeClass(s) {
   if (s === "SUCCESS") return "storage-badge--success";
   if (s === "FAILED") return "storage-badge--failed";
+  if (s === "CANCELLED") return "storage-badge--cancelled";
   if (s === "PENDING") return "storage-badge--pending";
   return "storage-badge--active";
 }
-function badgeIcon(s) {
+export function badgeIcon(s) {
   if (s === "SUCCESS") return "ph-check";
   if (s === "FAILED") return "ph-warning";
+  if (s === "CANCELLED") return "ph-stop-circle";
   if (s === "PENDING") return "ph-clock";
   return "ph-spinner";
 }
