@@ -848,3 +848,37 @@ test("Api.getSubtitles omits query string by default and encodes version when pr
     "http://localhost:8000/api/tasks/task_1/subtitles?version=backup%201%2F2",
   ]);
 });
+
+test("Api.saveSubtitlesBatch sends a single PUT /subtitles/batch request", async () => {
+  let requestedUrl = "";
+  let requestOptions = null;
+  mockFetchHandler = async (url, options) => {
+    requestedUrl = url;
+    requestOptions = options;
+    return {
+      ok: true,
+      json: async () => ({
+        ok: true,
+        taskId: "task_1",
+        items: [
+          { ok: true, taskId: "task_1", locale: "original", path: "original.srt", count: 1 },
+          { ok: true, taskId: "task_1", locale: "translated", path: "translated.srt", count: 1 },
+        ],
+        count: 2,
+      }),
+    };
+  };
+
+  const payload = {
+    version: null,
+    documents: [
+      { locale: "original", entries: [{ id: "o1", index: 1, start: 0, end: 1, text: "Hi" }] },
+      { locale: "translated", entries: [{ id: "t1", index: 1, start: 0, end: 1, text: "你好" }] },
+    ],
+  };
+  const res = await Api.saveSubtitlesBatch("task_1", payload);
+  assert.equal(requestedUrl, "http://localhost:8000/api/tasks/task_1/subtitles/batch");
+  assert.equal(requestOptions.method, "PUT");
+  assert.deepEqual(JSON.parse(requestOptions.body), payload);
+  assert.equal(res.count, 2);
+});

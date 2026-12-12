@@ -216,14 +216,26 @@ test("editor renders version dropdown, switches versions with dirty guard, resto
     };
   });
 
-  t.mock.method(Api, "saveSubtitles", async (taskId, payload) => {
+  let failNextSave = false;
+
+  t.mock.method(Api, "saveSubtitlesBatch", async (taskId, payload) => {
     saveCalls.push({ taskId, ...payload });
+    if (failNextSave) {
+      failNextSave = false;
+      throw new Error("保存字幕失败：状态冲突");
+    }
+    const items = payload.documents.map((doc) => ({
+      ok: true,
+      taskId,
+      locale: doc.locale,
+      path: payload.version ? `${doc.locale}.${payload.version}.srt` : `${doc.locale}.srt`,
+      count: doc.entries.length,
+    }));
     return {
       ok: true,
       taskId,
-      locale: payload.locale,
-      path: payload.version ? `${payload.locale}.${payload.version}.srt` : `${payload.locale}.srt`,
-      count: payload.entries.length,
+      items,
+      count: items.reduce((sum, item) => sum + item.count, 0),
     };
   });
 
@@ -278,37 +290,46 @@ test("editor renders version dropdown, switches versions with dirty guard, resto
     assert.equal(select.value, "v1");
     assert.match(nodes["#toast"].querySelector("span").textContent, /版本不存在/);
 
-    // 5. 清空版本号保存：将当前历史版本恢复覆盖回主字幕，视图复位到当前主字幕
+    // 5. 清空版本号保存：通过单次批量请求将当前历史版本恢复覆盖回主字幕，视图复位到当前主字幕
     nodes["#editorVersion"].value = "";
     await nodes["#editorSave"].dispatch("click");
-    assert.equal(saveCalls.length, 2);
+    assert.equal(saveCalls.length, 1);
+    assert.equal(saveCalls[0].version, null);
     assert.deepEqual(
-      saveCalls.map((c) => ({ locale: c.locale, version: c.version })),
-      [
-        { locale: "original", version: null },
-        { locale: "translated", version: null },
-      ],
+      saveCalls[0].documents.map((d) => d.locale),
+      ["original", "translated"],
     );
-    assert.equal(saveCalls[1].entries[0].text, "你好 v1（已修改）");
+    assert.equal(saveCalls[0].documents[1].entries[0].text, "你好 v1（已修改）");
     assert.equal(select.value, "");
     assert.match(nodes["#editorSub"].textContent, /原文与译文对照编辑/);
     assert.match(nodes["#toast"].querySelector("span").textContent, /已将历史版本 v1 恢复并覆盖保存为主字幕/);
+    assert.equal(globalThis.document.title, "字幕编辑");
 
     // 6. 另存新版本 v3：无需刷新即合并进下拉框并保持排序
     nodes["#editorVersion"].value = "v3";
     await nodes["#editorSave"].dispatch("click");
-    assert.equal(saveCalls.length, 4);
+    assert.equal(saveCalls.length, 2);
+    assert.equal(saveCalls[1].version, "v3");
     assert.deepEqual(
-      saveCalls.slice(2).map((c) => ({ locale: c.locale, version: c.version })),
-      [
-        { locale: "original", version: "v3" },
-        { locale: "translated", version: "v3" },
-      ],
+      saveCalls[1].documents.map((d) => d.locale),
+      ["original", "translated"],
     );
     assert.deepEqual(
       select.children.map((o) => o.value),
       ["", "v1", "v2", "v3"],
     );
+
+    // 7. 批量保存失败时保留 dirty 状态并提示错误
+    const mainRow = nodes["#editorSubs"].children[0];
+    const mainTrans = mainRow.querySelector('[data-locale="translated"]');
+    mainTrans.value = "失败前编辑";
+    await mainTrans.dispatch("input");
+    assert.equal(globalThis.document.title, "• 字幕编辑");
+    failNextSave = true;
+    await nodes["#editorSave"].dispatch("click");
+    assert.equal(saveCalls.length, 3);
+    assert.equal(globalThis.document.title, "• 字幕编辑");
+    assert.match(nodes["#toast"].querySelector("span").textContent, /状态冲突/);
   } finally {
     globalThis.confirm = prevConfirm;
     state.view = "tasks";

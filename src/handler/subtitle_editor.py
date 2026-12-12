@@ -1,9 +1,10 @@
 """字幕编辑相关路由（业务域：subtitle_editor）。
 
 提供：
-  - GET   /api/tasks/{id}/subtitles       解析 original / translated 为结构化 JSON
-  - PUT   /api/tasks/{id}/subtitles       保存编辑后的 SRT（覆盖或写入版本文件）
-  - POST  /api/tasks/{id}/subtitles/burn  基于当前 SRT 重新烧录成品视频
+  - GET   /api/tasks/{id}/subtitles        解析 original / translated 为结构化 JSON
+  - PUT   /api/tasks/{id}/subtitles        保存编辑后的单轨 SRT（覆盖或写入版本文件）
+  - PUT   /api/tasks/{id}/subtitles/batch  原子联合保存双轨/单轨编辑后的 SRT
+  - POST  /api/tasks/{id}/subtitles/burn   基于当前 SRT 重新烧录成品视频
 
 保存与重烧共用任务操作锁和状态认领；重烧只执行任务保存的 render.subtitle 插槽。
 """
@@ -21,7 +22,7 @@ from contextlib import contextmanager
 from typing import Generator, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from src.config import ORIGINAL_SRT, OUTPUT_VIDEO_NAMES, TRANSLATED_SRT, task_dir
 from src.core.srt_utils import Subtitle, parse_srt, read_srt_content, write_srt
@@ -30,6 +31,7 @@ from src.plugin_system import PluginCancelled, PluginError
 from src.service.subtitle_reburn import (
     SubtitleOperationError,
     SubtitlePublication,
+    _sync_directory,
     discard_subtitle_publication,
     reburn_task,
     require_terminal_task,
@@ -173,6 +175,39 @@ class SubtitleUpdateOut(BaseModel):
     count: int
 
 
+class SubtitleBatchItem(BaseModel):
+    """批量保存中的单条轨道字幕。"""
+
+    locale: _Locale
+    entries: List[SubtitleEntry] = Field(min_length=1)
+
+
+class SubtitleBatchRequest(BaseModel):
+    """PUT /subtitles/batch 请求体：支持单轨或双轨原子保存。"""
+
+    documents: List[SubtitleBatchItem] = Field(min_length=1, max_length=2)
+    version: Optional[str] = None
+
+    @field_validator("version")
+    @classmethod
+    def _validate_version(cls, v: Optional[str]) -> Optional[str]:
+        return _normalize_version(v)
+
+    @model_validator(mode="after")
+    def _unique_locales(self) -> "SubtitleBatchRequest":
+        locales = [doc.locale for doc in self.documents]
+        if len(set(locales)) != len(locales):
+            raise ValueError("documents 中的 locale 不能重复")
+        return self
+
+
+class SubtitleBatchUpdateOut(BaseModel):
+    ok: bool = True
+    taskId: str
+    items: List[SubtitleUpdateOut]
+    count: int
+
+
 class SubtitlesOut(BaseModel):
     taskId: str
     title: Optional[str] = None
@@ -308,6 +343,120 @@ def get_subtitles(
     )
 
 
+def _sort_subtitle_documents(
+    documents: List[SubtitleBatchItem],
+) -> List[tuple[_Locale, List[SubtitleEntry]]]:
+    """排序待保存字幕。双轨等长时使用同一共享置换序，防止同 start 下错位。"""
+    if len(documents) == 2:
+        by_locale = {doc.locale: doc.entries for doc in documents}
+        if "original" in by_locale and "translated" in by_locale:
+            orig = by_locale["original"]
+            trans = by_locale["translated"]
+            if len(orig) == len(trans):
+                order = sorted(range(len(orig)), key=lambda idx: (orig[idx].start, orig[idx].index, idx))
+                return [(doc.locale, [doc.entries[idx] for idx in order]) for doc in documents]
+    return [
+        (doc.locale, sorted(doc.entries, key=lambda e: (e.start, e.index)))
+        for doc in documents
+    ]
+
+
+def _save_subtitle_documents(
+    store: TaskStore,
+    task_id: str,
+    documents: List[SubtitleBatchItem],
+    *,
+    version: Optional[str],
+) -> List[SubtitleUpdateOut]:
+    """在单次锁与事务日志保护下原子保存一条或两条字幕轨道。"""
+    sorted_docs = _sort_subtitle_documents(documents)
+    try:
+        require_terminal_task(store, task_id)
+        with task_write_lock(task_id):
+            require_terminal_task(store, task_id)
+            d = task_dir(task_id).resolve()
+            if not d.is_dir():
+                raise HTTPException(status_code=409, detail="任务目录尚未生成")
+
+            targets: List[tuple[_Locale, Path, str, List[Subtitle]]] = []
+            for locale, sorted_entries in sorted_docs:
+                target_path, rel_name = _resolve_target_path(d, locale, version)
+                if version is not None and rel_name in {ORIGINAL_SRT, TRANSLATED_SRT, *OUTPUT_VIDEO_NAMES}:
+                    raise HTTPException(status_code=400, detail="非法的版本文件名")
+                subs = [
+                    Subtitle(index=e.index, start=float(e.start), end=float(e.end), text=e.text)
+                    for e in sorted_entries
+                ]
+                targets.append((locale, target_path, rel_name, subs))
+
+            claimed = store.claim_operation(task_id, operation="subtitle_edit")
+            if claimed is None:
+                raise HTTPException(status_code=409, detail="任务正在处理，请稍后重试")
+            previous, token = claimed
+            publication = None
+            temporaries: List[Path] = []
+            try:
+                discard_subtitle_publication(task_id, d)
+                encodings: List[str] = []
+                for _, target_path, _, _ in targets:
+                    encoding = "utf-8-sig"
+                    if target_path.exists():
+                        try:
+                            _, encoding = read_srt_content(target_path)
+                        except Exception:
+                            pass
+                    encodings.append(encoding)
+                    fd, name = tempfile.mkstemp(prefix=".subtitle-edit-", suffix=".srt", dir=d)
+                    os.close(fd)
+                    temporaries.append(Path(name))
+
+                publication = SubtitlePublication(
+                    d,
+                    tuple(target_path for _, target_path, _, _ in targets),
+                    record=previous,
+                    token=token,
+                    temporary_names=tuple(temp.name for temp in temporaries),
+                )
+                for (_, _, _, subs), temp, encoding in zip(targets, temporaries, encodings):
+                    try:
+                        write_srt(subs, temp, encoding=encoding)
+                    except ValueError as exc:
+                        raise HTTPException(status_code=422, detail=str(exc)) from exc
+                for (_, target_path, _, _), temp in zip(targets, temporaries):
+                    os.replace(temp, target_path)
+                _sync_directory(d)
+                if restore_operation(store, previous, token) is None:
+                    raise HTTPException(status_code=409, detail="字幕保存时任务状态已改变")
+                publication.discard_backups()
+            except BaseException:
+                if publication is not None:
+                    publication.restore()
+                restore_operation(store, previous, token)
+                raise
+            finally:
+                for temp in temporaries:
+                    temp.unlink(missing_ok=True)
+    except SubtitleOperationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    results: List[SubtitleUpdateOut] = []
+    for locale, _, rel_name, subs in targets:
+        logger.info(
+            "字幕已保存: task=%s locale=%s version=%s count=%d -> %s",
+            task_id, locale, version or "-", len(subs), rel_name,
+        )
+        results.append(
+            SubtitleUpdateOut(
+                ok=True,
+                taskId=task_id,
+                locale=locale,
+                path=rel_name,
+                count=len(subs),
+            )
+        )
+    return results
+
+
 @router.put("/{task_id}/subtitles", response_model=SubtitleUpdateOut, dependencies=[Depends(require_api_token)])
 def save_subtitles(
     task_id: str,
@@ -319,69 +468,33 @@ def save_subtitles(
     默认覆盖 `original.srt` / `translated.srt`；
     当 `version` 给出时（如 "v2"）写入 `original.v2.srt`，原文件保留。
     """
-    try:
-        require_terminal_task(store, task_id)
-        with task_write_lock(task_id):
-            require_terminal_task(store, task_id)
-            d = task_dir(task_id).resolve()
-            if not d.is_dir():
-                raise HTTPException(status_code=409, detail="任务目录尚未生成")
-            target_path, rel_name = _resolve_target_path(d, body.locale, body.version)
-            if body.version is not None and rel_name in {ORIGINAL_SRT, TRANSLATED_SRT, *OUTPUT_VIDEO_NAMES}:
-                raise HTTPException(status_code=400, detail="非法的版本文件名")
-            claimed = store.claim_operation(task_id, operation="subtitle_edit")
-            if claimed is None:
-                raise HTTPException(status_code=409, detail="任务正在处理，请稍后重试")
-            previous, token = claimed
-            publication = None
-            temporary = None
-            try:
-                discard_subtitle_publication(task_id, d)
-                sorted_entries = sorted(body.entries, key=lambda e: (e.start, e.index))
-                subs = [
-                    Subtitle(index=e.index, start=float(e.start), end=float(e.end), text=e.text)
-                    for e in sorted_entries
-                ]
-                encoding = "utf-8-sig"
-                if target_path.exists():
-                    try:
-                        _, encoding = read_srt_content(target_path)
-                    except Exception:
-                        pass
-                fd, name = tempfile.mkstemp(prefix=".subtitle-edit-", suffix=".srt", dir=d)
-                os.close(fd)
-                temporary = Path(name)
-                publication = SubtitlePublication(
-                    d, (target_path,), record=previous, token=token,
-                    temporary_names=(temporary.name,),
-                )
-                write_srt(subs, temporary, encoding=encoding)
-                os.replace(temporary, target_path)
-                if restore_operation(store, previous, token) is None:
-                    raise HTTPException(status_code=409, detail="字幕保存时任务状态已改变")
-                publication.discard_backups()
-            except BaseException:
-                if publication is not None:
-                    publication.restore()
-                restore_operation(store, previous, token)
-                raise
-            finally:
-                if temporary is not None:
-                    temporary.unlink(missing_ok=True)
-    except SubtitleOperationError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-
-    logger.info(
-        "字幕已保存: task=%s locale=%s version=%s count=%d -> %s",
-        task_id, body.locale, body.version or "-", len(subs), rel_name,
+    items = _save_subtitle_documents(
+        store,
+        task_id,
+        [SubtitleBatchItem(locale=body.locale, entries=body.entries)],
+        version=body.version,
     )
+    return items[0]
 
-    return SubtitleUpdateOut(
+
+@router.put("/{task_id}/subtitles/batch", response_model=SubtitleBatchUpdateOut, dependencies=[Depends(require_api_token)])
+def save_subtitles_batch(
+    task_id: str,
+    body: SubtitleBatchRequest,
+    store: TaskStore = Depends(get_store),
+) -> SubtitleBatchUpdateOut:
+    """原子保存单轨或双轨编辑后的字幕。"""
+    items = _save_subtitle_documents(
+        store,
+        task_id,
+        body.documents,
+        version=body.version,
+    )
+    return SubtitleBatchUpdateOut(
         ok=True,
         taskId=task_id,
-        locale=body.locale,
-        path=rel_name,
-        count=len(subs),
+        items=items,
+        count=sum(item.count for item in items),
     )
 
 

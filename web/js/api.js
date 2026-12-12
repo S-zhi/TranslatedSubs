@@ -884,6 +884,17 @@ const RealApi = {
     return res.json();
   },
 
+  // 批量原子保存多轨字幕（original / translated）到后端
+  async saveSubtitlesBatch(id, payload) {
+    const res = await request(this.base, `/api/tasks/${id}/subtitles/batch`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw await readError(res, "保存字幕失败");
+    return res.json();
+  },
+
   // 基于当前 translated.srt 重新烧录成品；mode 可选覆盖任务设置
   async reburnSubtitles(id, payload = {}) {
     const res = await request(this.base, `/api/tasks/${id}/subtitles/burn`, {
@@ -1636,8 +1647,8 @@ const MockApi = (() => {
       await delay(120);
       const t = find(id);
       if (!t) throw new Error("任务不存在");
-      const seed = MockApi._subtitles[id] || MockApi._seedSubs(t);
-      MockApi._subtitles[id] = seed;
+      const seed = _subtitles[id] || _seedSubs(t);
+      _subtitles[id] = seed;
       const versions = Object.keys(seed._versions || {}).sort();
       if (version) {
         const verDoc = seed._versions?.[version];
@@ -1670,7 +1681,7 @@ const MockApi = (() => {
     },
     async saveSubtitles(id, payload) {
       await delay(160);
-      const cur = MockApi._subtitles[id] || {
+      const cur = _subtitles[id] || {
         hasOriginal: false,
         hasTranslated: false,
         original: [],
@@ -1686,13 +1697,77 @@ const MockApi = (() => {
         if (payload.locale === "original") cur.hasOriginal = true;
         if (payload.locale === "translated") cur.hasTranslated = true;
       }
-      MockApi._subtitles[id] = cur;
+      _subtitles[id] = cur;
       return {
         ok: true,
         taskId: id,
         locale: payload.locale,
         path: payload.version ? `${payload.locale}.${payload.version}.srt` : `${payload.locale}.srt`,
         count: cloned.length,
+      };
+    },
+    async saveSubtitlesBatch(id, payload) {
+      await delay(160);
+      const docs = Array.isArray(payload?.documents) ? payload.documents : [];
+      if (docs.length === 0) {
+        throw new Error("documents 不能为空");
+      }
+      const seenLocales = new Set();
+      const prepared = [];
+      for (const doc of docs) {
+        const locale = doc?.locale;
+        if (locale !== "original" && locale !== "translated") {
+          throw new Error(`不支持的字幕轨道: ${locale}`);
+        }
+        if (seenLocales.has(locale)) {
+          throw new Error("documents 中的 locale 不能重复");
+        }
+        seenLocales.add(locale);
+        const entries = Array.isArray(doc.entries) ? doc.entries : [];
+        if (entries.length === 0) {
+          throw new Error("字幕条目不能为空");
+        }
+        prepared.push({ locale, entries: entries.map((e) => ({ ...e })) });
+      }
+      const prev = _subtitles[id] || {
+        hasOriginal: false,
+        hasTranslated: false,
+        original: [],
+        translated: [],
+      };
+      const next = {
+        ...prev,
+        original: (prev.original || []).map((e) => ({ ...e })),
+        translated: (prev.translated || []).map((e) => ({ ...e })),
+        ...(prev._versions ? { _versions: { ...prev._versions } } : {}),
+      };
+      const items = [];
+      for (const item of prepared) {
+        if (payload.version) {
+          next._versions = next._versions || {};
+          next._versions[payload.version] = {
+            ...(next._versions[payload.version] || {}),
+            [item.locale]: item.entries,
+          };
+        } else {
+          next[item.locale] = item.entries;
+          if (item.locale === "original") next.hasOriginal = true;
+          if (item.locale === "translated") next.hasTranslated = true;
+        }
+        items.push({
+          ok: true,
+          taskId: id,
+          locale: item.locale,
+          path: payload.version ? `${item.locale}.${payload.version}.srt` : `${item.locale}.srt`,
+          count: item.entries.length,
+        });
+      }
+      _subtitles[id] = next;
+      return {
+        ok: true,
+        taskId: id,
+        items,
+        count: items.reduce((sum, item) => sum + item.count, 0),
       };
     },
     async reburnSubtitles(id /* , payload */) {

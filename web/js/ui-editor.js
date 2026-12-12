@@ -1,5 +1,5 @@
 /* 字幕编辑：左侧任务选择 + 原文/译文双轨对照编辑。
- * 数据走 Api.getSubtitles / saveSubtitles / reburnSubtitles。
+ * 数据走 Api.getSubtitles / saveSubtitlesBatch / reburnSubtitles。
  */
 
 import { LANG_LABEL } from "./constants.js";
@@ -485,6 +485,8 @@ function clearDirty() {
 
 async function onSave() {
   if (!currentDoc || !currentTaskId) return;
+  const locales = editableLocales();
+  if (locales.length === 0) return;
   // 提交前再做一次全表校验
   const rows = subsEl.querySelectorAll(".subrow");
   for (const r of rows) if (!validateRow(r)) {
@@ -494,19 +496,21 @@ async function onSave() {
   const version = (versionInput.value || "").trim() || null;
   saveBtn.disabled = true;
   try {
-    const results = [];
-    for (const locale of editableLocales()) {
-      const entries = entriesFor(locale).map((entry, i) => ({
+    const documents = locales.map((locale) => ({
+      locale,
+      entries: entriesFor(locale).map((entry, i) => ({
         id: entry.id,
         index: i + 1,
         start: round2(entry.start),
         end: round2(entry.end),
         text: entry.text || "",
-      }));
-      results.push(await Api.saveSubtitles(currentTaskId, { locale, entries, version }));
-    }
+      })),
+    }));
+    const res = await Api.saveSubtitlesBatch(currentTaskId, { version, documents });
     clearDirty();
-    const count = results.reduce((sum, result) => sum + result.count, 0);
+    const count = Number.isFinite(res?.count)
+      ? res.count
+      : (res?.items || []).reduce((sum, item) => sum + item.count, 0);
     if (version) {
       currentDoc.versions = Array.from(
         new Set([...(currentDoc.versions || []), version]),

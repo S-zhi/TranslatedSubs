@@ -482,6 +482,217 @@ def test_save_subtitles_rolls_back_file_when_db_finish_fails(client, monkeypatch
     assert not list(target.parent.glob(".reburn-backup-*"))
 
 
+# ---------- PUT /api/tasks/{id}/subtitles/batch ----------
+
+def test_save_subtitles_batch_updates_both_tracks_atomically(client):
+    d = client._tmp / client._tid
+    body = {
+        "documents": [
+            {
+                "locale": "original",
+                "entries": [
+                    {"id": "o1", "index": 1, "start": 0.0, "end": 1.2, "text": "Edited Hello"},
+                    {"id": "o2", "index": 2, "start": 1.2, "end": 2.5, "text": "Edited World"},
+                ],
+            },
+            {
+                "locale": "translated",
+                "entries": [
+                    {"id": "t1", "index": 1, "start": 0.0, "end": 1.2, "text": "编辑你好"},
+                    {"id": "t2", "index": 2, "start": 1.2, "end": 2.5, "text": "编辑世界"},
+                ],
+            },
+        ],
+    }
+    r = client.put(f"/api/tasks/{client._tid}/subtitles/batch", json=body)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["ok"] is True
+    assert data["taskId"] == client._tid
+    assert data["count"] == 4
+    assert [item["path"] for item in data["items"]] == ["original.srt", "translated.srt"]
+    assert "Edited Hello" in (d / "original.srt").read_text(encoding="utf-8")
+    assert "编辑世界" in (d / "translated.srt").read_text(encoding="utf-8")
+
+
+def test_save_subtitles_batch_preserves_joint_order_on_equal_start(client):
+    """双轨等长且同 start 下 index 顺序相反时，使用共享置换序避免错行。"""
+    body = {
+        "documents": [
+            {
+                "locale": "original",
+                "entries": [
+                    {"id": "o2", "index": 2, "start": 0.0, "end": 1.0, "text": "Second line"},
+                    {"id": "o1", "index": 1, "start": 0.0, "end": 1.0, "text": "First line"},
+                ],
+            },
+            {
+                "locale": "translated",
+                "entries": [
+                    {"id": "t2", "index": 1, "start": 0.0, "end": 1.0, "text": "第二行"},
+                    {"id": "t1", "index": 2, "start": 0.0, "end": 1.0, "text": "第一行"},
+                ],
+            },
+        ],
+    }
+    r = client.put(f"/api/tasks/{client._tid}/subtitles/batch", json=body)
+    assert r.status_code == 200
+
+    loaded = client.get(f"/api/tasks/{client._tid}/subtitles").json()
+    assert [e["text"] for e in loaded["original"]] == ["First line", "Second line"]
+    assert [e["text"] for e in loaded["translated"]] == ["第一行", "第二行"]
+
+
+def test_save_subtitles_batch_rolls_back_when_second_write_fails(client, monkeypatch):
+    d = client._tmp / client._tid
+    orig_before = (d / "original.srt").read_bytes()
+    trans_before = (d / "translated.srt").read_bytes()
+    real_write = editor_routes.write_srt
+    calls = 0
+
+    def fail_second_write(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("disk full on second track")
+        return real_write(*args, **kwargs)
+
+    monkeypatch.setattr(editor_routes, "write_srt", fail_second_write)
+    body = {
+        "documents": [
+            {"locale": "original", "entries": [{"id": "o1", "index": 1, "start": 0.0, "end": 1.0, "text": "New Orig"}]},
+            {"locale": "translated", "entries": [{"id": "t1", "index": 1, "start": 0.0, "end": 1.0, "text": "新译文"}]},
+        ],
+    }
+    with pytest.raises(OSError, match="disk full on second track"):
+        client.put(f"/api/tasks/{client._tid}/subtitles/batch", json=body)
+
+    assert (d / "original.srt").read_bytes() == orig_before
+    assert (d / "translated.srt").read_bytes() == trans_before
+    assert client._store.get(client._tid).status == "SUCCESS"
+    assert not list(d.glob(".subtitle-edit-*"))
+    assert not list(d.glob(".reburn-backup-*"))
+    assert not (d / ".subtitle-publication.json").exists()
+
+
+def test_save_subtitles_batch_returns_422_and_rolls_back_on_write_value_error(client, monkeypatch):
+    d = client._tmp / client._tid
+    orig_before = (d / "original.srt").read_bytes()
+    trans_before = (d / "translated.srt").read_bytes()
+    real_write = editor_routes.write_srt
+    calls = 0
+
+    def fail_second_value_error(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise ValueError("结束时间必须大于开始时间")
+        return real_write(*args, **kwargs)
+
+    monkeypatch.setattr(editor_routes, "write_srt", fail_second_value_error)
+    body = {
+        "documents": [
+            {"locale": "original", "entries": [{"id": "o1", "index": 1, "start": 0.0, "end": 1.0, "text": "New Orig"}]},
+            {"locale": "translated", "entries": [{"id": "t1", "index": 1, "start": 0.0, "end": 1.0, "text": "新译文"}]},
+        ],
+    }
+    r = client.put(f"/api/tasks/{client._tid}/subtitles/batch", json=body)
+    assert r.status_code == 422
+    assert (d / "original.srt").read_bytes() == orig_before
+    assert (d / "translated.srt").read_bytes() == trans_before
+    assert client._store.get(client._tid).status == "SUCCESS"
+    assert not list(d.glob(".subtitle-edit-*"))
+    assert not list(d.glob(".reburn-backup-*"))
+    assert not (d / ".subtitle-publication.json").exists()
+
+
+def test_save_subtitles_batch_rolls_back_both_tracks_when_second_replace_fails(client, monkeypatch):
+    d = client._tmp / client._tid
+    orig_before = (d / "original.srt").read_bytes()
+    trans_before = (d / "translated.srt").read_bytes()
+    real_replace = editor_routes.os.replace
+    srt_replaces = 0
+
+    def fail_second_replace(src, dst):
+        nonlocal srt_replaces
+        if Path(dst).name in {"original.srt", "translated.srt"} and Path(src).name.startswith(".subtitle-edit-"):
+            srt_replaces += 1
+            if srt_replaces == 2:
+                raise OSError("replace failed on second track")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(editor_routes.os, "replace", fail_second_replace)
+    body = {
+        "documents": [
+            {"locale": "original", "entries": [{"id": "o1", "index": 1, "start": 0.0, "end": 1.0, "text": "Replaced Orig"}]},
+            {"locale": "translated", "entries": [{"id": "t1", "index": 1, "start": 0.0, "end": 1.0, "text": "Replaced Trans"}]},
+        ],
+    }
+    with pytest.raises(OSError, match="replace failed on second track"):
+        client.put(f"/api/tasks/{client._tid}/subtitles/batch", json=body)
+
+    assert (d / "original.srt").read_bytes() == orig_before
+    assert (d / "translated.srt").read_bytes() == trans_before
+    assert client._store.get(client._tid).status == "SUCCESS"
+    assert not list(d.glob(".subtitle-edit-*"))
+    assert not list(d.glob(".reburn-backup-*"))
+    assert not (d / ".subtitle-publication.json").exists()
+
+
+def test_save_subtitles_batch_rolls_back_both_tracks_when_finish_operation_returns_none(client, monkeypatch):
+    d = client._tmp / client._tid
+    orig_before = (d / "original.srt").read_bytes()
+    trans_before = (d / "translated.srt").read_bytes()
+    original_finish = client._store.finish_operation
+    calls = []
+
+    def finish_returns_none(task_id, token, **fields):
+        calls.append(token)
+        if len(calls) == 1:
+            return None
+        return original_finish(task_id, token, **fields)
+
+    monkeypatch.setattr(client._store, "finish_operation", finish_returns_none)
+    body = {
+        "documents": [
+            {"locale": "original", "entries": [{"id": "o1", "index": 1, "start": 0.0, "end": 1.0, "text": "Changed Orig"}]},
+            {"locale": "translated", "entries": [{"id": "t1", "index": 1, "start": 0.0, "end": 1.0, "text": "Changed Trans"}]},
+        ],
+    }
+    r = client.put(f"/api/tasks/{client._tid}/subtitles/batch", json=body)
+    assert r.status_code == 409
+    assert (d / "original.srt").read_bytes() == orig_before
+    assert (d / "translated.srt").read_bytes() == trans_before
+    assert client._store.get(client._tid).status == "SUCCESS"
+    assert not list(d.glob(".subtitle-edit-*"))
+    assert not list(d.glob(".reburn-backup-*"))
+
+
+def test_save_subtitles_batch_rejects_duplicate_locales_and_writes_version(client):
+    d = client._tmp / client._tid
+    dup_body = {
+        "documents": [
+            {"locale": "original", "entries": [{"id": "o1", "index": 1, "start": 0.0, "end": 1.0, "text": "A"}]},
+            {"locale": "original", "entries": [{"id": "o2", "index": 1, "start": 0.0, "end": 1.0, "text": "B"}]},
+        ],
+    }
+    assert client.put(f"/api/tasks/{client._tid}/subtitles/batch", json=dup_body).status_code == 422
+
+    ver_body = {
+        "version": "v2",
+        "documents": [
+            {"locale": "original", "entries": [{"id": "o1", "index": 1, "start": 0.0, "end": 1.0, "text": "Orig v2"}]},
+            {"locale": "translated", "entries": [{"id": "t1", "index": 1, "start": 0.0, "end": 1.0, "text": "Trans v2"}]},
+        ],
+    }
+    r = client.put(f"/api/tasks/{client._tid}/subtitles/batch", json=ver_body)
+    assert r.status_code == 200
+    assert [item["path"] for item in r.json()["items"]] == ["original.v2.srt", "translated.v2.srt"]
+    assert (d / "original.v2.srt").exists()
+    assert (d / "translated.v2.srt").exists()
+    assert "Hello" in (d / "original.srt").read_text(encoding="utf-8")
+
+
 # ---------- POST /api/tasks/{id}/subtitles/burn ----------
 
 def test_reburn_calls_burn_subtitles(client, tmp_path, monkeypatch):
