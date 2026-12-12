@@ -12,11 +12,56 @@ import { toast } from "./toast.js";
 import { LANG_LABEL } from "./constants.js";
 import { setView } from "./store.js";
 
+export const PROBE_PREFILL_EVENT = "subtrans:prefill-task-from-probe";
+
 const URL_RE = /^https?:\/\/.+/i;
 
 function isValidUrl(url) {
   // 判断输入是否是后端探针可接受的 http(s) 页面地址。
   return URL_RE.test(url);
+}
+
+/**
+ * 根据探针成功结果或历史记录构造控制台回填载荷。
+ */
+export function buildProbeTaskPrefill(record, fallbackUrl = "") {
+  if (!record?.ok) return null;
+  const url = String(record.webpageUrl || record.url || fallbackUrl || "").trim();
+  if (!url || !isValidUrl(url)) return null;
+  return {
+    url,
+    probe: {
+      ok: true,
+      title: record.title || null,
+      extractor: record.extractor || null,
+      duration: record.duration ?? null,
+      formatsCount: Number(record.formatsCount) || 0,
+      webpageUrl: record.webpageUrl || url,
+      language: record.language || null,
+      availableQualities: Array.isArray(record.availableQualities)
+        ? [...record.availableQualities]
+        : [],
+      formats: Array.isArray(record.formats) ? [...record.formats] : [],
+      thumbnail: record.thumbnail || null,
+      uploader: record.uploader || null,
+    },
+  };
+}
+
+/**
+ * 切换至任务控制台并派发探针回填事件。
+ */
+export function sendProbeToConsole(record, fallbackUrl = "") {
+  const detail = buildProbeTaskPrefill(record, fallbackUrl);
+  if (!detail) return false;
+  setView("tasks");
+  if (typeof document !== "undefined" && typeof document.dispatchEvent === "function") {
+    const event = typeof CustomEvent === "function"
+      ? new CustomEvent(PROBE_PREFILL_EVENT, { detail })
+      : { type: PROBE_PREFILL_EVENT, detail };
+    document.dispatchEvent(event);
+  }
+  return true;
 }
 
 function formatLang(code) {
@@ -95,7 +140,7 @@ function renderChecking(resultEl) {
     </div>`;
 }
 
-function renderResult(resultEl, result, url) {
+export function renderResult(resultEl, result, url) {
   // 渲染探针成功或失败的最终结果。
   resultEl.className = `probe-result ${result.ok ? "is-ok" : "is-fail"}`;
   resultEl.replaceChildren();
@@ -186,15 +231,7 @@ function renderResult(resultEl, result, url) {
     createBtn.type = "button";
     createBtn.innerHTML = `<i class="ph ph-plus-circle" aria-hidden="true"></i><span>以此链接创建任务</span>`;
     createBtn.addEventListener("click", () => {
-      setView("tasks");
-      setTimeout(() => {
-        const urlEl = $("#url");
-        if (urlEl) {
-          urlEl.value = result.webpageUrl || url;
-          urlEl.dispatchEvent(new Event("input", { bubbles: true }));
-          urlEl.focus();
-        }
-      }, 50);
+      sendProbeToConsole(result, url);
     });
     actionBox.append(createBtn);
     body.append(actionBox);
@@ -239,7 +276,7 @@ async function runProbe(url, refs) {
 
 /* ---------------- 历史记录渲染 ---------------- */
 
-function renderHistoryItem(rec, refs) {
+export function renderHistoryItem(rec, refs) {
   // 单条历史项：左侧是状态徽标 + 元信息，右侧是回填 / 删除按钮。
   const li = el("li", `probe-history__item ${rec.ok ? "is-ok" : "is-fail"}`);
   li.dataset.id = rec.id;
@@ -273,6 +310,15 @@ function renderHistoryItem(rec, refs) {
   }
 
   const actions = el("div", "probe-history__actions-row");
+  if (rec.ok) {
+    const createBtn = el("button", "btn btn--primary btn--sm");
+    createBtn.type = "button";
+    createBtn.innerHTML = `<i class="ph ph-plus-circle" aria-hidden="true"></i><span>创建任务</span>`;
+    createBtn.addEventListener("click", () => {
+      sendProbeToConsole(rec);
+    });
+    actions.append(createBtn);
+  }
   const retry = el("button", "btn btn--ghost btn--sm");
   retry.type = "button";
   retry.innerHTML = `<i class="ph ph-arrow-u-up-left" aria-hidden="true"></i><span>回填</span>`;
