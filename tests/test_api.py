@@ -2388,6 +2388,89 @@ def test_sse_stream_keepalive(client, monkeypatch):
     assert ":keepalive" in lines
 
 
+def test_sse_payload_calls_to_out_once(client):
+    """sse_payload 单次序列化仅调用一次 to_out(rec) 且输出结构一致。"""
+    import json
+    from src.service.task import task_runtime
+
+    cid = client.post("/api/tasks", json=_payload()).json()["id"]
+    rec_running = client._store.get(cid)
+    assert rec_running is not None
+
+    call_count = 0
+
+    def counting_to_out(rec):
+        nonlocal call_count
+        call_count += 1
+        return to_out(rec)
+
+    raw_running = task_runtime.sse_payload(rec_running, to_out=counting_to_out)
+    assert call_count == 1
+    assert raw_running.startswith("data: ") and raw_running.endswith("\n\n")
+    expected_running = to_out(rec_running)
+    assert json.loads(raw_running.removeprefix("data: ").strip()) == {
+        "id": rec_running.id,
+        "status": rec_running.status,
+        "progress": rec_running.progress,
+        "currentStep": rec_running.current_step,
+        "title": rec_running.title,
+        "error": rec_running.error,
+        "errorCode": rec_running.error_code,
+        "resourceStatus": expected_running.resourceStatus,
+        "outputs": expected_running.outputs,
+    }
+
+    client._store.update(
+        cid,
+        status="SUCCESS",
+        progress=100,
+        current_step="done",
+        title="Demo",
+        output_video="/tmp/out.mp4",
+        output_subtitle="/tmp/out.srt",
+    )
+    rec_done = client._store.get(cid)
+    assert rec_done is not None
+
+    call_count = 0
+    raw_done = task_runtime.sse_payload(rec_done, to_out=counting_to_out)
+    assert call_count == 1
+    expected_done = to_out(rec_done)
+    assert json.loads(raw_done.removeprefix("data: ").strip()) == {
+        "id": rec_done.id,
+        "status": rec_done.status,
+        "progress": rec_done.progress,
+        "currentStep": rec_done.current_step,
+        "title": rec_done.title,
+        "error": rec_done.error,
+        "errorCode": rec_done.error_code,
+        "resourceStatus": expected_done.resourceStatus,
+        "outputs": expected_done.outputs,
+    }
+
+
+def test_sse_stream_calls_to_out_once_per_emitted_event(client, monkeypatch):
+    """SSE 端点每发送一条事件仅触发一次 to_out 调用。"""
+    cid = client.post("/api/tasks", json=_payload()).json()["id"]
+    client._store.update(cid, status="SUCCESS", progress=100)
+
+    call_count = 0
+
+    def counting_to_out(rec):
+        nonlocal call_count
+        call_count += 1
+        return to_out(rec)
+
+    monkeypatch.setattr(tasks_routes, "to_out", counting_to_out)
+
+    with client.stream("GET", f"/api/tasks/{cid}/stream") as res:
+        lines = [line for line in res.iter_lines() if line]
+
+    assert res.status_code == 200
+    assert "event: end" in lines
+    assert call_count == 1
+
+
 def test_create_task_duplicate_url_returns_existing_task_id(client):
     first = client.post("/api/tasks", json=_payload())
     duplicate = client.post("/api/tasks", json=_payload())

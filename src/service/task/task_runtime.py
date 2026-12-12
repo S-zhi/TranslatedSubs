@@ -257,6 +257,7 @@ def ytdlp_info(settings: Any) -> dict[str, Any]:
 
 
 def sse_payload(rec: Any, *, to_out: Callable[[Any], Any]) -> str:
+    out = to_out(rec)
     data = {
         "id": rec.id,
         "status": rec.status,
@@ -265,8 +266,8 @@ def sse_payload(rec: Any, *, to_out: Callable[[Any], Any]) -> str:
         "title": rec.title,
         "error": rec.error,
         "errorCode": rec.error_code,
-        "resourceStatus": to_out(rec).resourceStatus,
-        "outputs": to_out(rec).outputs,
+        "resourceStatus": out.resourceStatus,
+        "outputs": out.outputs,
     }
     return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
 
