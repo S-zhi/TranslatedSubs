@@ -619,3 +619,33 @@ def test_save_and_second_reburn_rejected_while_render_is_running(task, monkeypat
         worker.join(5)
     assert not worker.is_alive()
     assert errors == []
+
+
+def test_reburn_style_precedence_explicit_persisted_and_default(task, monkeypatch):
+    store, task_id, directory = task
+    calls = []
+
+    def render(request, context):
+        calls.append({"mode": request.mode, "style": request.style})
+        request.output_video.write_bytes(MP4)
+        return SubtitleRenderResult(request.output_video)
+
+    _install(monkeypatch, render)
+    monkeypatch.setattr(subtitle_reburn, "probe_resolution", lambda p, b: (1920, 1080))
+
+    # 1. Explicit style overrides default and persists to task record
+    subtitle_reburn.reburn_task(store, task_id, mode="hard", subtitle_style="mobile_large")
+    assert calls[-1] == {"mode": "hard", "style": "mobile_large"}
+    assert store.get(task_id).subtitle_style == "mobile_large"
+    ass_file = directory / "subtitles.ass"
+    assert ass_file.is_file()
+    assert "PlayResX: 1920" in ass_file.read_text(encoding="utf-8")
+
+    # 2. Omitting subtitle_style reuses persisted task subtitle_style
+    subtitle_reburn.reburn_task(store, task_id, mode="hard")
+    assert calls[-1] == {"mode": "hard", "style": "mobile_large"}
+
+    # 3. Task with no persisted style falls back to None (core uses classic_bilingual)
+    store.update(task_id, subtitle_style=None)
+    subtitle_reburn.reburn_task(store, task_id, mode="hard")
+    assert calls[-1] == {"mode": "hard", "style": None}

@@ -2479,7 +2479,7 @@ def test_download_subtitle_not_found_and_invalid_params(client):
 
     cid = client.post("/api/tasks", json=_payload()).json()["id"]
     assert client.get(f"/api/tasks/{cid}/subtitle?locale=unknown").status_code == 422
-    assert client.get(f"/api/tasks/{cid}/subtitle?format=ass").status_code == 422
+    assert client.get(f"/api/tasks/{cid}/subtitle?format=ssa").status_code == 422
 
 
 def test_success_task_outputs_skip_subtitle_when_need_subtitle_false(client):
@@ -2979,3 +2979,63 @@ def test_openapi_version_falls_back_when_package_metadata_missing(monkeypatch):
     r = TestClient(fallback_app).get("/openapi.json")
     assert r.status_code == 200
     assert r.json()["info"]["version"] == "0.1.0"
+
+
+def test_task_subtitle_style_persisted_and_ass_export_downloadable(client, monkeypatch):
+    """创建任务时透传并持久化 subtitleStyle，且支持导出 .ass 字幕文件。"""
+    import json
+    from src.core.srt_utils import Subtitle, write_srt
+
+    r = client.post("/api/tasks", json=_payload(mode="bilingual", subtitleStyle="dark_box"))
+    assert r.status_code == 201
+    data = r.json()
+    assert data["subtitleStyle"] == "dark_box"
+    tid = data["id"]
+
+    rec = client._store.get(tid)
+    assert rec.subtitle_style == "dark_box"
+    plan = json.loads(rec.plugin_plan_json)
+    assert plan["slots"]["render.subtitle"]["config"]["style"] == "dark_box"
+
+    # 上传任务也支持 subtitleStyle 表单字段
+    upload_r = client.post(
+        "/api/tasks/upload",
+        data={
+            "sourceLang": "en",
+            "targetLang": "zh-CN",
+            "mode": "bilingual",
+            "burn": "hard",
+            "model": "local:tiny",
+            "engine": "deepseek",
+            "needSubtitle": "true",
+            "subtitleStyle": "mobile_large",
+        },
+        files={"file": ("clip.mp4", b"VIDEO", "video/mp4")},
+    )
+    assert upload_r.status_code == 201
+    assert upload_r.json()["subtitleStyle"] == "mobile_large"
+
+    # 准备 translated.srt 并验证 ?format=ass 动态生成与 subtitles.ass 文件直出
+    task_dir = client._tmp / tid
+    task_dir.mkdir(parents=True, exist_ok=True)
+    write_srt([Subtitle(1, 0.0, 2.0, "Hello\n你好")], task_dir / "translated.srt")
+    client._store.update(tid, status="SUCCESS", progress=100)
+
+    ass_resp = client.get(f"/api/tasks/{tid}/subtitle?format=ass")
+    assert ass_resp.status_code == 200
+    assert "[Script Info]" in ass_resp.text
+    assert ",3," in ass_resp.text  # dark_box BorderStyle=3
+    assert "Hello" in ass_resp.text
+    assert "你好" in ass_resp.text
+
+    # 任务目录存在 subtitles.ass 时可通过 /file 浏览下载且优先返回落盘文件
+    (task_dir / "subtitles.ass").write_text("[Script Info]\n; persisted ass\n", encoding="utf-8")
+    file_resp = client.get(f"/api/tasks/{tid}/file", params={"path": "subtitles.ass"})
+    assert file_resp.status_code == 200
+    assert "; persisted ass" in file_resp.text
+    ass_persisted_resp = client.get(f"/api/tasks/{tid}/subtitle?format=ass")
+    assert ass_persisted_resp.status_code == 200
+    assert "; persisted ass" in ass_persisted_resp.text
+
+    bad_fmt = client.get(f"/api/tasks/{tid}/subtitle?format=ssa")
+    assert bad_fmt.status_code == 422

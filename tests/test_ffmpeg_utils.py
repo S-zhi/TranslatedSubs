@@ -217,3 +217,32 @@ def test_has_encoder_caches_missing_binary(monkeypatch):
     assert ffmpeg_utils.has_encoder("missing-ffmpeg", "h264_videotoolbox") is False
     assert ffmpeg_utils.has_encoder("missing-ffmpeg", "libx264") is False
     assert len(calls) == 1
+
+
+def test_probe_resolution_parses_dimensions_and_handles_failures(monkeypatch):
+    monkeypatch.setattr(
+        ffmpeg_utils.subprocess,
+        "run",
+        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "1920x1080\n", ""),
+    )
+    assert ffmpeg_utils.probe_resolution("video.mp4") == (1920, 1080)
+
+    monkeypatch.setattr(
+        ffmpeg_utils.subprocess,
+        "run",
+        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "err"),
+    )
+    assert ffmpeg_utils.probe_resolution("video.mp4") is None
+
+    monkeypatch.setattr(
+        ffmpeg_utils.subprocess,
+        "run",
+        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "0x720\n", ""),
+    )
+    assert ffmpeg_utils.probe_resolution("video.mp4") is None
+
+    def raise_missing(*args, **kwargs):
+        raise FileNotFoundError("ffprobe")
+
+    monkeypatch.setattr(ffmpeg_utils.subprocess, "run", raise_missing)
+    assert ffmpeg_utils.probe_resolution("video.mp4") is None

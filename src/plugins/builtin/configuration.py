@@ -100,9 +100,14 @@ class BuiltinFactory:
         if purpose is None:
             fields = {key: fields[key] for key in editable}
         elif self.stage == "render":
-            fields = {"mode": _string("字幕模式", enum=["hard", "soft"])} if purpose == "render.subtitle" else {
-                "original_voice_mode": _string("原声音轨", enum=["keep", "lower", "replace"])
-            }
+            fields = (
+                {
+                    "mode": _string("字幕模式", enum=["hard", "soft"]),
+                    "style": _string("字幕样式", nullable=True),
+                }
+                if purpose == "render.subtitle"
+                else {"original_voice_mode": _string("原声音轨", enum=["keep", "lower", "replace"])}
+            )
         return validate_fields(config, fields, partial=partial)
 
     def preflight(self, config, *, operation, purpose, source_lang="", target_lang=""):

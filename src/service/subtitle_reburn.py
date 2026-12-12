@@ -13,6 +13,9 @@ from pathlib import Path
 
 from src.config import output_video_filename, settings, task_dir
 from src.config.config import settings_scope
+from src.core.ass_utils import build_ass
+from src.core.ffmpeg_utils import probe_resolution
+from src.core.srt_utils import parse_srt
 from src.plugin_system import PluginCancelled, PluginError, SubtitleRenderRequest
 from src.plugins import get_plugin_manager
 from src.service.asset_resolver import AssetResolver, ResourceError
@@ -53,12 +56,21 @@ def restore_operation(store: TaskStore, record: TaskRecord, token: str) -> TaskR
     )
 
 
-def _render_slot(record: TaskRecord, mode: str) -> dict:
+def _render_slot(record: TaskRecord, mode: str, subtitle_style: str | None = None) -> dict:
+    requested_style = (subtitle_style or "").strip() or None if subtitle_style is not None else None
     if record.plugin_plan_json is None:
+        config: dict[str, str] = {"mode": mode}
+        effective_style = (
+            requested_style
+            if requested_style is not None
+            else getattr(record, "subtitle_style", None)
+        )
+        if effective_style is not None:
+            config["style"] = effective_style
         return {
             "plugin_id": "builtin.ffmpeg_render",
             "implementation_version": "1",
-            "config": {"mode": mode},
+            "config": config,
         }
     try:
         plan = parse_plugin_plan(record.plugin_plan_json)
@@ -70,7 +82,15 @@ def _render_slot(record: TaskRecord, mode: str) -> dict:
             "任务插件计划无效或缺少 render.subtitle 插槽，无法重新烧录",
             status_code=400,
         ) from exc
-    return {**slot, "config": {**slot["config"], "mode": mode}}
+    config = {**slot["config"], "mode": mode}
+    effective_style = (
+        requested_style
+        if requested_style is not None
+        else (config.get("style") or getattr(record, "subtitle_style", None))
+    )
+    if effective_style is not None:
+        config["style"] = effective_style
+    return {**slot, "config": config}
 
 
 def _business_snapshot(record: TaskRecord) -> dict:
@@ -354,7 +374,36 @@ class SubtitlePublication:
                     logger.warning("清理重烧备份失败: file=%s", backup.name, exc_info=True)
 
 
-def reburn_task(store: TaskStore, task_id: str, mode: str | None = None) -> Path:
+def _persist_ass_artifact(
+    directory: Path,
+    video: Path,
+    subtitle: Path,
+    style: str | None,
+    business: dict,
+) -> None:
+    """Persist subtitles.ass in the task directory after hard reburn commits."""
+    ass_path = directory / "subtitles.ass"
+    if ass_path.is_symlink():
+        return
+    try:
+        subs = parse_srt(subtitle)
+        if not subs:
+            return
+        ffprobe_bin = str(business.get("ffprobe_bin") or settings.ffprobe_bin)
+        resolution = probe_resolution(video, ffprobe_bin)
+        res_x, res_y = resolution if resolution else (1280, 720)
+        ass_text = build_ass(subs, style=style, play_res_x=res_x, play_res_y=res_y)
+        ass_path.write_text(ass_text, encoding="utf-8")
+    except Exception:
+        logger.debug("生成字幕导出文件 subtitles.ass 跳过或失败", exc_info=True)
+
+
+def reburn_task(
+    store: TaskStore,
+    task_id: str,
+    mode: str | None = None,
+    subtitle_style: str | None = None,
+) -> Path:
     """Synchronously run render.subtitle, without migrating or scheduling a pipeline."""
     require_terminal_task(store, task_id)
     with get_task_operation_lock(task_id):
@@ -383,7 +432,8 @@ def reburn_task(store: TaskStore, task_id: str, mode: str | None = None) -> Path
             selected_mode = previous.burn if mode is None else mode
             if selected_mode not in ("hard", "soft"):
                 raise SubtitleOperationError("非法的 burn 模式", status_code=400)
-            slot = _render_slot(previous, selected_mode)
+            slot = _render_slot(previous, selected_mode, subtitle_style=subtitle_style)
+            selected_style = slot["config"].get("style")
             business = _business_snapshot(previous)
             output = directory / output_video_filename(selected_mode)
             context = _ReburnContext(store, previous, token, directory, slot["plugin_id"])
@@ -393,7 +443,7 @@ def reburn_task(store: TaskStore, task_id: str, mode: str | None = None) -> Path
             request = SubtitleRenderRequest(
                 stage="render", operation="subtitle", purpose="render.subtitle",
                 source_video=video.absolute(), translated_srt=subtitle.absolute(),
-                output_video=temporary, mode=selected_mode,
+                output_video=temporary, mode=selected_mode, style=selected_style,
             )
             with settings_scope(business):
                 get_plugin_manager().run(
@@ -427,16 +477,21 @@ def reburn_task(store: TaskStore, task_id: str, mode: str | None = None) -> Path
             for purpose in ("tts", "render.dub_mux"):
                 AssetResolver.invalidate_plugin_cache(task_id, purpose)
             context.check_cancelled()
-            finished = store.finish_operation(
-                task_id, token, status="SUCCESS", progress=100, current_step=None,
+            finish_fields = dict(
+                status="SUCCESS", progress=100, current_step=None,
                 burn=selected_mode, output_video=output.name, resource_status="AVAILABLE",
                 error=None, error_code=None, downgrade_reason=None, downgrade_errno=None,
                 downgraded_at=None, output_dubbed_video=None,
                 tts_status="PENDING" if previous.tts_enabled else "DISABLED", tts_error=None,
             )
+            if subtitle_style is not None:
+                finish_fields["subtitle_style"] = selected_style
+            finished = store.finish_operation(task_id, token, **finish_fields)
             if finished is None:
                 raise PluginCancelled("字幕重新烧录提交时任务状态已改变")
             publication.discard_backups()
+            if selected_mode == "hard":
+                _persist_ass_artifact(directory, video, subtitle, selected_style, business)
             return output
         except BaseException:
             if publication is not None:

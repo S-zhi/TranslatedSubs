@@ -135,6 +135,7 @@ def _resolve_creation_plan(
     tts_enabled: bool,
     tts_voice: str,
     original_voice_mode: str,
+    subtitle_style: str | None = None,
     settings: Any,
     engines: Any,
     ensure_supported_translation_languages: Callable[..., None],
@@ -163,6 +164,7 @@ def _resolve_creation_plan(
             tts_enabled=tts_enabled,
             tts_voice=tts_voice,
             original_voice_mode=original_voice_mode,
+            subtitle_style=subtitle_style,
             settings=plan_settings,
             engines=engines,
             plugin_defaults=plugin_defaults,
@@ -306,6 +308,7 @@ def _prepare_creation(
     tts_enabled: bool,
     tts_voice: str,
     original_voice_mode: str,
+    subtitle_style: str | None = None,
     plugin_instances: dict[str, str] | None,
     engines: Any,
     settings: Any,
@@ -388,6 +391,7 @@ def _prepare_creation(
         tts_enabled=tts_enabled,
         tts_voice=(runtime_snapshot or {}).get("tts", {}).get("voice") or effective_voice,
         original_voice_mode=original_voice_mode,
+        subtitle_style=subtitle_style,
         settings=settings,
         engines=runtime_engines,
         ensure_supported_translation_languages=ensure_supported_translation_languages,
@@ -426,6 +430,7 @@ def create_url_task(
 ) -> tuple[Any, bool]:
     """校验并创建 URL 任务；入队由 HTTP 门面在冲突检查后完成。"""
 
+    subtitle_style = (getattr(body, "subtitleStyle", None) or "").strip() or None
     prep = _prepare_creation(
         source_type="url",
         source_lang=body.sourceLang,
@@ -439,6 +444,7 @@ def create_url_task(
         tts_enabled=body.ttsEnabled,
         tts_voice=body.ttsVoice,
         original_voice_mode=body.originalVoiceMode,
+        subtitle_style=subtitle_style,
         plugin_instances=getattr(body, "pluginInstances", None),
         engines=engines,
         settings=settings,
@@ -465,6 +471,7 @@ def create_url_task(
         tts_enabled=body.ttsEnabled,
         tts_voice=(prep.runtime_snapshot or {}).get("tts", {}).get("voice") or prep.tts_voice,
         original_voice_mode=body.originalVoiceMode,
+        subtitle_style=subtitle_style,
         plugin_plan_json=prep.plugin_plan_json,
         runtime_config_json=prep.runtime_config_json,
     )
@@ -483,6 +490,7 @@ def create_upload_task(
     tts_enabled: bool,
     tts_voice: str,
     original_voice_mode: str,
+    subtitle_style: str | None = None,
     store: Any,
     engines: Any,
     settings: Any,
@@ -522,6 +530,11 @@ def create_upload_task(
                 suggestion="请将视频转换为受支持的格式后重新上传。",
             )
 
+    normalized_style = (
+        subtitle_style.strip() or None
+        if isinstance(subtitle_style, str)
+        else None
+    )
     prep = _prepare_creation(
         source_type="upload",
         source_lang=source_lang,
@@ -535,6 +548,7 @@ def create_upload_task(
         tts_enabled=tts_enabled,
         tts_voice=tts_voice,
         original_voice_mode=original_voice_mode,
+        subtitle_style=normalized_style,
         plugin_instances=plugin_instances,
         engines=engines,
         settings=settings,
@@ -563,6 +577,7 @@ def create_upload_task(
         tts_enabled=tts_enabled,
         tts_voice=tts_voice,
         original_voice_mode=original_voice_mode,
+        subtitle_style=normalized_style,
         plugin_plan_json=prep.plugin_plan_json,
         runtime_config_json=prep.runtime_config_json,
     )
@@ -831,6 +846,7 @@ def create_upload_task_route(
     ttsEnabled: bool = Form(False),
     ttsVoice: str = Form("auto"),
     originalVoiceMode: Literal["keep", "lower", "replace"] = Form("keep"),
+    subtitleStyle: Optional[str] = Form(None),
     pluginInstances: Optional[str] = Form(None),
     store: TaskStore = Depends(get_store),
     engines: TranslationEngineStore = Depends(get_translation_engine_store),
@@ -864,6 +880,7 @@ def create_upload_task_route(
                 tts_enabled=ttsEnabled,
                 tts_voice=ttsVoice,
                 original_voice_mode=originalVoiceMode,
+                subtitle_style=subtitleStyle if isinstance(subtitleStyle, str) else None,
                 store=store,
                 engines=engines,
                 settings=compat.settings,

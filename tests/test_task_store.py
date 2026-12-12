@@ -534,3 +534,62 @@ def test_ensure_plugin_plan_compare_and_set_preserves_existing_winner(store):
     again = store.ensure_plugin_plan(record.id, loser)
     assert again.plugin_plan_json == winner
     assert store.ensure_plugin_plan("missing", winner) is None
+
+
+def test_v1_database_migrates_subtitle_style_column_and_bumps_user_version(tmp_path):
+    db_path = tmp_path / "v1.db"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE tasks (
+                id TEXT PRIMARY KEY,
+                url TEXT NOT NULL,
+                url_hash TEXT,
+                source_lang TEXT NOT NULL,
+                target_lang TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                burn TEXT NOT NULL,
+                model TEXT NOT NULL,
+                engine TEXT NOT NULL,
+                source_type TEXT NOT NULL DEFAULT 'url',
+                task_origin TEXT NOT NULL DEFAULT 'web',
+                need_subtitle INTEGER NOT NULL DEFAULT 1,
+                status TEXT NOT NULL,
+                progress INTEGER NOT NULL,
+                current_step TEXT,
+                title TEXT,
+                error TEXT,
+                output_video TEXT,
+                output_subtitle TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                resource_status TEXT NOT NULL DEFAULT 'AVAILABLE',
+                error_code TEXT,
+                downgrade_reason TEXT,
+                downgrade_errno INTEGER,
+                downgraded_at INTEGER,
+                is_cancelling INTEGER NOT NULL DEFAULT 0,
+                quality TEXT NOT NULL DEFAULT '480p',
+                tts_enabled INTEGER NOT NULL DEFAULT 0,
+                tts_voice TEXT NOT NULL DEFAULT 'auto',
+                original_voice_mode TEXT NOT NULL DEFAULT 'keep',
+                tts_status TEXT NOT NULL DEFAULT 'DISABLED',
+                tts_error TEXT,
+                output_dubbed_video TEXT,
+                plugin_plan_json TEXT,
+                runtime_config_json TEXT
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO tasks (id, url, source_lang, target_lang, mode, burn, model, engine, status, progress, created_at, updated_at) "
+            "VALUES ('task-v1', 'https://example.com', 'en', 'zh-CN', 'bilingual', 'hard', 'local:tiny', 'deepseek', 'SUCCESS', 100, 1, 2)"
+        )
+        conn.execute("PRAGMA user_version = 1")
+
+    migrated = TaskStore(db_path)
+    rec = migrated.get("task-v1")
+    assert rec is not None
+    assert rec.subtitle_style is None
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == TaskStore.SCHEMA_VERSION

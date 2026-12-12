@@ -841,6 +841,10 @@ def _run(task_id: str) -> None:
         tts_model=(str((tts_snapshot or {}).get("model") or (tts_model or {}).get("model") or "") or None),
         tts_provider=str((tts_snapshot or {}).get("provider") or (tts_model or {}).get("provider", "kokoro") or "kokoro"),
         original_voice_mode=getattr(rec, "original_voice_mode", "keep"),
+        subtitle_style=(
+            plugin_plan["slots"].get("render.subtitle", {}).get("config", {}).get("style")
+            or getattr(rec, "subtitle_style", None)
+        ),
     )
 
     last_state = {

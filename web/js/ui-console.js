@@ -306,6 +306,10 @@ export function collectTaskPayload(form) {
     originalVoiceMode: form.elements.originalVoiceMode.value,
     pluginInstances: collectTaskPluginInstances(form),
   };
+  const subtitleStyle = ($("#subtitleStyle")?.value ?? form.elements?.subtitleStyle?.value ?? "").trim();
+  if (payload.needSubtitle && subtitleStyle) {
+    payload.subtitleStyle = subtitleStyle;
+  }
   if (!payload.needSubtitle) {
     if (!payload.model) delete payload.model;
     if (!payload.engine) delete payload.engine;

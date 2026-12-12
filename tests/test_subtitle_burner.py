@@ -72,17 +72,24 @@ def test_hard_cmd_uses_subtitles_filter(inputs, tmp_path, monkeypatch):
     monkeypatch.setattr(sb, "has_subtitles_filter", lambda b: True)  # 假装有 libass
     monkeypatch.setattr(sb, "ensure_task_dir", _ensure(out_dir))
     monkeypatch.setattr(sb, "probe_duration", lambda p, b: 10.0)
+    monkeypatch.setattr(sb, "probe_resolution", lambda p, b: (1920, 1080))
     monkeypatch.setattr(sb, "run_ffmpeg", fake_run)
 
-    res = burn_subtitles(video, srt, "task1", mode="hard")
+    res = burn_subtitles(video, srt, "task1", mode="hard", style="dark_box")
     assert res.mode == "hard"
     assert res.output_path.exists()
     cmd = captured["cmd"]
-    # 滤镜引用 safe basename tmp_burn.srt，配合 out_dir cwd 规避路径转义
-    assert any("subtitles=tmp_burn.srt" in str(c) for c in cmd)
+    # 滤镜引用 safe basename tmp_burn.ass，配合 out_dir cwd 规避路径转义
+    assert any("subtitles=tmp_burn.ass" in str(c) for c in cmd)
     assert "-c:v" in cmd
     assert "-c:a" in cmd and "copy" in cmd
     assert captured["cwd"] == str(out_dir.resolve())
+    ass_export = out_dir / "subtitles.ass"
+    assert ass_export.is_file()
+    ass_content = ass_export.read_text(encoding="utf-8")
+    assert "PlayResX: 1920" in ass_content
+    assert "PlayResY: 1080" in ass_content
+    assert ",3," in ass_content
 
 
 @pytest.mark.parametrize("filename", [
@@ -102,15 +109,17 @@ def test_hard_burn_with_special_chars_in_filename(inputs, tmp_path, monkeypatch,
     def fake_run(cmd, on_tick=None, **kw):
         captured["cmd"] = cmd
         captured["cwd"] = kw.get("cwd")
-        # Ensure tmp_burn.srt was copied into out_dir during run_ffmpeg
-        tmp_burn = Path(kw["cwd"]) / "tmp_burn.srt"
+        # Ensure tmp_burn.ass was generated into out_dir during run_ffmpeg
+        tmp_burn = Path(kw["cwd"]) / "tmp_burn.ass"
         assert tmp_burn.exists()
+        assert "[Script Info]" in tmp_burn.read_text(encoding="utf-8")
         Path(cmd[-1]).write_bytes(b"out")
 
     out_dir = tmp_path / "out_task"
     monkeypatch.setattr(sb, "has_subtitles_filter", lambda b: True)
     monkeypatch.setattr(sb, "ensure_task_dir", _ensure(out_dir))
     monkeypatch.setattr(sb, "probe_duration", lambda p, b: 10.0)
+    monkeypatch.setattr(sb, "probe_resolution", lambda p, b: None)
     monkeypatch.setattr(sb, "run_ffmpeg", fake_run)
 
     res = burn_subtitles(video, special_srt, "task_special", mode="hard")
@@ -118,11 +127,12 @@ def test_hard_burn_with_special_chars_in_filename(inputs, tmp_path, monkeypatch,
     assert res.output_path.exists()
     cmd = captured["cmd"]
 
-    # Filter argument should use safe ASCII filename "tmp_burn.srt"
-    assert any("subtitles=tmp_burn.srt" in str(c) for c in cmd)
+    # Filter argument should use safe ASCII filename "tmp_burn.ass"
+    assert any("subtitles=tmp_burn.ass" in str(c) for c in cmd)
     assert captured["cwd"] == str(out_dir.resolve())
     # Temporary file should be cleaned up after burn finishes
-    assert not (out_dir / "tmp_burn.srt").exists()
+    assert not (out_dir / "tmp_burn.ass").exists()
+    assert "PlayResX: 1280" in (out_dir / "subtitles.ass").read_text(encoding="utf-8")
 
 
 def test_hard_mode_requires_libass(inputs, tmp_path, monkeypatch):
@@ -328,12 +338,13 @@ def test_hard_burn_falls_back_to_libx264_when_hw_encoder_fails(inputs, tmp_path,
     monkeypatch.setattr(sb, "resolve_burn_encoder", lambda _b: "h264_videotoolbox")
     monkeypatch.setattr(sb, "ensure_task_dir", _ensure(out_dir))
     monkeypatch.setattr(sb, "probe_duration", lambda p, b: 10.0)
+    monkeypatch.setattr(sb, "probe_resolution", lambda p, b: (1280, 720))
     monkeypatch.setattr(sb, "run_ffmpeg", fake_run)
 
     res = burn_subtitles(video, srt, "task_hw_fallback", mode="hard")
     assert calls == ["h264_videotoolbox", "libx264"]
     assert res.output_path.read_bytes() == b"good-mp4"
-    assert not (out_dir / "tmp_burn.srt").exists()
+    assert not (out_dir / "tmp_burn.ass").exists()
 
 
 def test_hard_burn_does_not_retry_when_libx264_fails(inputs, tmp_path, monkeypatch):
@@ -348,6 +359,7 @@ def test_hard_burn_does_not_retry_when_libx264_fails(inputs, tmp_path, monkeypat
     monkeypatch.setattr(sb, "resolve_burn_encoder", lambda _b: "libx264")
     monkeypatch.setattr(sb, "ensure_task_dir", _ensure(tmp_path / "out"))
     monkeypatch.setattr(sb, "probe_duration", lambda p, b: 10.0)
+    monkeypatch.setattr(sb, "probe_resolution", lambda p, b: (1280, 720))
     monkeypatch.setattr(sb, "run_ffmpeg", fake_run)
 
     with pytest.raises(BurnError, match="libx264 failed"):
@@ -374,6 +386,7 @@ def test_hard_burn_does_not_retry_libx264_when_cancelled_signal_is_set(inputs, t
     monkeypatch.setattr(sb, "resolve_burn_encoder", lambda _b: "h264_videotoolbox")
     monkeypatch.setattr(sb, "ensure_task_dir", _ensure(out_dir))
     monkeypatch.setattr(sb, "probe_duration", lambda p, b: 10.0)
+    monkeypatch.setattr(sb, "probe_resolution", lambda p, b: (1280, 720))
     monkeypatch.setattr(sb, "run_ffmpeg", fake_run)
 
     try:
@@ -383,7 +396,7 @@ def test_hard_burn_does_not_retry_libx264_when_cancelled_signal_is_set(inputs, t
         unregister_cancellation_signal(task_id)
 
     assert calls == ["h264_videotoolbox"]
-    assert not (out_dir / "tmp_burn.srt").exists()
+    assert not (out_dir / "tmp_burn.ass").exists()
 
 
 def test_hard_burn_does_not_retry_libx264_when_cancel_check_raises(inputs, tmp_path, monkeypatch):
@@ -407,10 +420,30 @@ def test_hard_burn_does_not_retry_libx264_when_cancel_check_raises(inputs, tmp_p
     monkeypatch.setattr(sb, "resolve_burn_encoder", lambda _b: "h264_nvenc")
     monkeypatch.setattr(sb, "ensure_task_dir", _ensure(out_dir))
     monkeypatch.setattr(sb, "probe_duration", lambda p, b: 10.0)
+    monkeypatch.setattr(sb, "probe_resolution", lambda p, b: (1280, 720))
     monkeypatch.setattr(sb, "run_ffmpeg", fake_run)
 
     with pytest.raises(PluginCancelled):
         burn_subtitles(video, srt, "task_hw_cancel_cb", mode="hard", cancel_check=cancel_check)
 
     assert calls == ["h264_nvenc"]
-    assert not (out_dir / "tmp_burn.srt").exists()
+    assert not (out_dir / "tmp_burn.ass").exists()
+
+
+@pytest.mark.skipif(not _has_subtitles_filter(), reason="ffmpeg 缺少 subtitles 滤镜（libass）")
+def test_burn_hard_bilingual_ass_real(tmp_path, monkeypatch):
+    video = _make_video(tmp_path)
+    srt = tmp_path / "bilingual.srt"
+    write_srt([Subtitle(1, 0.0, 1.0, "Hello {ASS} \\ test\n你好世界")], srt)
+    out_dir = tmp_path / "out"
+    monkeypatch.setattr(sb, "ensure_task_dir", _ensure(out_dir))
+
+    res = burn_subtitles(video, srt, "task_ass", mode="hard", style="dark_box")
+    assert res.output_path.exists() and res.filesize > 0
+    ass_file = out_dir / "subtitles.ass"
+    assert ass_file.is_file()
+    ass_text = ass_file.read_text(encoding="utf-8")
+    assert "PlayResX: 160" in ass_text
+    assert "PlayResY: 120" in ass_text
+    assert "Hello \\{ASS\\} \\\\ test" in ass_text
+    assert "你好世界" in ass_text

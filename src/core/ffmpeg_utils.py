@@ -38,6 +38,39 @@ def probe_duration(path: Path | str, ffprobe_bin: str = "ffprobe") -> Optional[f
         return None
 
 
+def probe_resolution(path: Path | str, ffprobe_bin: str = "ffprobe") -> Optional[tuple[int, int]]:
+    """探测主视频流宽高 (width, height)。失败返回 None。"""
+    cmd = [
+        ffprobe_bin,
+        "-v", "error",
+        "-select_streams", "v:0",
+        "-show_entries", "stream=width,height",
+        "-of", "csv=s=x:p=0",
+        str(path),
+    ]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0:
+        return None
+    for raw_line in (out.stdout or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = line.split("x")
+        if len(parts) < 2:
+            continue
+        try:
+            width = int(parts[0].strip())
+            height = int(parts[1].strip())
+        except ValueError:
+            continue
+        if width > 0 and height > 0:
+            return (width, height)
+    return None
+
+
 _subtitles_filter_cache: dict[tuple[object, ...], bool] = {}
 _encoders_cache: dict[tuple[object, ...], frozenset[str]] = {}
 _ENCODER_LINE_RE = re.compile(r"^\s*[VAS][.A-Z]{5}\s+(\S+)")

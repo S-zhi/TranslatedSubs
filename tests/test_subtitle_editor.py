@@ -777,6 +777,33 @@ def test_reburn_400_on_burn_error(client, tmp_path, monkeypatch):
     assert "测试失败" in r.json()["detail"]
 
 
+def test_reburn_accepts_subtitle_style_override_and_rejects_non_string(client, tmp_path, monkeypatch):
+    """请求体中的 subtitleStyle 透传到 burn_subtitles 并落库，非字符串返回 400。"""
+    called = {}
+
+    def fake_burn(video, srt, task_id, on_progress=None, *, mode="hard", output_path=None, style=None):
+        called["mode"] = mode
+        called["style"] = style
+        from src.core.subtitle_burner import BurnResult
+        out = Path(output_path)
+        out.write_bytes(b"\x00\x00\x00\x18ftypisom")
+        return BurnResult(output_path=out, mode=mode, filesize=out.stat().st_size)
+
+    monkeypatch.setattr("src.core.subtitle_burner.burn_subtitles", fake_burn)
+    (tmp_path / client._tid / "source.mp4").write_bytes(b"OLD")
+
+    bad = client.post(f"/api/tasks/{client._tid}/subtitles/burn", json={"subtitleStyle": 123})
+    assert bad.status_code == 400
+
+    r = client.post(
+        f"/api/tasks/{client._tid}/subtitles/burn",
+        json={"mode": "hard", "subtitleStyle": "dark_box"},
+    )
+    assert r.status_code == 200
+    assert called == {"mode": "hard", "style": "dark_box"}
+    assert client._store.get(client._tid).subtitle_style == "dark_box"
+
+
 def test_write_locks_leak_cleanup(client, monkeypatch):
     """测试创建任务并保存字幕后触发锁生成，然后删除任务或清理任务，验证 _write_locks 是否成功回收。"""
     from src.handler.subtitle_editor import _write_locks, _lock_for

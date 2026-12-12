@@ -57,6 +57,7 @@ class TaskCreate(BaseModel):
     ttsEnabled: bool = False
     ttsVoice: str = "auto"
     originalVoiceMode: Literal["keep", "lower", "replace"] = "keep"
+    subtitleStyle: Optional[str] = Field(default=None, max_length=64)
     pluginInstances: Optional[dict[str, str]] = None
 
     @model_validator(mode="after")
@@ -223,6 +224,7 @@ class TaskOut(BaseModel):
     originalVoiceMode: str = "keep"
     ttsStatus: str = "DISABLED"
     ttsError: Optional[str] = None
+    subtitleStyle: Optional[str] = None
     createdAt: int
     updatedAt: int
 
@@ -273,6 +275,7 @@ def to_out(rec: TaskRecord) -> TaskOut:
         originalVoiceMode=getattr(rec, "original_voice_mode", "keep"),
         ttsStatus=getattr(rec, "tts_status", "DISABLED"),
         ttsError=getattr(rec, "tts_error", None),
+        subtitleStyle=getattr(rec, "subtitle_style", None),
         createdAt=rec.created_at,
         updatedAt=rec.updated_at,
     )
