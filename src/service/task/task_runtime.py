@@ -279,7 +279,7 @@ def progress_events(
     to_out: Callable[[Any], Any],
     sleep: Callable[[float], None] | None = None,
 ) -> Iterable[str]:
-    """生成任务 SSE 事件，包含心跳、终态和超时事件。"""
+    """生成任务 SSE 事件，包含心跳、终态和超时重连事件。"""
 
     last: tuple[str, int] | None = None
     start_time = time.time()
@@ -308,7 +308,7 @@ def progress_events(
             last_sent = now
 
         if now - start_time >= timeout_sec:
-            yield 'event: timeout\ndata: {"error":"stream timeout"}\n\n'
+            yield 'retry: 1000\nevent: reconnect\ndata: {"retry":1000,"error":"stream timeout"}\n\n'
             return
         (sleep or time.sleep)(1)
 
