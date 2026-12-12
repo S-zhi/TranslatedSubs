@@ -30,7 +30,6 @@ from src.config import (
     SOURCE_VIDEO_STEM,
     TRANSLATED_SRT,
     artifact_name,
-    settings,
     task_dir,
 )
 from src.config.config_repository import get_config_provider
@@ -221,13 +220,6 @@ class DriveSyncRequest(BaseModel):
 
 
 # ---------- Redis 保留策略 ----------
-
-_RETENTION_FILE = ".retention.json"
-
-
-def _retention_path() -> Path:
-    return settings.data_dir / _RETENTION_FILE
-
 
 def _load_retention() -> RetentionOut:
     snapshot = get_config_provider().read()
