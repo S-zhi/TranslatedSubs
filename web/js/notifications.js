@@ -7,8 +7,8 @@
  *
  * 状态机：基于 store 的状态枚举，识别三类需要通知的转移：
  *   - PENDING -> 任意非 PENDING/终态：任务开始处理
- *   - 任意非 PENDING/终态 -> SUCCESS：处理完成
- *   - 任意非 PENDING/终态 -> FAILED：处理失败
+ *   - 任意非终态（含 PENDING 与运行中状态）-> SUCCESS：处理完成
+ *   - 任意非终态（含 PENDING 与运行中状态）-> FAILED：处理失败
  * 同一任务短时间内重复触发会被节流（throttleMs 默认 60s）。
  */
 
@@ -63,12 +63,11 @@ export function decideNotification(task, prevStatus) {
 
   const isTerminal = TERMINAL.has(next);
   const isActive = !isTerminal && next !== "PENDING";
-  const wasActive =
-    !!prevStatus && !TERMINAL.has(prevStatus) && prevStatus !== "PENDING";
+  const canNotifyTerminal = !!prevStatus && !TERMINAL.has(prevStatus);
 
   let kind = null;
-  if (next === "SUCCESS" && wasActive) kind = "success";
-  else if (next === "FAILED" && wasActive) kind = "failed";
+  if (next === "SUCCESS" && canNotifyTerminal) kind = "success";
+  else if (next === "FAILED" && canNotifyTerminal) kind = "failed";
   else if (isActive && prevStatus === "PENDING") kind = "started";
 
   if (!kind) return null;
@@ -120,6 +119,11 @@ export function createNotifications(deps) {
         /* 某些环境会抛错（隐私模式/旧版），忽略即可 */
       }
     }
+  }
+
+  /* 预登记主动新建或重试的任务 ID，避免其首条 SSE 状态跃迁被当作存量回填吞掉。 */
+  function prime(taskId) {
+    if (taskId) seen.add(taskId);
   }
 
   function forget(taskId) {
@@ -191,6 +195,7 @@ export function createNotifications(deps) {
     isEnabled,
     setEnabled,
     notify,
+    prime,
     forget,
     reset,
   };

@@ -52,11 +52,21 @@ test("decideNotification: active -> active 不通知（只是进度前进）", (
   );
 });
 
-test("decideNotification: PENDING -> 终态（如重试后立刻失败）不算 started", () => {
-  // 任务以 PENDING 进入立刻失败：没有"开始"这一通知，但属于异常路径；
-  // 此处只验证不会错误地归类为 started。
-  const d = decideNotification({ id: "a", status: "FAILED" }, "PENDING");
-  assert.equal(d, null);
+test("decideNotification: PENDING -> SUCCESS/FAILED 触发终态通知且不误归类为 started", () => {
+  const failed = decideNotification({ id: "a", status: "FAILED", error: "boom" }, "PENDING");
+  assert.ok(failed);
+  assert.equal(failed.kind, "failed");
+  assert.equal(failed.title, "任务处理失败");
+  assert.match(failed.body, /boom/);
+
+  const succeeded = decideNotification({ id: "a", status: "SUCCESS" }, "PENDING");
+  assert.ok(succeeded);
+  assert.equal(succeeded.kind, "success");
+  assert.equal(succeeded.title, "任务已完成");
+
+  assert.equal(decideNotification({ id: "a", status: "CANCELLED" }, "PENDING"), null);
+  assert.equal(decideNotification({ id: "a", status: "SUCCESS" }, "FAILED"), null);
+  assert.equal(decideNotification({ id: "a", status: "FAILED" }, "CANCELLED"), null);
 });
 
 test("decideNotification: 无 task / 无 id / 无 status 时返回 null", () => {
@@ -342,4 +352,58 @@ test("setEnabled 写入 localStorage 并请求权限", async () => {
   await api.setEnabled(false);
   await api.setEnabled(true);
   assert.equal(requested, 1);
+});
+
+test("notify: prime 预登记后，首条 SSE 直接进入 DOWNLOADING / SUCCESS / FAILED 均可正常通知", () => {
+  const store = mockStorage();
+  const { Ctor, calls } = mockNotification();
+  let t = 0;
+  const api = createNotifications({
+    Notification: Ctor,
+    localStorage: store,
+    window: { addEventListener: () => {} },
+    now: () => t,
+    throttleMs: 60_000,
+  });
+  api.setEnabled(true);
+  calls.length = 0;
+
+  // 1) 未 prime 的存量任务，首条 SSE 仍静默
+  const unprimed = api.notify({ id: "existing-1", status: "DOWNLOADING" }, "PENDING");
+  assert.equal(unprimed.fired, false);
+  assert.equal(unprimed.reason, "first-update");
+
+  // 2) 新建任务 prime 后，首条 SSE 即 DOWNLOADING -> 触发 started
+  api.prime("new-1");
+  const r1 = api.notify({ id: "new-1", status: "DOWNLOADING" }, "PENDING");
+  assert.equal(r1.fired, true);
+  assert.equal(r1.kind, "started");
+
+  // 3) 秒级完成：prime 后首条 SSE 即 SUCCESS -> 触发 success
+  t += 50;
+  api.prime("fast-ok");
+  const r2 = api.notify({ id: "fast-ok", status: "SUCCESS" }, "PENDING");
+  assert.equal(r2.fired, true);
+  assert.equal(r2.kind, "success");
+
+  // 4) 秒级失败：prime 后首条 SSE 即 FAILED -> 触发 failed
+  t += 50;
+  api.prime("fast-fail");
+  const r3 = api.notify({ id: "fast-fail", status: "FAILED", error: "invalid url" }, "PENDING");
+  assert.equal(r3.fired, true);
+  assert.equal(r3.kind, "failed");
+
+  // 5) 重试场景：forget 后再 prime，首条 SSE 仍可再次触发 started
+  t += 50;
+  api.forget("new-1");
+  api.prime("new-1");
+  const r4 = api.notify({ id: "new-1", status: "DOWNLOADING" }, "PENDING");
+  assert.equal(r4.fired, true);
+  assert.equal(r4.kind, "started");
+
+  assert.equal(calls.length, 4);
+  assert.equal(calls[0].title, "任务已开始处理");
+  assert.equal(calls[1].title, "任务已完成");
+  assert.equal(calls[2].title, "任务处理失败");
+  assert.equal(calls[3].title, "任务已开始处理");
 });
