@@ -1952,6 +1952,66 @@ def test_upload_duration_exceeds_max_400_and_cleanup(client, monkeypatch):
     assert _count_task_dirs(client._tmp) == before
 
 
+def test_upload_probe_duration_exception_500_and_cleanup(client, monkeypatch):
+    """probe_duration 抛出未预期异常时返回 500，并清理数据库记录与任务目录。"""
+    enqueued = []
+    monkeypatch.setattr(tasks_routes, "enqueue_pipeline", enqueued.append)
+
+    def boom(_path, _bin):
+        raise RuntimeError("ffprobe crashed")
+
+    monkeypatch.setattr(tasks_routes, "probe_duration", boom)
+
+    before = _count_task_dirs(client._tmp)
+    r = _upload(client, _filename="clip.mp4", _content=b"VIDEO")
+    assert r.status_code == 500
+    assert "视频时长探测失败" in r.json()["detail"]
+    assert enqueued == []
+    assert client.get("/api/tasks").json() == []
+    assert _count_task_dirs(client._tmp) == before
+
+
+def test_upload_replace_exception_500_and_cleanup(client, monkeypatch):
+    """dest_part.replace 抛出异常时返回 500，不入队并清理数据库记录与 .part 文件。"""
+    enqueued = []
+    monkeypatch.setattr(tasks_routes, "enqueue_pipeline", enqueued.append)
+    orig_replace = pathlib.Path.replace
+
+    def boom(self, target):
+        if self.name.endswith(".part"):
+            raise OSError("rename failed")
+        return orig_replace(self, target)
+
+    monkeypatch.setattr(pathlib.Path, "replace", boom)
+
+    before = _count_task_dirs(client._tmp)
+    r = _upload(client, _filename="clip.mp4", _content=b"VIDEO")
+    assert r.status_code == 500
+    assert "提交上传任务失败" in r.json()["detail"]
+    assert enqueued == []
+    assert client.get("/api/tasks").json() == []
+    assert _count_task_dirs(client._tmp) == before
+
+
+def test_upload_enqueue_exception_500_and_cleanup(client, monkeypatch):
+    """enqueue_pipeline 抛出异常时返回 500，并回滚数据库记录与已落盘的源视频目录。"""
+    attempted = []
+
+    def boom(task_id):
+        attempted.append(task_id)
+        raise RuntimeError("executor down")
+
+    monkeypatch.setattr(tasks_routes, "enqueue_pipeline", boom)
+
+    before = _count_task_dirs(client._tmp)
+    r = _upload(client, _filename="clip.mp4", _content=b"VIDEO")
+    assert r.status_code == 500
+    assert "提交上传任务失败" in r.json()["detail"]
+    assert len(attempted) == 1
+    assert client.get("/api/tasks").json() == []
+    assert _count_task_dirs(client._tmp) == before
+
+
 # ---------- to_out() 链路新增字段透出 ----------
 
 def test_to_out_exposes_source_type_and_need_subtitle():
