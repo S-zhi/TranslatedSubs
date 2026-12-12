@@ -6,6 +6,7 @@ import { $, $$, el, escapeHtml } from "./utils.js";
 import { Api } from "./api.js";
 import { state, loadTasks } from "./store.js";
 import { toast } from "./toast.js";
+import { translate } from "./i18n.js";
 
 const RUNNING = new Set([
   "PENDING", "DOWNLOADING", "EXTRACTING",
@@ -100,6 +101,7 @@ const local = {
   loading: false,
   refreshTimer: null,
   visibilityRefreshRegistered: false,
+  localeRefreshRegistered: false,
   driveSync: null,
 };
 
@@ -158,6 +160,20 @@ export function initStorage() {
   document.addEventListener("viewchange", (e) => {
     if (e.detail && e.detail.view === "storage") refresh();
   });
+  if (!local.localeRefreshRegistered) {
+    document?.addEventListener?.("localechange", () => {
+      if (local.stats) {
+        renderCards();
+        renderTable();
+      } else {
+        updateActions();
+      }
+      if (local.driveSync) {
+        renderDriveSync();
+      }
+    });
+    local.localeRefreshRegistered = true;
+  }
 
   startAutoRefresh();
 }
@@ -209,7 +225,7 @@ async function refresh(showToast = false) {
       renderCards();
       renderTable();
     }
-    if (showToast) toast("已刷新", "ph-arrow-clockwise");
+    if (showToast) toast(translate("已刷新"), "ph-arrow-clockwise");
   } finally {
     local.loading = false;
   }
@@ -222,12 +238,12 @@ async function saveRetention() {
     renderCards();
     toast(
       v
-        ? `产物保留期：${v} 天以上，任务记录保留`
-        : "产物保留期：不限，任务记录保留",
+        ? translate(`产物保留期：${v} 天以上，任务记录保留`)
+        : translate("产物保留期：不限，任务记录保留"),
       "ph-check",
     );
   } catch (e) {
-    toast(e.message || "保存保留策略失败", "ph-warning-circle");
+    toast(e.message || translate("保存保留策略失败"), "ph-warning-circle");
   }
 }
 
@@ -238,12 +254,15 @@ function renderCards() {
   const completedTaskCount = byTask.filter((task) => task.status === "SUCCESS").length;
   const runningTaskCount = byTask.filter((task) => RUNNING.has(task.status)).length;
   els.total.textContent = formatBytes(totalBytes);
+  const completedSummary = (byKind.source || 0) > 0
+    ? translate(`源视频 ${formatBytes(byKind.source)} · 共 ${completedTaskCount} 个已完成任务`)
+    : translate(`共 ${completedTaskCount} 个已完成任务`);
   els.totalSub.textContent = completedTaskCount
-    ? `${(byKind.source || 0) > 0 ? "源视频 " + formatBytes(byKind.source) + " · " : ""}共 ${completedTaskCount} 个已完成任务`
-    : "尚未生成任何产物";
+    ? completedSummary
+    : translate("尚未生成任何产物");
   els.tasks.textContent = String(completedTaskCount);
   els.cleanable.textContent = String(runningTaskCount);
-  els.cleanableSub.textContent = runningTaskCount > 0 ? "正在运行" : "暂无运行中任务";
+  els.cleanableSub.textContent = translate(runningTaskCount > 0 ? "正在运行" : "暂无运行中任务");
 }
 
 function buildFallbackTasksById() {
@@ -281,7 +300,7 @@ function renderTable() {
   if (!stats || stats.byTask.length === 0) {
     els.table.hidden = true;
     els.empty.hidden = false;
-    setEmptyText(EMPTY_TEXT_DEFAULT);
+    setEmptyText(translate(EMPTY_TEXT_DEFAULT));
     updateActions();
     return;
   }
@@ -296,7 +315,7 @@ function renderTable() {
   if (rows.length === 0) {
     els.table.hidden = true;
     els.empty.hidden = false;
-    setEmptyText(EMPTY_TEXT_FILTERED);
+    setEmptyText(translate(EMPTY_TEXT_FILTERED));
     updateActions();
     return;
   }
@@ -318,7 +337,7 @@ function renderTable() {
     cb.type = "checkbox";
     cb.checked = local.selected.has(t.taskId);
     cb.disabled = isRunning;
-    cb.title = isRunning ? "运行中任务会被自动跳过" : "选择此任务";
+    cb.title = translate(isRunning ? "运行中任务会被自动跳过" : "选择此任务");
     cb.setAttribute("aria-label", cb.title);
     const checkBox = el("span", "storage-check__box");
     checkBox.setAttribute("aria-hidden", "true");
@@ -329,7 +348,7 @@ function renderTable() {
     // 标题
     const titleTd = el("td", "storage-table__title");
     const titleMain = el("div", "storage-table__title-main");
-    titleMain.textContent = t.title || "处理中的视频";
+    titleMain.textContent = t.title || translate("处理中的视频");
     const titleId = el("div", "storage-table__title-id");
     titleId.textContent = t.taskId;
     titleTd.append(titleMain, titleId);
@@ -337,7 +356,8 @@ function renderTable() {
     // 状态
     const statusTd = el("td", "storage-table__status");
     const badge = el("span", "storage-badge " + badgeClass(t.status));
-    badge.innerHTML = `<i class="ph ${badgeIcon(t.status)}"></i>${STATUS_LABEL[t.status] || t.status}`;
+    const statusLabel = translate(STATUS_LABEL[t.status] || t.status);
+    badge.innerHTML = `<i class="ph ${badgeIcon(t.status)}"></i>${escapeHtml(statusLabel)}`;
     statusTd.append(badge);
 
     // 产物
@@ -345,7 +365,7 @@ function renderTable() {
     const list = el("div", "storage-table__artifacts-list");
     if (t.artifactCount === 0) {
       const chip = el("span", "storage-table__art-chip");
-      chip.textContent = "无产物";
+      chip.textContent = translate("无产物");
       list.append(chip);
     } else {
       // 聚合同类
@@ -355,7 +375,7 @@ function renderTable() {
       }
       for (const k of Object.keys(grouped)) {
         const chip = el("span", "storage-table__art-chip");
-        const label = KIND_LABEL[k] || k;
+        const label = translate(KIND_LABEL[k] || k);
         chip.textContent = grouped[k] > 1 ? `${label} ×${grouped[k]}` : label;
         chip.title = t.artifacts
           .filter((a) => a.kind === k)
@@ -378,8 +398,8 @@ function renderTable() {
     const actionTd = el("td", "storage-table__action");
     const preview = el("button", "btn btn--ghost btn--sm");
     preview.type = "button";
-    preview.innerHTML = `<i class="ph ph-folder-open"></i><span>打开文件夹</span>`;
-    preview.title = "打开任务文件夹";
+    preview.innerHTML = `<i class="ph ph-folder-open"></i><span>${escapeHtml(translate("打开文件夹"))}</span>`;
+    preview.title = translate("打开任务文件夹");
     preview.addEventListener("click", () => openTaskResource(t.taskId, t.title || t.taskId));
     actionTd.append(preview);
     tr.append(checkTd, titleTd, statusTd, artTd, sizeTd, ageTd, actionTd);
@@ -394,21 +414,21 @@ async function openTaskResource(taskId, title) {
     const capability = await Api.folderCapability(taskId);
     if (capability.mode === "system") {
       await Api.openFolder(taskId);
-      toast("已打开服务器文件夹", "ph-folder-open");
+      toast(translate("已打开服务器文件夹"), "ph-folder-open");
       return;
     }
     showTaskBrowser(taskId, title);
   } catch (error) {
-    toast(error.message || "打开文件夹失败", "ph-warning-circle");
+    toast(error.message || translate("打开文件夹失败"), "ph-warning-circle");
   }
 }
 
 function showTaskBrowser(taskId, title) {
   const overlay = el("div", "resource-browser");
   overlay.innerHTML = `<div class="resource-browser__panel" role="dialog" aria-modal="true">
-    <div class="resource-browser__head"><strong>${escapeHtml(title)}</strong><button class="iconbtn" aria-label="关闭"><i class="ph ph-x"></i></button></div>
-    <div class="resource-browser__crumb">任务产物 / <span></span></div>
-    <div class="resource-browser__body"><span>正在读取…</span></div>
+    <div class="resource-browser__head"><strong>${escapeHtml(title)}</strong><button class="iconbtn" aria-label="${escapeHtml(translate("关闭"))}"><i class="ph ph-x"></i></button></div>
+    <div class="resource-browser__crumb">${escapeHtml(translate("任务产物"))} / <span></span></div>
+    <div class="resource-browser__body"><span>${escapeHtml(translate("正在读取…"))}</span></div>
   </div>`;
   const body = overlay.querySelector(".resource-browser__body");
   const crumb = overlay.querySelector(".resource-browser__crumb span");
@@ -421,35 +441,35 @@ function showTaskBrowser(taskId, title) {
     currentPath = path;
     try {
       const data = await Api.listTaskFiles(taskId, path);
-      crumb.textContent = path || "根目录";
+      crumb.textContent = path || translate("根目录");
       body.replaceChildren();
       if (path) {
         const up = el("button", "resource-browser__entry resource-browser__up");
-        up.textContent = "↑ 返回上级";
+        up.textContent = translate("↑ 返回上级");
         up.addEventListener("click", () => load(path.split("/").slice(0, -1).join("/")));
         body.append(up);
       }
       for (const entry of data.entries) {
         const button = el("button", "resource-browser__entry");
-        button.innerHTML = `<i class="ph ${entry.directory ? "ph-folder" : "ph-file"}"></i><span>${escapeHtml(entry.name)}</span><small>${entry.directory ? "目录" : formatBytes(entry.size)}</small>`;
+        button.innerHTML = `<i class="ph ${entry.directory ? "ph-folder" : "ph-file"}"></i><span>${escapeHtml(entry.name)}</span><small>${entry.directory ? escapeHtml(translate("目录")) : formatBytes(entry.size)}</small>`;
         button.addEventListener("click", () => entry.directory
           ? load(entry.path)
           : window.open(Api.taskFileUrl(taskId, entry.path), "_blank"));
         body.append(button);
       }
-      if (!data.entries.length) body.textContent = "目录为空";
-    } catch (error) { body.textContent = error.message || "读取失败"; }
+      if (!data.entries.length) body.textContent = translate("目录为空");
+    } catch (error) { body.textContent = error.message || translate("读取失败"); }
   };
   void load(currentPath);
 }
 
 function formatAgeFromMs(ms) {
   const days = Math.max(0, Math.floor((Date.now() - ms) / 86400000));
-  if (days === 0) return "今天";
-  if (days === 1) return "1 天前";
-  if (days < 30) return `${days} 天前`;
+  if (days === 0) return translate("今天");
+  if (days === 1) return translate("1 天前");
+  if (days < 30) return translate(`${days} 天前`);
   const months = Math.floor(days / 30);
-  return months < 12 ? `${months} 个月前` : `${Math.floor(months / 12)} 年前`;
+  return months < 12 ? translate(`${months} 个月前`) : translate(`${Math.floor(months / 12)} 年前`);
 }
 
 /* ---------- 选择 / 动作状态 ---------- */
@@ -487,7 +507,7 @@ function selectAll(on) {
 
 function updateActions() {
   const n = local.selected.size;
-  els.selInfo.textContent = n > 0 ? `已选 ${n} 项` : "未选择";
+  els.selInfo.textContent = n > 0 ? translate(`已选 ${n} 项`) : translate("未选择");
   const hasSelection = n > 0;
   const syncing = Boolean(local.driveSync?.active);
   els.apply.disabled = !hasSelection || syncing;
@@ -544,16 +564,16 @@ async function runDriveSync(direction) {
       if (current.state === "CANCELLED") break;
     }
     if (local.driveSync.cancelled) {
-      toast("Drive 同步已取消", "ph-x-circle");
+      toast(translate("Drive 同步已取消"), "ph-x-circle");
     } else if (local.driveSync.failures > 0) {
-      toast(`Drive 同步完成，${local.driveSync.failures} 个任务存在失败项`, "ph-warning");
+      toast(translate(`Drive 同步完成，${local.driveSync.failures} 个任务存在失败项`), "ph-warning");
     } else {
-      toast(direction === "UPLOAD" ? "本地产物已逐项上传到 Drive" : "Drive 产物已逐项恢复到本地", "ph-check-circle");
+      toast(translate(direction === "UPLOAD" ? "本地产物已逐项上传到 Drive" : "Drive 产物已逐项恢复到本地"), "ph-check-circle");
     }
     await refresh();
     await loadTasks();
   } catch (error) {
-    if (!local.driveSync.cancelled) toast(error.message || "Drive 同步失败", "ph-warning");
+    if (!local.driveSync.cancelled) toast(error.message || translate("Drive 同步失败"), "ph-warning");
   } finally {
     if (local.driveSync) local.driveSync.active = false;
     renderDriveSync();
@@ -569,7 +589,7 @@ async function cancelDriveSync() {
     try {
       sync.batch = await Api.cancelDriveBatch(sync.batchId);
     } catch (error) {
-      toast(error.message || "取消 Drive 同步失败", "ph-warning");
+      toast(error.message || translate("取消 Drive 同步失败"), "ph-warning");
     }
   }
   renderDriveSync();
@@ -583,7 +603,7 @@ function renderDriveSync() {
     return;
   }
   els.driveSync.hidden = false;
-  const directionLabel = sync.direction === "UPLOAD" ? "上传到 Drive" : "从 Drive 下载";
+  const directionLabel = translate(sync.direction === "UPLOAD" ? "上传到 Drive" : "从 Drive 下载");
   const taskId = sync.taskIds[sync.index] || "—";
   const batch = sync.batch || {};
   const entries = Array.isArray(batch.entries) ? batch.entries : [];
@@ -591,18 +611,18 @@ function renderDriveSync() {
   const completed = Number(batch.completedEntries || 0);
   const total = Number(batch.totalEntries || entries.length || 0);
   els.driveSyncTitle.textContent = `${directionLabel} · ${taskId}`;
-  els.driveSyncMeta.textContent = `${sync.index + 1}/${sync.taskIds.length} 个任务 · ${completed}/${total} 个产物已完成 · ${batch.state || "PENDING"}`;
+  els.driveSyncMeta.textContent = translate(`${sync.index + 1}/${sync.taskIds.length} 个任务 · ${completed}/${total} 个产物已完成 · ${batch.state || "PENDING"}`);
   els.driveSyncCancel.hidden = !sync.active;
   els.driveSyncBody.replaceChildren();
   if (entries.length === 0 && !["SUCCESS", "FAILED", "CANCELLED"].includes(batch.state)) {
     const loading = el("span", "storage-sync__item storage-sync__item--active");
-    loading.textContent = "正在读取 Drive 文件列表";
+    loading.textContent = translate("正在读取 Drive 文件列表");
     els.driveSyncBody.append(loading);
     return;
   }
   if (pending.length === 0) {
     const done = el("span", "storage-sync__item storage-sync__item--success");
-    done.textContent = batch.state === "FAILED" ? "存在失败项，可重试" : "待处理列表已清空";
+    done.textContent = translate(batch.state === "FAILED" ? "存在失败项，可重试" : "待处理列表已清空");
     els.driveSyncBody.append(done);
     return;
   }
@@ -612,8 +632,8 @@ function renderDriveSync() {
       : (entry.state === "TRANSFERRING" ? "storage-sync__item--active" : "");
     const item = el("span", `storage-sync__item ${stateClass}`.trim());
     item.textContent = entry.state === "FAILED"
-      ? `${entry.name} · 失败`
-      : `${entry.name} · ${entry.state || "等待中"}`;
+      ? translate(`${entry.name} · 失败`)
+      : `${entry.name} · ${entry.state || translate("等待中")}`;
     if (entry.error) item.title = entry.error;
     els.driveSyncBody.append(item);
   }
@@ -630,25 +650,25 @@ function buildBody() {
 
 async function runApply() {
   if (local.selected.size === 0) return;
-  const kindLabel = local.kindFilter ? (KIND_LABEL[local.kindFilter] || local.kindFilter) : "";
+  const kindLabel = local.kindFilter ? translate(KIND_LABEL[local.kindFilter] || local.kindFilter) : "";
   const confirmMsg = kindLabel
-    ? `确定要清理所选任务的「${kindLabel}」类产物吗？\n\n当前仅清理该类别产物，运行中任务会被自动跳过。\n该操作不可撤销。`
-    : `确定要清理所选任务吗？\n\n运行中任务会被自动跳过。\n该操作不可撤销。`;
+    ? translate(`确定要清理所选任务的「${kindLabel}」类产物吗？\n\n当前仅清理该类别产物，运行中任务会被自动跳过。\n该操作不可撤销。`)
+    : translate("确定要清理所选任务吗？\n\n运行中任务会被自动跳过。\n该操作不可撤销。");
   if (!confirm(confirmMsg)) return;
 
   els.apply.disabled = true;
   try {
     const res = await Api.runCleanup(buildBody());
     const msg = res.note || (res.deletedTasks
-      ? `已清理 ${res.deletedTasks} 个任务，释放 ${formatBytes(res.deletedBytes)}`
-      : `已清理 ${formatBytes(res.deletedBytes)} 产物`);
+      ? translate(`已清理 ${res.deletedTasks} 个任务，释放 ${formatBytes(res.deletedBytes)}`)
+      : translate(`已清理 ${formatBytes(res.deletedBytes)} 产物`));
     toast(msg, "ph-trash");
     local.selected.clear();
     await refresh();
     // 任务列表也需要同步
     await loadTasks();
   } catch (e) {
-    toast(e.message || "执行清理失败", "ph-warning-circle");
+    toast(e.message || translate("执行清理失败"), "ph-warning-circle");
   } finally {
     els.apply.disabled = false;
     updateActions();

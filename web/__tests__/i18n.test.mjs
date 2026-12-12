@@ -56,3 +56,48 @@ test("localized guidance keeps subtitle filenames exact", () => {
     assert.ok(translate(guidance, locale).includes("translated.srt"), locale);
   }
 });
+
+test("queue and storage status, diagnostic hints, and templates localize in every supported locale", () => {
+  const sources = [
+    "生成配音",
+    "封装配音",
+    "生成配音中",
+    "封装配音中",
+    "配音已生成",
+    "配音已清理",
+    "配音失败",
+    "配音中",
+    "下载配音视频",
+    "请在本地模型设置中下载并检查 Whisper 模型",
+    "检查设置页中的模型密钥或已保存的翻译引擎配置",
+    "需要 API Token",
+    "当前筛选条件下无匹配任务产物",
+    "确定要清理所选任务吗？\n\n运行中任务会被自动跳过。\n该操作不可撤销。",
+  ];
+  const templates = [
+    "资源缺失原因：磁盘故障或读写错误 (errno: 5)",
+    "检查 ffmpeg 是否安装且带 <code>libass</code>",
+    "共 4 个已完成任务",
+    "源视频 1.2 GB · 共 4 个已完成任务",
+    "1/2 个任务 · 3/4 个产物已完成 · TRANSFERRING",
+    "确定要清理所选任务的「成品视频」类产物吗？\n\n当前仅清理该类别产物，运行中任务会被自动跳过。\n该操作不可撤销。",
+  ];
+  for (const locale of Object.keys(UI_LOCALES).filter((item) => item !== "zh-CN")) {
+    assert.deepEqual(
+      Object.keys(LOCALIZED_TEMPLATES[locale]).sort(),
+      Object.keys(LOCALIZED_TEMPLATES.en).sort(),
+      locale,
+    );
+    for (const source of sources) {
+      const translated = translate(source, locale);
+      assert.ok(translated.trim(), `${locale}: ${source}`);
+      assert.notEqual(translated, source, `${locale}: ${source}`);
+    }
+    for (const sample of templates) {
+      const translated = translate(sample, locale);
+      assert.notEqual(translated, sample, `${locale}: ${sample}`);
+      assert.ok(!translated.includes("⟦"), `${locale}: unresolved placeholder in ${translated}`);
+    }
+    assert.ok(translate("检查 ffmpeg 是否安装且带 <code>libass</code>", locale).includes("<code>libass</code>"), locale);
+  }
+});
