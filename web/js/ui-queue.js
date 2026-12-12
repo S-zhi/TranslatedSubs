@@ -8,18 +8,26 @@ import {
 } from "./store.js";
 import { Api, USE_MOCK } from "./api.js";
 import { toast } from "./toast.js";
+import { getLocale, translate } from "./i18n.js";
 
 const queues = new Set();
+let localeListenerBound = false;
 
 export function initQueue({ listSelector = "#taskList", origin = "web" } = {}) {
   const queue = { listEl: $(listSelector), rows: new Map(), renderedSpecial: false, origin };
   queues.add(queue);
   subscribe(() => renderQueue(queue));
+  if (!localeListenerBound) {
+    localeListenerBound = true;
+    document?.addEventListener?.("localechange", () => {
+      for (const q of queues) renderQueue(q, { forceLocaleRefresh: true });
+    });
+  }
   renderQueue(queue);
 }
 
 /* ---------- 整体渲染（复用节点） ---------- */
-function renderQueue(queue) {
+function renderQueue(queue, { forceLocaleRefresh = false } = {}) {
   const { listEl, rows } = queue;
   if (state.loading) {
     listEl.replaceChildren(skeleton());
@@ -49,7 +57,7 @@ function renderQueue(queue) {
   for (const t of visible) {
     let row = rows.get(t.id);
     if (row) {
-      updateRow(row, t);
+      updateRow(row, t, { forceLocaleRefresh });
     } else {
       row = buildRow(t);
       rows.set(t.id, row);
@@ -71,10 +79,10 @@ function renderQueue(queue) {
 
 /* ---------- 单行构建 / 更新 ---------- */
 export function ttsStatusLabel(status) {
-  if (status === "SUCCESS") return "配音已生成";
-  if (status === "MISSING") return "配音已清理";
-  if (status === "FAILED") return "配音失败";
-  return "配音中";
+  if (status === "SUCCESS") return translate("配音已生成");
+  if (status === "MISSING") return translate("配音已清理");
+  if (status === "FAILED") return translate("配音失败");
+  return translate("配音中");
 }
 
 function hasDubbedDownload(t) {
@@ -101,46 +109,51 @@ function buildRow(t) {
     <div class="qrow__actions"></div>`;
   row.addEventListener("animationend", () => row.classList.remove("entering"), { once: true });
 
-  // 元信息（静态）
-  const metaBox = row.querySelector(".qrow__meta");
-  if (t.needSubtitle === false) {
-    metaBox.append(tag("仅下载视频"));
-  } else {
-    const ttsNodes = [];
-    if (t.ttsEnabled) {
-      const ttsTag = tag(ttsStatusLabel(t.ttsStatus));
-      ttsTag.dataset.ttsTag = "1";
-      ttsNodes.push(ttsTag);
-    }
-    metaBox.append(
-      tag(`${LANG_LABEL[t.sourceLang] || t.sourceLang} → ${LANG_LABEL[t.targetLang] || t.targetLang}`),
-      tag(t.mode === "bilingual" ? "双语对照" : "仅译文"),
-      tag(t.burn === "hard" ? "硬烧录" : "软字幕（可开关）"),
-      ...ttsNodes,
-      tag("whisper " + t.model)
-    );
-  }
-
+  renderMetaTags(row, t);
+  row.dataset.locale = getLocale();
   setHeader(row, t);
   applyDynamic(row, t);
   return row;
 }
 
-function updateRow(row, t) {
+function renderMetaTags(row, t) {
+  const metaBox = row.querySelector(".qrow__meta");
+  if (t.needSubtitle === false) {
+    metaBox.replaceChildren(tag(translate("仅下载视频")));
+    return;
+  }
+  const ttsNodes = [];
+  if (t.ttsEnabled) {
+    const ttsTag = tag(ttsStatusLabel(t.ttsStatus));
+    ttsTag.dataset.ttsTag = "1";
+    ttsNodes.push(ttsTag);
+  }
+  const srcLabel = LANG_LABEL[t.sourceLang] || t.sourceLang;
+  const dstLabel = LANG_LABEL[t.targetLang] || t.targetLang;
+  metaBox.replaceChildren(
+    tag(translate(`${srcLabel} → ${dstLabel}`)),
+    tag(translate(t.mode === "bilingual" ? "双语对照" : "仅译文")),
+    tag(translate(t.burn === "hard" ? "硬烧录" : "软字幕（可开关）")),
+    ...ttsNodes,
+    tag("whisper " + t.model),
+  );
+}
+
+function updateRow(row, t, { forceLocaleRefresh = false } = {}) {
   setHeader(row, t);
-  applyDynamic(row, t);
+  applyDynamic(row, t, { forceLocaleRefresh });
 }
 
 export function downgradeReasonText(reason, errno) {
   let text = "";
   if (reason === "USER_CLEANED") {
-    text = "资源已被用户或系统清理";
+    text = translate("资源已被用户或系统清理");
   } else if (reason === "DISK_FAILURE") {
-    text = "磁盘故障或读写错误";
+    text = translate("磁盘故障或读写错误");
   } else if (reason === "VOLUME_MIGRATED") {
-    text = "存储卷已迁移或卸载";
+    text = translate("存储卷已迁移或卸载");
   } else {
-    text = "存储资源丢失";
+    text = translate("存储资源丢失");
   }
   if (errno != null && errno !== "") {
     text += ` (errno: ${errno})`;
@@ -153,20 +166,21 @@ function setHeader(row, t) {
   ["pending", "active", "success", "failed"].forEach((c) => row.classList.remove("is-" + c));
   row.classList.add("is-" + meta.cls);
   row.querySelector(".qrow__status i").className = "ph " + meta.icon;
-  row.querySelector(".qrow__title").textContent = t.title || "处理中的视频";
+  row.querySelector(".qrow__title").textContent = t.title || translate("处理中的视频");
   row.querySelector(".qrow__url").textContent = shortUrl(t.url);
-  let badgeLabel = meta.label;
+  let badgeLabel = translate(meta.label);
   if (t._streamStatus === "reconnecting") {
-    badgeLabel = "重连中";
+    badgeLabel = translate("重连中");
   }
   const badgeContainer = row.querySelector(".qrow__badge");
   if (t.resourceStatus === "MISSING") {
     const reasonText = downgradeReasonText(t.downgradeReason, t.downgradeErrno);
+    const reasonTitle = translate(`资源缺失原因：${reasonText}`);
     badgeContainer.innerHTML =
-      `<span class="badge badge--${meta.cls}" title="资源缺失原因：${escapeHtml(reasonText)}"><i class="ph ${meta.icon}"></i>${badgeLabel}</span>`;
+      `<span class="badge badge--${meta.cls}" title="${escapeHtml(reasonTitle)}"><i class="ph ${meta.icon}"></i>${escapeHtml(badgeLabel)}</span>`;
   } else {
     badgeContainer.innerHTML =
-      `<span class="badge badge--${meta.cls}"><i class="ph ${meta.icon}"></i>${badgeLabel}</span>`;
+      `<span class="badge badge--${meta.cls}"><i class="ph ${meta.icon}"></i>${escapeHtml(badgeLabel)}</span>`;
   }
 }
 
@@ -176,15 +190,21 @@ function categoryOf(status) {
   return "progress"; // pending / active
 }
 
-function applyDynamic(row, t) {
+function applyDynamic(row, t, { forceLocaleRefresh = false } = {}) {
   const cat = categoryOf(t.status);
   const dubbedAvail = hasDubbedDownload(t) ? "1" : "0";
+  const currentLocale = getLocale();
+  const localeChanged = forceLocaleRefresh || row.dataset.locale !== currentLocale;
   const dyn = row.querySelector(".qrow__dyn");
   const actions = row.querySelector(".qrow__actions");
+  if (localeChanged) {
+    row.dataset.locale = currentLocale;
+    renderMetaTags(row, t);
+  }
   const ttsTag = row.querySelector("[data-tts-tag]");
   if (ttsTag) ttsTag.textContent = ttsStatusLabel(t.ttsStatus);
 
-  if (row.dataset.cat !== cat) {
+  if (row.dataset.cat !== cat || localeChanged) {
     row.dataset.cat = cat;
     row.dataset.dubbedAvail = dubbedAvail;
     dyn.innerHTML = dynMarkup(cat, t);
@@ -203,7 +223,7 @@ function dynMarkup(cat, task) {
   if (cat === "failed") return `<div class="qrow__error"></div>`;
   const steps = task.ttsEnabled ? [...STEPS, { label: "生成配音" }, { label: "封装配音" }] : STEPS;
   const segs = steps.map(
-    (s) => `<div class="track__seg"><div class="track__bar"></div><div class="track__label">${s.label}</div></div>`
+    (s) => `<div class="track__seg"><div class="track__bar"></div><div class="track__label">${escapeHtml(translate(s.label))}</div></div>`
   ).join("");
   return `
     <div class="progress-line">
@@ -222,11 +242,12 @@ function updateTrack(row, t) {
     s.classList.toggle("is-done", t.status !== "PENDING" && i < curIdx);
     s.classList.toggle("is-current", isActive && i === curIdx);
   });
-  let stepText = t.status === "PENDING" ? "排队中" : meta.label;
+  let stepText = t.status === "PENDING" ? translate("排队中") : translate(meta.label);
   if (t._streamStatus === "reconnecting") {
-    stepText += ` (重连中 ${t._retryCount || 1} 次...)`;
+    const reconnectText = translate(` (重连中 ${t._retryCount || 1} 次...)`);
+    stepText += reconnectText.startsWith(" ") ? reconnectText : ` ${reconnectText}`;
   } else if (t._streamStatus === "timeout") {
-    stepText += " (进度流已超时)";
+    stepText += ` ${translate("(进度流已超时)")}`;
   }
   row.querySelector(".progress-line__step").textContent = stepText;
   row.querySelector(".progress-line__pct").textContent = Math.round(t.progress) + "%";
@@ -237,33 +258,33 @@ function fillError(dyn, t) {
   if (!box) return;
   const hint = errorHint(t.error, t.errorCode);
   box.innerHTML =
-    `<b>${escapeHtml(t.error || "处理失败")}</b>` +
+    `<b>${escapeHtml(t.error || translate("处理失败"))}</b>` +
     (hint ? `<div class="qrow__hint">${hint}</div>` : "");
 }
 
-function errorHint(msg, code) {
+export function errorHint(msg, code) {
   if (code === "unauthorized" || code === "missing_api_key")
-    return `API Key 无效或未设置，请检查设置页中的业务配置或翻译引擎设置`;
+    return translate("API Key 无效或未设置，请检查设置页中的业务配置或翻译引擎设置");
   if (code === "rate_limited")
-    return `翻译 API 达到调用频率限制，请稍后重试或更换 API Key`;
+    return translate("翻译 API 达到调用频率限制，请稍后重试或更换 API Key");
   if (code === "network_error")
-    return `连接翻译 API 超时或网络异常，请检查网络设置或代理`;
+    return translate("连接翻译 API 超时或网络异常，请检查网络设置或代理");
   if (code === "invalid_response")
-    return `翻译 API 返回数据格式无法解析，请尝试更换模型或稍后重试`;
+    return translate("翻译 API 返回数据格式无法解析，请尝试更换模型或稍后重试");
   if (code === "internal_error")
-    return `处理过程中发生内部错误，请检查任务日志并稍后重试`;
+    return translate("处理过程中发生内部错误，请检查任务日志并稍后重试");
 
   const m = (msg || "").toLowerCase();
   if (m.includes("403") && (m.includes("下载") || m.includes("download")))
-    return `站点拒绝了媒体文件请求（403）。链接解析成功不代表媒体可下载；请检查 yt-dlp 版本、站点要求的登录态或播放令牌后重试`;
+    return translate("站点拒绝了媒体文件请求（403）。链接解析成功不代表媒体可下载；请检查 yt-dlp 版本、站点要求的登录态或播放令牌后重试");
   if (m.includes("模型") || m.includes("whisper"))
-    return `请在本地模型设置中下载并检查 Whisper 模型`;
+    return translate("请在本地模型设置中下载并检查 Whisper 模型");
   if (m.includes("deepseek") || m.includes("api key"))
-    return `检查设置页中的模型密钥或已保存的翻译引擎配置`;
+    return translate("检查设置页中的模型密钥或已保存的翻译引擎配置");
   if (m.includes("libass") || m.includes("ffmpeg"))
-    return `检查 ffmpeg 是否安装且带 <code>libass</code>`;
+    return translate("检查 ffmpeg 是否安装且带 <code>libass</code>");
   if (m.includes("下载") || m.includes("download") || m.includes("404"))
-    return `检查链接是否有效，或该站点是否需要 cookies`;
+    return translate("检查链接是否有效，或该站点是否需要 cookies");
   return "";
 }
 
@@ -302,7 +323,7 @@ export function subtitleBtn(t) {
   const b = iconBtn("ph-closed-captioning", "下载字幕", "", () => download(t, "subtitle"));
   if (t.needSubtitle === false) {
     b.disabled = true;
-    b.title = "该任务未生成字幕";
+    b.title = translate("该任务未生成字幕");
   }
   return b;
 }
@@ -310,8 +331,9 @@ export function subtitleBtn(t) {
 function iconBtn(icon, label, extra, onClick) {
   const b = el("button", "iconbtn" + (extra ? " " + extra : ""));
   b.type = "button";
-  b.title = label;
-  b.setAttribute("aria-label", label);
+  const text = translate(label);
+  b.title = text;
+  b.setAttribute("aria-label", text);
   b.innerHTML = `<i class="ph ${icon}" aria-hidden="true"></i>`;
   b.addEventListener("click", onClick);
   return b;
@@ -319,11 +341,11 @@ function iconBtn(icon, label, extra, onClick) {
 
 export function download(t, kind) {
   if (kind === "subtitle" && t.needSubtitle === false) {
-    toast("该任务未生成字幕", "ph-closed-captioning");
+    toast(translate("该任务未生成字幕"), "ph-closed-captioning");
     return;
   }
   if (USE_MOCK) {
-    toast(kind === "video" ? "示例模式：成品下载占位" : "示例模式：字幕下载占位");
+    toast(translate(kind === "video" ? "示例模式：成品下载占位" : "示例模式：字幕下载占位"));
     return;
   }
   window.open(Api.downloadUrl(t.id, kind), "_blank");
@@ -333,36 +355,36 @@ export function download(t, kind) {
 async function openFolder(t) {
   try {
     await Api.openFolder(t.id);
-    toast(USE_MOCK ? "示例模式：文件夹打开占位" : "已打开任务文件夹", "ph-folder-open");
+    toast(translate(USE_MOCK ? "示例模式：文件夹打开占位" : "已打开任务文件夹"), "ph-folder-open");
   } catch (e) {
-    toast(e.message || "打开文件夹失败", "ph-warning-circle");
+    toast(e.message || translate("打开文件夹失败"), "ph-warning-circle");
   }
 }
 
 async function cancel(t) {
   try {
     await cancelTask(t.id);
-    toast("已取消任务", "ph-stop-circle");
+    toast(translate("已取消任务"), "ph-stop-circle");
   } catch (e) {
-    toast(e.message || "取消失败", "ph-warning-circle");
+    toast(e.message || translate("取消失败"), "ph-warning-circle");
   }
 }
 
 async function retry(t) {
   try {
     await retryTask(t.id);
-    toast("已重新加入队列", "ph-arrow-clockwise");
+    toast(translate("已重新加入队列"), "ph-arrow-clockwise");
   } catch (e) {
-    toast(e.message || "重试失败", "ph-warning-circle");
+    toast(e.message || translate("重试失败"), "ph-warning-circle");
   }
 }
 
 async function remove(t) {
   try {
     await deleteTask(t.id);
-    toast("已删除任务", "ph-trash");
+    toast(translate("已删除任务"), "ph-trash");
   } catch (e) {
-    toast(e.message || "删除失败", "ph-warning-circle");
+    toast(e.message || translate("删除失败"), "ph-warning-circle");
   }
 }
 
@@ -397,12 +419,14 @@ function skeleton() {
 function emptyState() {
   const filtered = state.tasks.length > 0;
   const e = el("div", "state");
+  const title = translate(filtered ? "该筛选下没有任务" : "队列为空");
+  const desc = translate(
+    filtered ? "切换上方筛选查看其它任务。" : "在上方命令栏粘贴视频链接，点击开始处理即可加入队列。"
+  );
   e.innerHTML = `
     <div class="state__icon"><i class="ph ${filtered ? "ph-funnel" : "ph-tray"}" aria-hidden="true"></i></div>
-    <div class="state__title">${filtered ? "该筛选下没有任务" : "队列为空"}</div>
-    <div class="state__desc">${
-      filtered ? "切换上方筛选查看其它任务。" : "在上方命令栏粘贴视频链接，点击开始处理即可加入队列。"
-    }</div>`;
+    <div class="state__title">${escapeHtml(title)}</div>
+    <div class="state__desc">${escapeHtml(desc)}</div>`;
   return e;
 }
 
@@ -411,10 +435,10 @@ function loadErrorState() {
   if (state.loadErrorStatus === 401) {
     e.innerHTML = `
       <div class="state__icon"><i class="ph ph-lock" aria-hidden="true"></i></div>
-      <div class="state__title">需要 API Token</div>
-      <div class="state__desc">后端已运行，请在「其他设置 → 后端连接 · API Token」填写后保存。</div>`;
+      <div class="state__title">${escapeHtml(translate("需要 API Token"))}</div>
+      <div class="state__desc">${escapeHtml(translate("后端已运行，请在「其他设置 → 后端连接 · API Token」填写后保存。"))}</div>`;
     const btn = el("button", "btn btn--ghost btn--sm state__action");
-    btn.textContent = "前往设置";
+    btn.textContent = translate("前往设置");
     btn.addEventListener("click", () => {
       setView("other-settings");
       const connection = document.querySelector("#apiConnection");
@@ -427,10 +451,10 @@ function loadErrorState() {
   const base = window.APP_CONFIG.API_BASE_URL;
   e.innerHTML = `
     <div class="state__icon"><i class="ph ph-plugs" aria-hidden="true"></i></div>
-    <div class="state__title">无法连接后端</div>
-    <div class="state__desc">确认后端已在运行：<code>${escapeHtml(base)}</code></div>`;
+    <div class="state__title">${escapeHtml(translate("无法连接后端"))}</div>
+    <div class="state__desc">${escapeHtml(translate("确认后端已在运行："))}<code>${escapeHtml(base)}</code></div>`;
   const btn = el("button", "btn btn--ghost btn--sm state__action");
-  btn.innerHTML = `<i class="ph ph-arrow-clockwise"></i><span>重试</span>`;
+  btn.innerHTML = `<i class="ph ph-arrow-clockwise"></i><span>${escapeHtml(translate("重试"))}</span>`;
   btn.addEventListener("click", () => loadTasks());
   e.append(btn);
   return e;
