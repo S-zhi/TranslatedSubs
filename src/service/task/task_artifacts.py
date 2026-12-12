@@ -259,6 +259,8 @@ def download_subtitle(*, task_id: str, store: Any, task_dir: Callable[[str], Pat
     rec = store.get(task_id)
     if rec is None:
         raise LookupError("任务不存在")
+    if not getattr(rec, "need_subtitle", True):
+        raise RuntimeError("译文字幕尚未生成")
     path = task_dir(task_id) / "translated.srt"
     state = asset_resolver.check_file_state(path)
     if state == ResourceState.AVAILABLE:
