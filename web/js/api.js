@@ -1439,7 +1439,21 @@ const MockApi = (() => {
     async updateTranslationEngine(id, payload) {
       const list = await this.listTranslationEngines();
       const old = list.find((e) => e.id === id) || {};
-      const item = { ...old, ...payload, id, hasApiKey: !!(payload.apiKey || old.hasApiKey), availability: (payload.apiKey || old.hasApiKey) ? "AVAILABLE" : "UNCONFIGURED" };
+      const normalizeUrl = (value) => String(value || "").trim().replace(/\/+$/, "");
+      const nextUrl = payload.baseUrl !== undefined ? normalizeUrl(payload.baseUrl) : normalizeUrl(old.baseUrl);
+      const baseUrlChanged = Boolean(old.id) && old.apiType !== "local_ct2" && nextUrl !== normalizeUrl(old.baseUrl);
+      const nextKey = String(payload.apiKey || "").trim();
+      if (baseUrlChanged && !nextKey) {
+        throw new Error("为防范 SSRF 攻击，修改 Base URL 时必须同时重新填写 API Key");
+      }
+      const item = {
+        ...old,
+        ...payload,
+        id,
+        baseUrl: nextUrl,
+        hasApiKey: !!(nextKey || old.hasApiKey),
+        availability: nextKey || old.hasApiKey ? "AVAILABLE" : "UNCONFIGURED",
+      };
       localStorage.setItem("subtrans_mock_engines_v1", JSON.stringify(list.map((e) => e.id === id ? item : e))); return item;
     },
     async validateTranslationEngine(id) { const list = await this.listTranslationEngines(); const item = list.find((e) => e.id === id); if (item) { item.availability = item.hasApiKey ? "AVAILABLE" : "UNCONFIGURED"; localStorage.setItem("subtrans_mock_engines_v1", JSON.stringify(list)); } return item || {}; },

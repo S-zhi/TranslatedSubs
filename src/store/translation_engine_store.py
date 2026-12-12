@@ -24,6 +24,11 @@ LOCAL_TRANSLATION_ENGINE_ID = "local-opus-en-zh"
 DEFAULT_TRANSLATION_ENGINE_ID = LOCAL_TRANSLATION_ENGINE_ID
 LOCAL_TRANSLATION_ENGINE_NAME = "本地 CPU 英译中"
 LOCAL_TRANSLATION_MODEL = "Helsinki-NLP/opus-mt-en-zh"
+BASE_URL_CHANGE_KEY_REQUIRED_MSG = "为防范 SSRF 攻击，修改 Base URL 时必须同时重新填写 API Key"
+
+
+def normalize_base_url(base_url: str) -> str:
+    return str(base_url or "").strip().rstrip("/")
 
 
 @dataclass
@@ -175,7 +180,7 @@ class TranslationEngineStore:
         normalized_key = api_key.strip() if api_key and api_key.strip() else None
         rec = TranslationEngine(
             id="engine_" + uuid.uuid4().hex[:10], name=name.strip(), api_type=api_type,
-            base_url=base_url.strip().rstrip("/"), model=model.strip(),
+            base_url=normalize_base_url(base_url), model=model.strip(),
             api_key=normalized_key, enabled=int(enabled),
             availability="UNKNOWN" if normalized_key else "UNCONFIGURED",
             created_at=now, updated_at=now,
@@ -198,15 +203,28 @@ class TranslationEngineStore:
         if rec is None:
             return None
         if "base_url" in allowed:
-            allowed["base_url"] = str(allowed["base_url"]).strip().rstrip("/")
+            allowed["base_url"] = normalize_base_url(allowed["base_url"])
+        base_url_changed = (
+            "base_url" in allowed
+            and rec.api_type != "local_ct2"
+            and allowed["base_url"] != normalize_base_url(rec.base_url)
+        )
+        submitted_key = (
+            str(allowed["api_key"]).strip()
+            if "api_key" in allowed and allowed["api_key"] is not None
+            else ""
+        )
+        if base_url_changed and not submitted_key:
+            raise ValueError(BASE_URL_CHANGE_KEY_REQUIRED_MSG)
         if "api_key" in allowed:
-            raw_key = allowed["api_key"].strip() if allowed["api_key"] else ""
-            if not raw_key or raw_key == rec.api_key:
+            if not submitted_key or submitted_key == rec.api_key:
                 del allowed["api_key"]
             else:
-                allowed["api_key"] = raw_key
+                allowed["api_key"] = submitted_key
                 allowed["api_key_rotated_at"] = _now_ms()
                 allowed.setdefault("availability", "UNKNOWN")
+        if base_url_changed:
+            allowed.setdefault("availability", "UNKNOWN")
         if not allowed:
             return rec
         allowed["updated_at"] = _now_ms()

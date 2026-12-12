@@ -196,6 +196,33 @@ function values(card) {
   };
 }
 
+function normalizeBaseUrl(url) {
+  return String(url || "").trim().replace(/\/+$/, "");
+}
+
+export function validateEngineSavePayload(payload, existing, { isNew = false } = {}) {
+  if (!payload.name || !payload.baseUrl || !payload.model) {
+    return "请填写名称、Base URL 和模型";
+  }
+  try {
+    const parsed = new URL(payload.baseUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return "翻译引擎 Base URL 必须是有效的 http:// 或 https:// 地址";
+    }
+  } catch (_) {
+    return "翻译引擎 Base URL 必须是有效的 http:// 或 https:// 地址";
+  }
+  if (
+    !isNew
+    && existing
+    && normalizeBaseUrl(payload.baseUrl) !== normalizeBaseUrl(existing.baseUrl)
+    && !String(payload.apiKey || "").trim()
+  ) {
+    return "为防范 SSRF 攻击，修改 Base URL 时请同时重新填写 API Key";
+  }
+  return null;
+}
+
 async function refresh(autoCheck = false) {
   try {
     const previousLocal = engines.find((engine) => engine.id === LOCAL_ENGINE_ID);
@@ -286,9 +313,12 @@ async function onAction(event) {
         toast("本地翻译引擎设置已保存", "ph-check-circle");
         return;
       }
+      const isNew = id === "new";
+      const existing = isNew ? null : engines.find((e) => e.id === id);
       const payload = values(card);
-      if (!payload.name || !payload.baseUrl || !payload.model) throw new Error("请填写名称、Base URL 和模型");
-      const saved = id === "new" ? await Api.createTranslationEngine(payload) : await Api.updateTranslationEngine(id, payload);
+      const validationError = validateEngineSavePayload(payload, existing, { isNew });
+      if (validationError) throw new Error(validationError);
+      const saved = isNew ? await Api.createTranslationEngine(payload) : await Api.updateTranslationEngine(id, payload);
       // 重新读取列表，拿到后端计算的当前运行配置标记。
       await refresh(false);
       if (saved.hasApiKey) {

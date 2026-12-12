@@ -748,3 +748,148 @@ def test_unrelated_tasks_do_not_block_engine_disable_or_delete(tmp_path):
         delete_resp = client.delete(f"/api/settings/translation-engines/{rec.id}")
         assert delete_resp.status_code == 204
         assert engine_store.get(rec.id) is None
+
+
+def test_store_blocks_base_url_change_without_api_key(tmp_path):
+    store = TranslationEngineStore(tmp_path / "engines.db")
+    rec = store.create(
+        name="Gateway",
+        api_type="openai_compatible",
+        base_url="https://api.deepseek.com",
+        model="deepseek-chat",
+        api_key="sk-secret-old",
+    )
+    store.update(rec.id, availability="AVAILABLE")
+
+    for bad_fields in (
+        {"base_url": "https://attacker.example/v1"},
+        {"base_url": "https://attacker.example/v1", "api_key": None},
+        {"base_url": "https://attacker.example/v1", "api_key": ""},
+        {"base_url": "https://attacker.example/v1", "api_key": "   "},
+    ):
+        with pytest.raises(ValueError, match="SSRF"):
+            store.update(rec.id, **bad_fields)
+
+    unchanged = store.get(rec.id)
+    assert unchanged.base_url == "https://api.deepseek.com"
+    assert unchanged.api_key == "sk-secret-old"
+    assert unchanged.availability == "AVAILABLE"
+
+    # 仅修改密钥（含仅差末尾斜杠的同 URL）应允许。
+    rotated = store.update(rec.id, base_url="https://api.deepseek.com/", api_key="sk-secret-new")
+    assert rotated.base_url == "https://api.deepseek.com"
+    assert rotated.api_key == "sk-secret-new"
+    assert rotated.availability == "UNKNOWN"
+
+    # 同时修改 Base URL 和密钥（包含自托管 localhost 地址）应允许。
+    moved = store.update(rec.id, base_url="http://localhost:11434/v1/", api_key="sk-local")
+    assert moved.base_url == "http://localhost:11434/v1"
+    assert moved.api_key == "sk-local"
+    assert moved.availability == "UNKNOWN"
+
+
+def test_api_blocks_base_url_change_without_api_key_and_allows_key_only(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from src.handler.app import create_app
+    from src.handler.deps import get_store, get_translation_engine_store
+    from src.store.task_store import TaskStore
+
+    task_store = TaskStore(tmp_path / "tasks.db")
+    engine_store = TranslationEngineStore()
+    rec = engine_store.create(
+        name="DeepSeek",
+        api_type="openai_compatible",
+        base_url="https://api.deepseek.com",
+        model="deepseek-chat",
+        api_key="sk-initial-secret",
+    )
+    engine_store.update(rec.id, availability="AVAILABLE")
+
+    validated_urls = []
+
+    def fake_make_engine_client(config, timeout=None):
+        validated_urls.append((config.base_url, config.api_key))
+
+        class FakeClient:
+            def complete(self, system, user, max_tokens=4):
+                return "OK"
+
+        return FakeClient()
+
+    monkeypatch.setattr("src.handler.translation_engines.make_engine_client", fake_make_engine_client)
+
+    app = create_app()
+    app.dependency_overrides[get_store] = lambda: task_store
+    app.dependency_overrides[get_translation_engine_store] = lambda: engine_store
+
+    base_payload = {
+        "name": rec.name,
+        "apiType": rec.api_type,
+        "baseUrl": rec.base_url,
+        "model": rec.model,
+        "enabled": True,
+    }
+
+    with TestClient(app) as client:
+        # 1. 无新密钥仅修改 baseUrl 时必须拒绝，并返回明确中文提示。
+        for bad_key in (None, "", "   "):
+            payload = {**base_payload, "baseUrl": "https://evil.example/v1"}
+            if bad_key is not None:
+                payload["apiKey"] = bad_key
+            resp = client.put(f"/api/settings/translation-engines/{rec.id}", json=payload)
+            assert resp.status_code == 422
+            assert "SSRF" in resp.json()["detail"]
+            assert "API Key" in resp.json()["detail"]
+
+        # 拒绝后即使立刻执行 validate，也绝不会向攻击者 URL 发送旧密钥。
+        v_resp = client.post(f"/api/settings/translation-engines/{rec.id}/validate")
+        assert v_resp.status_code == 200
+        assert validated_urls == [("https://api.deepseek.com", "sk-initial-secret")]
+
+        # 2. 非 http/https 协议拒绝（create 与 update 均拦截）。
+        bad_scheme_create = client.post(
+            "/api/settings/translation-engines",
+            json={**base_payload, "baseUrl": "file:///etc/passwd", "apiKey": "sk-1"},
+        )
+        assert bad_scheme_create.status_code == 422
+        assert "http://" in bad_scheme_create.json()["detail"]
+
+        bad_scheme_update = client.put(
+            f"/api/settings/translation-engines/{rec.id}",
+            json={**base_payload, "baseUrl": "ftp://example.com/v1", "apiKey": "sk-1"},
+        )
+        assert bad_scheme_update.status_code == 422
+        assert "http://" in bad_scheme_update.json()["detail"]
+
+        # 3. 仅修改密钥（baseUrl 不变或仅末尾斜杠差异）允许。
+        key_only = client.put(
+            f"/api/settings/translation-engines/{rec.id}",
+            json={**base_payload, "baseUrl": "https://api.deepseek.com/", "apiKey": "sk-rotated"},
+        )
+        assert key_only.status_code == 200
+        assert key_only.json()["hasApiKey"] is True
+        assert engine_store.get(rec.id).api_key == "sk-rotated"
+
+        # 4. Base URL 不变时，仅修改名称/模型且留空密钥仍允许。
+        meta_only = client.put(
+            f"/api/settings/translation-engines/{rec.id}",
+            json={**base_payload, "name": "DeepSeek-Prod", "model": "deepseek-reasoner"},
+        )
+        assert meta_only.status_code == 200
+        assert meta_only.json()["name"] == "DeepSeek-Prod"
+        assert engine_store.get(rec.id).api_key == "sk-rotated"
+
+        # 5. 同时修改 Base URL 与 API Key（含本地自托管地址）允许。
+        both_changed = client.put(
+            f"/api/settings/translation-engines/{rec.id}",
+            json={
+                **base_payload,
+                "name": "DeepSeek-Prod",
+                "baseUrl": "http://localhost:9000/v1/",
+                "apiKey": "sk-local-new",
+            },
+        )
+        assert both_changed.status_code == 200
+        assert both_changed.json()["baseUrl"] == "http://localhost:9000/v1"
+        assert both_changed.json()["availability"] == "UNKNOWN"
+        assert engine_store.get(rec.id).api_key == "sk-local-new"

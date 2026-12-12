@@ -178,3 +178,34 @@ test("an uninstalled local model blocks subtitle translation but permits downloa
   assert.equal(requiresReadyLocalTranslation(local, false), false);
   assert.equal(requiresReadyLocalTranslation({ ...local, modelStatus: "READY" }, true), false);
 });
+
+test("mock updateTranslationEngine blocks baseUrl-only change without apiKey and allows combined update", async () => {
+  const created = await Api.createTranslationEngine({
+    name: "Mock Gateway",
+    apiType: "openai_compatible",
+    baseUrl: "https://api.deepseek.com",
+    model: "deepseek-chat",
+    apiKey: "sk-initial",
+  });
+
+  await assert.rejects(
+    () => Api.updateTranslationEngine(created.id, {
+      name: "Mock Gateway",
+      apiType: "openai_compatible",
+      baseUrl: "https://attacker.example/v1",
+      model: "deepseek-chat",
+      apiKey: "",
+    }),
+    /SSRF/,
+  );
+
+  const updated = await Api.updateTranslationEngine(created.id, {
+    name: "Mock Gateway",
+    apiType: "openai_compatible",
+    baseUrl: "https://new.example/v1/",
+    model: "deepseek-chat",
+    apiKey: "sk-rotated",
+  });
+  assert.equal(updated.baseUrl, "https://new.example/v1");
+  assert.equal(updated.hasApiKey, true);
+});
