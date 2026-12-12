@@ -29,11 +29,12 @@ import (
 
 // Server 将 OAuth、文件、上传和传输请求路由到进程内共享的服务实例。
 type Server struct {
-	cfg       *config.Config
-	auth      *oauth.Manager
-	drive     DriveClient
-	transfers *transfer.Manager
-	store     *store.Store
+	cfg          *config.Config
+	auth         *oauth.Manager
+	drive        DriveClient
+	transfers    *transfer.Manager
+	store        *store.Store
+	rateLimiters map[string]*TokenBucketLimiter
 
 	uploadLocksMu sync.Mutex
 	uploadLocks   map[string]*uploadLock
@@ -96,13 +97,26 @@ var errFolderEntryUploadExists = errors.New("folder entry already has an upload"
 
 // New 将 HTTP 外观层与单用户服务依赖连接起来。
 func New(cfg *config.Config, auth *oauth.Manager, client DriveClient, transfers *transfer.Manager, state *store.Store) *Server {
+	return newServerWithRateLimiters(cfg, auth, client, transfers, state, nil, nil)
+}
+
+func newServerWithRateLimiters(
+	cfg *config.Config,
+	auth *oauth.Manager,
+	client DriveClient,
+	transfers *transfer.Manager,
+	state *store.Store,
+	rules map[string]RateLimitRule,
+	now func() time.Time,
+) *Server {
 	return &Server{
-		cfg:         cfg,
-		auth:        auth,
-		drive:       client,
-		transfers:   transfers,
-		store:       state,
-		uploadLocks: make(map[string]*uploadLock),
+		cfg:          cfg,
+		auth:         auth,
+		drive:        client,
+		transfers:    transfers,
+		store:        state,
+		rateLimiters: newRateLimiters(rules, now),
+		uploadLocks:  make(map[string]*uploadLock),
 	}
 }
 
@@ -140,6 +154,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/healthz" {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	if allowed, retryAfter := s.allowRequest(r); !allowed {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		writeError(w, http.StatusTooManyRequests, errors.New("请求过于频繁，请稍后再试"))
 		return
 	}
 	if r.URL.Path == "/api/oauth/status" && r.Method == http.MethodGet {
@@ -1144,7 +1163,7 @@ func (s *Server) setCommonHeaders(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PATCH,HEAD,DELETE,OPTIONS")
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type,Range,Authorization,X-API-Token,X-Upload-Length,X-Upload-Offset,Upload-Length,Upload-Offset,X-File-Name,X-File-Name-Encoded,X-File-Mime,X-Client-Request-ID,Idempotency-Key")
-	w.Header().Set("Access-Control-Expose-Headers", "Content-Length,Content-Range,Accept-Ranges,ETag,Location,Upload-Offset,Upload-Length,X-Transfer-ID,X-Client-Request-ID")
+	w.Header().Set("Access-Control-Expose-Headers", "Content-Length,Content-Range,Accept-Ranges,ETag,Location,Upload-Offset,Upload-Length,X-Transfer-ID,X-Client-Request-ID,Retry-After")
 	w.Header().Add("Vary", "Origin")
 }
 

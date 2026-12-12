@@ -91,3 +91,7 @@ curl -i -X POST http://127.0.0.1:8787/api/drive/uploads \
 可用 `Idempotency-Key` 或 `X-Client-Request-ID` 重试批次创建；相同 key 会返回同一个批次和条目，不会重复创建 Drive 目录。状态接口返回批次聚合进度（`completed_entries`、`completed_bytes` 和 `state`）以及每个 entry 的上传/传输 ID。失败条目可通过 entry/batch `retry` 重试，整个批次可通过 `cancel` 取消。
 
 Drive 文件夹不能下载或导入 Python 流水线；这两种请求会在创建响应体前同步返回 400。
+
+### 限流保护
+
+sidecar HTTP 服务按客户端连接来源 IP（直接读取 TCP `RemoteAddr`，不信任 `X-Forwarded-For` / `X-Real-IP` 请求头）提供内存令牌桶限流。`GET /healthz` 与 `OPTIONS` 预检请求豁免限流；上传创建（`POST /api/drive/uploads`）、分片写入（`PATCH /api/drive/uploads/{id}`）、导入（`POST /api/drive/files/{id}/import`）、文件夹批次创建（`POST /api/drive/folder-uploads`）、文件列表（`GET /api/drive/files`）及其他 API 分组使用彼此独立的配额桶。超出限额时返回 `429 Too Many Requests`、`Retry-After` 响应头以及 `{"error": "请求过于频繁，请稍后再试"}`。
