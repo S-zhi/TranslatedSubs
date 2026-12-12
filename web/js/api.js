@@ -895,7 +895,7 @@ const RealApi = {
     return res.json();
   },
 
-  // SSE 订阅单任务进度（含自动重连、退避策略与超时断流捕获），返回取消函数
+  // SSE 订阅单任务进度（含自动重连、退避策略与超时重连处理），返回取消函数
   subscribeProgress(id, onUpdate) {
     let es = null;
     let retryCount = 0;
@@ -904,18 +904,53 @@ const RealApi = {
 
     const connect = () => {
       if (isClosed) return;
-      es = new EventSource(authenticatedApiUrl(this.base, `/api/tasks/${id}/stream`));
+      const currentEs = new EventSource(authenticatedApiUrl(this.base, `/api/tasks/${id}/stream`));
+      es = currentEs;
+      let connectionClosed = false;
+
+      const scheduleReconnect = (delayMs, { resetRetry = false } = {}) => {
+        if (isClosed || connectionClosed || es !== currentEs) return;
+        connectionClosed = true;
+        currentEs.close();
+        if (reconnectTimer) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+        if (resetRetry) {
+          retryCount = 0;
+        }
+        retryCount++;
+        const delay = Number.isFinite(delayMs) && delayMs >= 0
+          ? delayMs
+          : Math.min(1000 * Math.pow(2, retryCount - 1), 30000);
+        onUpdate({ id, _streamStatus: "reconnecting", _retryCount: retryCount });
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          if (!isClosed) connect();
+        }, delay);
+      };
+
+      const parseRetryMs = (rawData) => {
+        try {
+          const data = rawData ? JSON.parse(rawData) : null;
+          const retry = Number(data?.retry);
+          if (Number.isFinite(retry) && retry >= 0) return retry;
+        } catch (_) {}
+        return undefined;
+      };
 
       const handlePayload = (data) => {
         if (!data) return;
         if (data.status && TERMINAL.has(data.status)) {
           isClosed = true;
-          if (es) es.close();
+          connectionClosed = true;
+          currentEs.close();
         }
         onUpdate({ ...data, _streamStatus: "connected" });
       };
 
-      es.onmessage = (e) => {
+      currentEs.onmessage = (e) => {
+        if (isClosed || es !== currentEs) return;
         retryCount = 0;
         try {
           const data = JSON.parse(e.data);
@@ -923,10 +958,16 @@ const RealApi = {
         } catch (_) {}
       };
 
-      es.addEventListener("end", (e) => {
+      currentEs.addEventListener("end", (e) => {
+        if (isClosed || es !== currentEs) return;
         retryCount = 0;
         isClosed = true;
-        if (es) es.close();
+        connectionClosed = true;
+        if (reconnectTimer) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+        currentEs.close();
         try {
           if (e.data) {
             const data = JSON.parse(e.data);
@@ -935,26 +976,18 @@ const RealApi = {
         } catch (_) {}
       });
 
-      es.addEventListener("timeout", (e) => {
-        isClosed = true;
-        if (es) es.close();
-        try {
-          const data = JSON.parse(e.data);
-          onUpdate({ id, _streamStatus: "timeout", error: data?.error || "连接已超时" });
-        } catch (_) {
-          onUpdate({ id, _streamStatus: "timeout", error: "连接已超时" });
-        }
+      currentEs.addEventListener("reconnect", (e) => {
+        const retryMs = parseRetryMs(e.data);
+        scheduleReconnect(retryMs ?? 1000, { resetRetry: true });
       });
 
-      es.onerror = () => {
-        if (isClosed) return;
-        if (es) es.close();
-        retryCount++;
-        const delay = Math.min(1000 * Math.pow(2, retryCount - 1), 30000);
-        onUpdate({ id, _streamStatus: "reconnecting", _retryCount: retryCount });
-        reconnectTimer = setTimeout(() => {
-          if (!isClosed) connect();
-        }, delay);
+      currentEs.addEventListener("timeout", (e) => {
+        const retryMs = parseRetryMs(e.data);
+        scheduleReconnect(retryMs);
+      });
+
+      currentEs.onerror = () => {
+        scheduleReconnect();
       };
     };
 
@@ -962,7 +995,10 @@ const RealApi = {
 
     return () => {
       isClosed = true;
-      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
       if (es) es.close();
     };
   },

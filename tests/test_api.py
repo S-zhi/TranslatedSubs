@@ -2187,21 +2187,23 @@ def test_sse_stream_terminal_emits_end_event(client):
     assert any("data: {" in line for line in lines)
 
 
-def test_sse_stream_timeout_emits_timeout_event(client, monkeypatch):
-    """到达 SUBTRANS_STREAM_TIMEOUT_SEC 超时时间后应推送 event: timeout 并断开。"""
+def test_sse_stream_timeout_emits_reconnect_event(client, monkeypatch):
+    """到达 SUBTRANS_STREAM_TIMEOUT_SEC 超时时间后应推送 retry 与 event: reconnect 并断开。"""
     import dataclasses
     from src.config import settings
     cid = client.post("/api/tasks", json=_payload()).json()["id"]
 
-    # 替换超时配置为 0 秒（立即触发 timeout）
+    # 替换超时配置为 0 秒（立即触发超时重连）
     monkeypatch.setattr(tasks_routes, "settings", dataclasses.replace(settings, stream_timeout_sec=0))
 
     with client.stream("GET", f"/api/tasks/{cid}/stream") as res:
         lines = [line for line in res.iter_lines() if line]
 
     assert res.status_code == 200
-    assert "event: timeout" in lines
-    assert 'data: {"error":"stream timeout"}' in lines
+    assert "retry: 1000" in lines
+    assert "event: reconnect" in lines
+    assert 'data: {"retry":1000,"error":"stream timeout"}' in lines
+    assert "event: timeout" not in lines
 
 
 def test_sse_stream_keepalive(client, monkeypatch):
