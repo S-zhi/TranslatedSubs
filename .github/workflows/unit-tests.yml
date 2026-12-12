@@ -61,3 +61,13 @@ jobs:
       - name: Run Go unit tests
         run: go test ./...
         working-directory: drive-service
+
+  repo-hygiene:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Check repository hygiene
+        run: python3 scripts/check_repo_hygiene.py

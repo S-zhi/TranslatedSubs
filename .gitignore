@@ -45,3 +45,11 @@ drive-service/drive-data/**
 /multilang-test-workflows.zip
 /docs/openhands-automation-artifact-cleanup.automation.json
 /THIRDBRAIN_ISSUE_DEVELOPMENT_AUTOMATION.json
+
+# OS & temporary artifacts
+.DS_Store
+**/.DS_Store
+Thumbs.db
+Desktop.ini
+.lark-auth-*.png
+*.part
