@@ -95,9 +95,65 @@ final class DesktopCoreTests {
         #expect(try BridgeCommand.parse(["action": "export", "taskId": "task_a1b2c3d4", "kind": "video"]) == .export(taskID: "task_a1b2c3d4", kind: .video))
         #expect(try BridgeCommand.artifactURL(origin: origin, taskID: "task_a1b2c3d4", kind: .video).absoluteString == "http://127.0.0.1:54321/api/tasks/task_a1b2c3d4/download")
         #expect(try BridgeCommand.artifactURL(origin: origin, taskID: "task_a1b2c3d4", kind: .subtitle).path == "/api/tasks/task_a1b2c3d4/subtitle")
+        #expect(try BridgeCommand.artifactURL(origin: origin, taskID: "task_a1b2c3d4", kind: .subtitle).absoluteString == "http://127.0.0.1:54321/api/tasks/task_a1b2c3d4/subtitle")
         for taskID in ["../secret", "/tmp/file", "%2e%2e", "a/b", "a?x=y", "a#b", "a\\b", "", "任务", String(repeating: "a", count: 129)] {
             #expect(throws: (any Error).self) { try BridgeCommand.parse(["action": "export", "taskId": taskID, "kind": "video"]) }
             #expect(throws: (any Error).self) { try BridgeCommand.artifactURL(origin: origin, taskID: taskID, kind: .video) }
+        }
+    }
+
+    @Test func testExportSubtitleVariantsContractUrlsAndFilenames() throws {
+        let origin = try LoopbackOrigin(port: 54321)
+
+        // Omitted and explicit default both resolve to translated SRT without query params
+        #expect(try BridgeCommand.parse(["action": "export", "taskId": "task_1", "kind": "subtitle"])
+            == .export(taskID: "task_1", kind: .subtitle, subtitle: .default))
+        #expect(try BridgeCommand.parse(["action": "export", "taskId": "task_1", "kind": "subtitle", "locale": "translated", "format": "srt"])
+            == .export(taskID: "task_1", kind: .subtitle, subtitle: .default))
+
+        // Translated VTT
+        let trVtt = SubtitleExportOptions(locale: .translated, format: .vtt)
+        #expect(try BridgeCommand.parse(["action": "export", "taskId": "task_1", "kind": "subtitle", "format": "vtt"])
+            == .export(taskID: "task_1", kind: .subtitle, subtitle: trVtt))
+        #expect(try BridgeCommand.artifactURL(origin: origin, taskID: "task_1", kind: .subtitle, subtitle: trVtt).absoluteString
+            == "http://127.0.0.1:54321/api/tasks/task_1/subtitle?format=vtt")
+        #expect(BridgeCommand.defaultFilename(taskID: "task_1", kind: .subtitle, subtitle: trVtt) == "task_1.vtt")
+
+        // Original SRT
+        let origSrt = SubtitleExportOptions(locale: .original, format: .srt)
+        #expect(try BridgeCommand.parse(["action": "export", "taskId": "task_1", "kind": "subtitle", "locale": "original"])
+            == .export(taskID: "task_1", kind: .subtitle, subtitle: origSrt))
+        #expect(try BridgeCommand.artifactURL(origin: origin, taskID: "task_1", kind: .subtitle, subtitle: origSrt).absoluteString
+            == "http://127.0.0.1:54321/api/tasks/task_1/subtitle?locale=original")
+        #expect(BridgeCommand.defaultFilename(taskID: "task_1", kind: .subtitle, subtitle: origSrt) == "task_1.original.srt")
+
+        // Original VTT
+        let origVtt = SubtitleExportOptions(locale: .original, format: .vtt)
+        #expect(try BridgeCommand.parse(["action": "export", "taskId": "task_1", "kind": "subtitle", "locale": "original", "format": "vtt"])
+            == .export(taskID: "task_1", kind: .subtitle, subtitle: origVtt))
+        #expect(try BridgeCommand.artifactURL(origin: origin, taskID: "task_1", kind: .subtitle, subtitle: origVtt).absoluteString
+            == "http://127.0.0.1:54321/api/tasks/task_1/subtitle?locale=original&format=vtt")
+        #expect(BridgeCommand.defaultFilename(taskID: "task_1", kind: .subtitle, subtitle: origVtt) == "task_1.original.vtt")
+
+        // Default filenames for video and translated SRT
+        #expect(BridgeCommand.defaultFilename(taskID: "task_1", kind: .video) == "task_1.mp4")
+        #expect(BridgeCommand.defaultFilename(taskID: "task_1", kind: .subtitle) == "task_1.srt")
+
+        // Reject invalid subtitle locale/format, non-string types, and subtitle params on video exports
+        let invalid: [Any] = [
+            ["action": "export", "taskId": "task_1", "kind": "subtitle", "locale": "unknown"],
+            ["action": "export", "taskId": "task_1", "kind": "subtitle", "format": "ass"],
+            ["action": "export", "taskId": "task_1", "kind": "subtitle", "locale": 1],
+            ["action": "export", "taskId": "task_1", "kind": "subtitle", "format": NSNull()],
+            ["action": "export", "taskId": "task_1", "kind": "subtitle", "locale": "original", "url": "https://evil.test"],
+            ["action": "export", "taskId": "task_1", "kind": "video", "locale": "original"],
+            ["action": "export", "taskId": "task_1", "kind": "video", "format": "vtt"],
+        ]
+        for value in invalid {
+            #expect(throws: (any Error).self) { try BridgeCommand.parse(value) }
+        }
+        #expect(throws: (any Error).self) {
+            try BridgeCommand.artifactURL(origin: origin, taskID: "task_1", kind: .video, subtitle: origVtt)
         }
     }
 

@@ -119,23 +119,69 @@ public enum ExportKind: String { case video, subtitle
     public var fileExtension: String { self == .video ? "mp4" : "srt" }
 }
 
+public enum SubtitleLocale: String, Equatable {
+    case translated, original
+}
+
+public enum SubtitleFormat: String, Equatable {
+    case srt, vtt
+}
+
+public struct SubtitleExportOptions: Equatable {
+    public let locale: SubtitleLocale
+    public let format: SubtitleFormat
+
+    public init(locale: SubtitleLocale = .translated, format: SubtitleFormat = .srt) {
+        self.locale = locale
+        self.format = format
+    }
+
+    public static let `default` = SubtitleExportOptions()
+}
+
 public enum BridgeCommand: Equatable {
-    case export(taskID: String, kind: ExportKind)
+    case export(taskID: String, kind: ExportKind, subtitle: SubtitleExportOptions = .default)
     case openExternal(URL)
 
     public static func parse(_ body: Any) throws -> BridgeCommand {
-        guard let object = body as? [String: Any], object.count <= 3,
+        guard let object = body as? [String: Any], object.count <= 5,
               JSONSerialization.isValidJSONObject(object),
               let data = try? JSONSerialization.data(withJSONObject: object), data.count <= 4096,
               let action = object["action"] as? String else { throw DesktopError.invalidMessage }
         switch action {
         case "export":
-            guard Set(object.keys) == ["action", "taskId", "kind"],
-                  let taskID = object["taskId"] as? String, validTaskID(taskID),
+            guard let taskID = object["taskId"] as? String, validTaskID(taskID),
                   let rawKind = object["kind"] as? String, let kind = ExportKind(rawValue: rawKind) else {
                 throw DesktopError.invalidMessage
             }
-            return .export(taskID: taskID, kind: kind)
+            let keys = Set(object.keys)
+            if kind == .video {
+                guard keys == ["action", "taskId", "kind"] else { throw DesktopError.invalidMessage }
+                return .export(taskID: taskID, kind: .video)
+            }
+            guard keys.isSuperset(of: ["action", "taskId", "kind"]),
+                  keys.isSubset(of: ["action", "taskId", "kind", "locale", "format"]) else {
+                throw DesktopError.invalidMessage
+            }
+            let locale: SubtitleLocale
+            if let rawLocale = object["locale"] {
+                guard let value = rawLocale as? String, let parsed = SubtitleLocale(rawValue: value) else {
+                    throw DesktopError.invalidMessage
+                }
+                locale = parsed
+            } else {
+                locale = .translated
+            }
+            let format: SubtitleFormat
+            if let rawFormat = object["format"] {
+                guard let value = rawFormat as? String, let parsed = SubtitleFormat(rawValue: value) else {
+                    throw DesktopError.invalidMessage
+                }
+                format = parsed
+            } else {
+                format = .srt
+            }
+            return .export(taskID: taskID, kind: .subtitle, subtitle: SubtitleExportOptions(locale: locale, format: format))
         case "openExternal":
             guard Set(object.keys) == ["action", "url"], let value = object["url"] as? String,
                   let url = URL(string: value), isExternalURL(url) else { throw DesktopError.invalidMessage }
@@ -155,9 +201,46 @@ public enum BridgeCommand: Equatable {
             url.absoluteString.utf8.count <= 2048
     }
 
-    public static func artifactURL(origin: LoopbackOrigin, taskID: String, kind: ExportKind) throws -> URL {
+    public static func artifactURL(
+        origin: LoopbackOrigin,
+        taskID: String,
+        kind: ExportKind,
+        subtitle: SubtitleExportOptions = .default
+    ) throws -> URL {
         guard validTaskID(taskID) else { throw DesktopError.invalidMessage }
-        return origin.endpoint("api/tasks/\(taskID)/\(kind == .video ? "download" : "subtitle")")
+        if kind == .video {
+            guard subtitle == .default else { throw DesktopError.invalidMessage }
+            return origin.endpoint("api/tasks/\(taskID)/download")
+        }
+        let base = origin.endpoint("api/tasks/\(taskID)/subtitle")
+        var queryItems: [URLQueryItem] = []
+        if subtitle.locale != .translated {
+            queryItems.append(URLQueryItem(name: "locale", value: subtitle.locale.rawValue))
+        }
+        if subtitle.format != .srt {
+            queryItems.append(URLQueryItem(name: "format", value: subtitle.format.rawValue))
+        }
+        guard !queryItems.isEmpty else { return base }
+        guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
+            throw DesktopError.invalidMessage
+        }
+        components.queryItems = queryItems
+        guard let resolved = components.url, origin.allows(resolved) else {
+            throw DesktopError.invalidMessage
+        }
+        return resolved
+    }
+
+    public static func defaultFilename(
+        taskID: String,
+        kind: ExportKind,
+        subtitle: SubtitleExportOptions = .default
+    ) -> String {
+        if kind == .video {
+            return "\(taskID).\(kind.fileExtension)"
+        }
+        let suffix = subtitle.locale == .original ? ".original.\(subtitle.format.rawValue)" : ".\(subtitle.format.rawValue)"
+        return "\(taskID)\(suffix)"
     }
 }
 

@@ -1,5 +1,19 @@
 import { isDesktop } from "./desktop.js";
 
+const SUBTITLE_EXPORT_LOCALES = new Set(["translated", "original"]);
+const SUBTITLE_EXPORT_FORMATS = new Set(["srt", "vtt"]);
+
+function isSubtitleOptionsObject(value) {
+  return Boolean(
+    value
+    && typeof value === "object"
+    && !Array.isArray(value)
+    && !("SUBTRANS_DESKTOP" in value)
+    && !("webkit" in value)
+    && ("locale" in value || "format" in value)
+  );
+}
+
 export function verifiedHttpsUrl(value) {
   try {
     const url = new URL(value);
@@ -8,12 +22,40 @@ export function verifiedHttpsUrl(value) {
   } catch (_) { return null; }
 }
 
-export function exportDesktopArtifact(taskId, kind, windowLike = globalThis.window) {
+export function exportDesktopArtifact(taskId, kind, windowOrOptions = globalThis.window, maybeOptions = null) {
+  let windowLike = windowOrOptions;
+  let options = maybeOptions;
+  if (maybeOptions === null && isSubtitleOptionsObject(windowOrOptions)) {
+    options = windowOrOptions;
+    windowLike = globalThis.window;
+  } else if (windowLike === undefined || windowLike === null) {
+    windowLike = globalThis.window;
+  }
   const bridge = windowLike?.webkit?.messageHandlers?.desktop;
   if (!isDesktop(windowLike) || typeof bridge?.postMessage !== "function"
     || !["video", "subtitle"].includes(kind)
     || typeof taskId !== "string" || taskId.length > 128 || !/^[\w-]+$/.test(taskId)) return false;
-  bridge.postMessage({ action: "export", taskId, kind });
+
+  const message = { action: "export", taskId, kind };
+  if (options != null) {
+    if (typeof options !== "object" || Array.isArray(options)) return false;
+    const { locale, format, ...extra } = options;
+    if (Object.keys(extra).length > 0) return false;
+    if (kind !== "subtitle") {
+      if (locale !== undefined || format !== undefined) return false;
+    } else {
+      if (locale !== undefined) {
+        if (typeof locale !== "string" || !SUBTITLE_EXPORT_LOCALES.has(locale)) return false;
+        if (locale !== "translated") message.locale = locale;
+      }
+      if (format !== undefined) {
+        if (typeof format !== "string" || !SUBTITLE_EXPORT_FORMATS.has(format)) return false;
+        if (format !== "srt") message.format = format;
+      }
+    }
+  }
+
+  bridge.postMessage(message);
   return true;
 }
 

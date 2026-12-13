@@ -19,7 +19,11 @@ final class BackendClient: NSObject, URLSessionTaskDelegate {
     init(origin: LoopbackOrigin, token: String) { self.origin = origin; self.token = token }
 
     func request(_ path: String, method: String = "GET") -> URLRequest {
-        var request = URLRequest(url: origin.endpoint(path))
+        request(url: origin.endpoint(path), method: method)
+    }
+
+    func request(url: URL, method: String = "GET") -> URLRequest {
+        var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue(token, forHTTPHeaderField: "X-API-Token")
         request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -36,9 +40,10 @@ final class BackendClient: NSObject, URLSessionTaskDelegate {
         return body
     }
 
-    func download(taskID: String, kind: ExportKind) async throws -> URL {
-        let url = try BridgeCommand.artifactURL(origin: origin, taskID: taskID, kind: kind)
-        var request = request(url.path)
+    func download(taskID: String, kind: ExportKind, subtitle: SubtitleExportOptions = .default) async throws -> URL {
+        let url = try BridgeCommand.artifactURL(origin: origin, taskID: taskID, kind: kind, subtitle: subtitle)
+        guard origin.allows(url) else { throw DesktopError.invalidMessage }
+        var request = request(url: url)
         request.timeoutInterval = 60
         // A separate download session permits large local exports without holding
         // media in RAM; the task remains cancellable through Swift concurrency.
