@@ -116,11 +116,78 @@ export function createVirtualSubList({
     return node;
   }
 
+  function detachNode(node) {
+    if (!node) return;
+    if (container && typeof container.removeChild === "function") {
+      if (node.parentNode === container) {
+        container.removeChild(node);
+        return;
+      }
+      if (node.parentNode === undefined) {
+        const list = container.childNodes || container.children;
+        if (list && Array.from(list).includes(node)) {
+          container.removeChild(node);
+          return;
+        }
+      }
+    }
+    if (typeof node.remove === "function") {
+      node.remove();
+    }
+  }
+
+  function canReconcileIncrementally(node) {
+    return Boolean(
+      node
+      && typeof node.insertBefore === "function"
+      && typeof node.removeChild === "function"
+      && (node.childNodes || Array.isArray(node.children)),
+    );
+  }
+
+  function reconcileContainerChildren(ordered) {
+    if (!container) return;
+    if (!canReconcileIncrementally(container)) {
+      if (typeof container.replaceChildren === "function") {
+        container.replaceChildren(...ordered);
+      }
+      return;
+    }
+
+    const desiredSet = new Set(ordered);
+    const liveList = container.childNodes || container.children;
+
+    // 仅移除离开窗口的节点及残留非行节点，保留仍在视口内的已挂载节点不脱离 DOM。
+    for (const child of Array.from(liveList)) {
+      if (!desiredSet.has(child)) {
+        container.removeChild(child);
+      }
+    }
+
+    // 仅将新进入窗口的节点插入到正确位置，保留节点原位不动以维持焦点和 IME 合成状态。
+    let cursorIdx = 0;
+    for (const desired of ordered) {
+      const current = liveList[cursorIdx] || null;
+      if (current === desired) {
+        cursorIdx += 1;
+        continue;
+      }
+      if (current) {
+        container.insertBefore(desired, current);
+      } else if (typeof container.appendChild === "function") {
+        container.appendChild(desired);
+      } else {
+        container.insertBefore(desired, null);
+      }
+      cursorIdx += 1;
+    }
+  }
+
   function unmountRow(index, { commit = true } = {}) {
     const row = mountedRows.get(index);
     if (!row) return;
     if (commit) beforeUnmount(row, index);
-    if (typeof row.remove === "function") row.remove();
+    detachNode(row);
     mountedRows.delete(index);
   }
 
@@ -145,9 +212,7 @@ export function createVirtualSubList({
     bottomSpacer = ensureSpacer(bottomSpacer, "editor__spacer editor__spacer--bottom", range.bottomSpacerHeight);
     if (bottomSpacer) ordered.push(bottomSpacer);
 
-    if (typeof container.replaceChildren === "function") {
-      container.replaceChildren(...ordered);
-    }
+    reconcileContainerChildren(ordered);
     for (const [row, idx] of newlyMounted) {
       onMountRow(row, idx);
     }
@@ -167,10 +232,14 @@ export function createVirtualSubList({
 
   function reset(nextTotalCount) {
     for (const row of mountedRows.values()) {
-      if (typeof row.remove === "function") row.remove();
+      detachNode(row);
     }
     mountedRows.clear();
     rowHeights.clear();
+    detachNode(topSpacer);
+    detachNode(bottomSpacer);
+    topSpacer = null;
+    bottomSpacer = null;
     totalCount = Math.max(0, Number(nextTotalCount) || 0);
     if (container) container.scrollTop = 0;
     currentRange = computeRange();
@@ -342,6 +411,11 @@ export function createVirtualSubList({
     },
     getTotalCount() {
       return totalCount;
+    },
+    destroy() {
+      if (container && typeof container.removeEventListener === "function") {
+        container.removeEventListener("scroll", handleScroll);
+      }
     },
   };
 }

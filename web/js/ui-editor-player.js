@@ -113,6 +113,7 @@ export function createEditorPlayerController({
   let followEnabled = true;
   let rafScheduled = false;
   let listenersBound = false;
+  let keydownHandler = null;
 
   function renderButtons() {
     if (followBtn) {
@@ -320,7 +321,7 @@ export function createEditorPlayerController({
       if (currentTask) void loadTask(currentTask);
     });
     if (typeof document.addEventListener === "function") {
-      document.addEventListener("keydown", (event) => {
+      keydownHandler = (event) => {
         if (!isActiveView() || !currentTask) return;
         if (event.ctrlKey || event.metaKey || event.altKey) return;
         if (isEditableTarget(event.target)) return;
@@ -343,7 +344,8 @@ export function createEditorPlayerController({
           if (followEnabled) followEnabled = false;
           renderButtons();
         }
-      });
+      };
+      document.addEventListener("keydown", keydownHandler);
     }
   }
 
@@ -376,6 +378,14 @@ export function createEditorPlayerController({
       loopIndex = -1;
       if (panelEl) panelEl.hidden = true;
       renderButtons();
+    },
+    destroy() {
+      this.reset();
+      if (keydownHandler && typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+        document.removeEventListener("keydown", keydownHandler);
+        keydownHandler = null;
+      }
+      listenersBound = false;
     },
   };
 }

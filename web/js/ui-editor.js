@@ -63,6 +63,8 @@ export function initEditor() {
   readinessPromise = null;
   savingTaskIds.clear();
   reburningTaskIds.clear();
+  virtualList?.destroy?.();
+  playerCtrl?.destroy?.();
 
   listEl = $("#editorList");
   hintEl = $("#editorHint");
@@ -558,29 +560,79 @@ function syncRowIndex(row, newIdx) {
   applyRowHighlights(row, newIdx);
 }
 
+function isTimingInputEdited(input) {
+  if (!input) return false;
+  if (input.dataset?.edited === "1") return true;
+  if (input.dataset?.initialValue !== undefined && input.value !== input.dataset.initialValue) {
+    return true;
+  }
+  return false;
+}
+
+function commitTimingInputs(row, index, { forceMarkDirty = false } = {}) {
+  const startInput = row?.querySelector?.('[data-field="start"]');
+  const endInput = row?.querySelector?.('[data-field="end"]');
+  if (!startInput || !endInput) return false;
+
+  const startEdited = isTimingInputEdited(startInput);
+  const endEdited = isTimingInputEdited(endInput);
+  if (!startEdited && !endEdited) return false;
+
+  const start = parseTime(startInput.value);
+  const end = parseTime(endInput.value);
+  if (!(Number.isFinite(start) && start >= 0 && Number.isFinite(end) && end > start)) {
+    return false;
+  }
+
+  let changed = false;
+  editableLocales().forEach((locale) => {
+    const entry = entryAt(locale, index);
+    if (!entry) return;
+    let nextStart = startEdited ? start : entry.start;
+    let nextEnd = endEdited ? end : entry.end;
+    if (startEdited && !endEdited && nextEnd <= nextStart) {
+      nextEnd = end;
+    } else if (endEdited && !startEdited && nextStart >= nextEnd) {
+      nextStart = start;
+    }
+    if (entry.start !== nextStart || entry.end !== nextEnd) {
+      entriesFor(locale)[index] = { ...entry, start: nextStart, end: nextEnd };
+      changed = true;
+    }
+  });
+
+  if (startEdited && startInput.dataset) {
+    startInput.dataset.edited = "0";
+    startInput.dataset.initialValue = startInput.value;
+  }
+  if (endEdited && endInput.dataset) {
+    endInput.dataset.edited = "0";
+    endInput.dataset.initialValue = endInput.value;
+  }
+
+  if (changed || forceMarkDirty) {
+    markDirty();
+    playerCtrl?.syncEntries();
+  }
+  return changed;
+}
+
 function commitRowInputs(row, index) {
   if (!row || !currentDoc || index < 0) return;
+  let textChanged = false;
   const textareas = row.querySelectorAll?.(".subrow__text") || [];
   textareas.forEach((textArea) => {
     const locale = textArea.dataset?.locale;
     const entry = locale ? entryAt(locale, index) : null;
     if (entry && textArea.value !== entry.text) {
       entriesFor(locale)[index] = { ...entry, text: textArea.value };
+      textChanged = true;
     }
   });
-  const startInput = row.querySelector?.('[data-field="start"]');
-  const endInput = row.querySelector?.('[data-field="end"]');
-  if (startInput && endInput) {
-    const start = parseTime(startInput.value);
-    const end = parseTime(endInput.value);
-    if (Number.isFinite(start) && start >= 0 && Number.isFinite(end) && end > start) {
-      editableLocales().forEach((locale) => {
-        const entry = entryAt(locale, index);
-        if (entry && (entry.start !== start || entry.end !== end)) {
-          entriesFor(locale)[index] = { ...entry, start, end };
-        }
-      });
-    }
+  const timingChanged = commitTimingInputs(row, index);
+  if (textChanged && !timingChanged) {
+    markDirty();
+    playerCtrl?.syncEntries();
   }
 }
 
@@ -597,15 +649,18 @@ function buildRow(i, { forceHours = false } = {}) {
   const timing = translated || original;
   if (!timing) return el("div");
 
+  const initialStart = fmtTime(timing.start, { forceHours });
+  const initialEnd = fmtTime(timing.end, { forceHours });
+
   const row = el("div", "subrow");
   row.dataset.index = String(i);
   row.innerHTML = `
     <div class="subrow__head">
       <button class="subrow__num num" type="button" data-player-action="play" title="点击定位并试听第 ${i + 1} 条" aria-label="试听第 ${i + 1} 条字幕">${i + 1}</button>
       <div class="subrow__times">
-        <input class="subrow__time num" data-field="start" type="text" inputmode="decimal" value="${fmtTime(timing.start, { forceHours })}" aria-label="第 ${i + 1} 条字幕开始时间" />
+        <input class="subrow__time num" data-field="start" type="text" inputmode="decimal" value="${initialStart}" aria-label="第 ${i + 1} 条字幕开始时间" />
         <span class="subrow__arrow" aria-hidden="true">→</span>
-        <input class="subrow__time num" data-field="end" type="text" inputmode="decimal" value="${fmtTime(timing.end, { forceHours })}" aria-label="第 ${i + 1} 条字幕结束时间" />
+        <input class="subrow__time num" data-field="end" type="text" inputmode="decimal" value="${initialEnd}" aria-label="第 ${i + 1} 条字幕结束时间" />
       </div>
       <div class="subrow__ops">
         <button class="iconbtn" type="button" data-player-action="loop" title="单句循环试听" aria-label="单句循环试听第 ${i + 1} 条"><i class="ph ph-repeat"></i></button>
@@ -621,6 +676,14 @@ function buildRow(i, { forceHours = false } = {}) {
 
   const startInput = row.querySelector('[data-field="start"]');
   const endInput = row.querySelector('[data-field="end"]');
+  if (startInput?.dataset) {
+    startInput.dataset.initialValue = initialStart;
+    startInput.dataset.edited = "0";
+  }
+  if (endInput?.dataset) {
+    endInput.dataset.initialValue = initialEnd;
+    endInput.dataset.edited = "0";
+  }
   const originalText = row.querySelector('[data-locale="original"]');
   const translatedText = row.querySelector('[data-locale="translated"]');
   if (originalText) originalText.value = original?.text || "";
@@ -656,24 +719,25 @@ function buildRow(i, { forceHours = false } = {}) {
   const updateTiming = () => {
     const idx = rowIndex(row);
     if (idx < 0) return;
-    const start = parseTime(startInput.value);
-    const end = parseTime(endInput.value);
-    editableLocales().forEach((locale) => {
-      const entry = entryAt(locale, idx);
-      if (entry) entriesFor(locale)[idx] = { ...entry, start, end };
-    });
-    markDirty();
-    playerCtrl?.syncEntries();
+    commitTimingInputs(row, idx, { forceMarkDirty: true });
     if (startInput.classList.contains("is-invalid") || endInput.classList.contains("is-invalid")) {
       validateRow(row);
     }
   };
 
+  startInput.addEventListener("input", () => {
+    if (startInput.dataset) startInput.dataset.edited = "1";
+  });
+  endInput.addEventListener("input", () => {
+    if (endInput.dataset) endInput.dataset.edited = "1";
+  });
   startInput.addEventListener("change", () => {
+    if (startInput.dataset) startInput.dataset.edited = "1";
     if (!validateRow(row)) return;
     updateTiming();
   });
   endInput.addEventListener("change", () => {
+    if (endInput.dataset) endInput.dataset.edited = "1";
     if (!validateRow(row)) return;
     updateTiming();
   });
