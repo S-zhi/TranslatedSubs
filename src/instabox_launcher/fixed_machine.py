@@ -78,19 +78,26 @@ class FixedMachineService:
             except ProviderError:
                 return self._public("booting")
             if operation is None:
-                return self._public("booting")
-            if operation.get("machineId") != self.config.machine_id:
-                return self._public("unavailable", message="在线工作台暂不可用。")
-            if operation and operation.get("state") == "failed":
-                return self._public("failed", message="工作台启动失败，请稍后重试。")
-            if operation and operation.get("state") in {"queued", "running"}:
-                return self._public("booting")
-            if operation.get("state") == "succeeded":
-                self._operation = {}
-                self._save()
-                machine = await self.provider.machine(self.config.machine_id)
-                if not machine:
+                # Clear stale operation metadata once the machine is in a settled
+                # state so a vanished operation does not trap status in booting.
+                if machine.get("state") in {"stopped", "paused", "running"}:
+                    self._operation = {}
+                    self._save()
+                else:
+                    return self._public("booting")
+            else:
+                if operation.get("machineId") != self.config.machine_id:
                     return self._public("unavailable", message="在线工作台暂不可用。")
+                if operation.get("state") == "failed":
+                    return self._public("failed", message="工作台启动失败，请稍后重试。")
+                if operation.get("state") in {"queued", "running"}:
+                    return self._public("booting")
+                if operation.get("state") == "succeeded":
+                    self._operation = {}
+                    self._save()
+                    machine = await self.provider.machine(self.config.machine_id)
+                    if not machine:
+                        return self._public("unavailable", message="在线工作台暂不可用。")
         if machine.get("state") != "running":
             if machine.get("state") in {"stopped", "paused"}:
                 return self._public("idle")

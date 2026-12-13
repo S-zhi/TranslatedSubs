@@ -434,6 +434,8 @@ class FakeFixedCloud:
         self.operation_ids = []
         self.start_keys = []
         self.health_status = 200
+        self.operation_error_status = None
+        self.operation_machine_id = None
 
     def __call__(self, request):
         self.requests.append(request)
@@ -453,14 +455,21 @@ class FakeFixedCloud:
             return httpx.Response(202, json={"id": operation_id,
                                              "machineId": self.machine_id, "state": "running"})
         if path.startswith("/v1/operations/"):
+            if self.operation_error_status is not None:
+                return httpx.Response(self.operation_error_status, json={"error": "transient"})
             operation_id = path.rsplit("/", 1)[-1]
+            if operation_id not in self.operation_states:
+                return httpx.Response(404)
             state = self.operation_states[operation_id]
             if state == "succeeded":
                 self.machine_state = "running"
             if state == "failed":
                 self.machine_state = "stopped"
-            return httpx.Response(200, json={"id": operation_id,
-                                             "machineId": self.machine_id, "state": state})
+            return httpx.Response(200, json={
+                "id": operation_id,
+                "machineId": self.operation_machine_id or self.machine_id,
+                "state": state,
+            })
         if path == f"/v1/machines/{self.machine_id}/ports":
             return httpx.Response(200, json={"enabled": True, "ports": [{
                 "id": "verified-port", "machineId": self.machine_id, "port": 8000,
@@ -591,6 +600,99 @@ def test_fixed_pending_operation_persists_and_reuses_key_across_restart(config):
         client.get("/api/trials/current")
         client.post("/api/trials", json={}, headers=headers)
         assert cloud.start_keys[-1] != first_key
+
+
+@pytest.mark.parametrize("machine_state", ["stopped", "paused"])
+def test_fixed_missing_operation_recovers_to_idle_and_allows_restart(config, machine_state):
+    fixed = fixed_config(config)
+    cloud = FakeFixedCloud()
+    headers = {"Origin": fixed.origin}
+    op_file = fixed.db_path.with_name("fixed-machine-operation.json")
+
+    app = create_app(fixed, transport=httpx.MockTransport(cloud))
+    with TestClient(app, base_url=fixed.origin) as client:
+        assert client.get("/api/trials/current").json()["status"] == "idle"
+        assert client.post("/api/trials", json={}, headers=headers).json()["status"] == "booting"
+        first_key = cloud.start_keys[0]
+        op_id = cloud.operation_ids[0]
+        assert json.loads(op_file.read_text())["id"] == op_id
+
+        del cloud.operation_states[op_id]
+        cloud.machine_state = machine_state
+
+        recovered = client.get("/api/trials/current").json()
+        assert recovered["status"] == "idle"
+        assert json.loads(op_file.read_text()) == {}
+
+    restarted_app = create_app(fixed, transport=httpx.MockTransport(cloud))
+    with TestClient(restarted_app, base_url=fixed.origin) as client:
+        assert client.get("/api/trials/current").json()["status"] == "idle"
+        restarted = client.post("/api/trials", json={}, headers=headers)
+        assert restarted.status_code == 202
+        assert restarted.json()["status"] == "booting"
+        assert len(cloud.start_keys) == 2
+        assert cloud.start_keys[1] != first_key
+
+
+def test_fixed_missing_operation_when_running_proceeds_to_health_check(config):
+    fixed = fixed_config(config)
+    cloud = FakeFixedCloud()
+    headers = {"Origin": fixed.origin}
+    op_file = fixed.db_path.with_name("fixed-machine-operation.json")
+
+    app = create_app(fixed, transport=httpx.MockTransport(cloud))
+    with TestClient(app, base_url=fixed.origin) as client:
+        assert client.get("/api/trials/current").json()["status"] == "idle"
+        assert client.post("/api/trials", json={}, headers=headers).json()["status"] == "booting"
+        op_id = cloud.operation_ids[0]
+        del cloud.operation_states[op_id]
+        cloud.machine_state = "running"
+        cloud.health_status = 503
+
+        checking = client.get("/api/trials/current").json()
+        assert checking["status"] == "checking"
+        assert json.loads(op_file.read_text()) == {}
+
+        cloud.health_status = 200
+        ready = client.get("/api/trials/current").json()
+        assert ready["status"] == "ready"
+        assert ready["url"] == f"https://{cloud.host}"
+
+
+def test_fixed_transient_op_error_and_queued_or_starting_preserve_operation(config):
+    fixed = fixed_config(config)
+    cloud = FakeFixedCloud()
+    headers = {"Origin": fixed.origin}
+    op_file = fixed.db_path.with_name("fixed-machine-operation.json")
+
+    app = create_app(fixed, transport=httpx.MockTransport(cloud))
+    with TestClient(app, base_url=fixed.origin) as client:
+        assert client.get("/api/trials/current").json()["status"] == "idle"
+        assert client.post("/api/trials", json={}, headers=headers).json()["status"] == "booting"
+        op_id = cloud.operation_ids[0]
+        saved = json.loads(op_file.read_text())
+
+        # Transient provider error must not wipe the persisted operation.
+        cloud.operation_error_status = 503
+        cloud.machine_state = "stopped"
+        assert client.get("/api/trials/current").json()["status"] == "booting"
+        assert json.loads(op_file.read_text()) == saved
+
+        # Missing operation while machine is still starting also stays booting.
+        cloud.operation_error_status = None
+        cloud.operation_states.pop(op_id)
+        cloud.machine_state = "starting"
+        assert client.get("/api/trials/current").json()["status"] == "booting"
+        assert json.loads(op_file.read_text()) == saved
+
+        # Queued and cross-machine behaviors remain intact.
+        cloud.operation_states[op_id] = "queued"
+        assert client.get("/api/trials/current").json()["status"] == "booting"
+        cloud.operation_machine_id = "m_other_machine"
+        assert client.get("/api/trials/current").json()["status"] == "unavailable"
+        cloud.operation_machine_id = None
+        cloud.operation_states[op_id] = "succeeded"
+        assert client.get("/api/trials/current").json()["status"] == "ready"
 
 
 @pytest.mark.parametrize("kwargs", [{"origin": "http://product.example"}, {"source_revision": "main"},
