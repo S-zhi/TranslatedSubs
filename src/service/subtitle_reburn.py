@@ -201,7 +201,10 @@ def _read_publication_journal(task_id: str, directory: Path, expected_token: str
         metadata_names = {f"{purpose}.plugin-meta.json" for purpose in ("render.subtitle", "tts", "render.dub_mux")}
         if reburn and (len(set(files) & render_names) != 1 or set(files) - render_names - metadata_names):
             raise ValueError("invalid render targets")
-        if not reburn and (len(files) != 1 or _SUBTITLE_NAME.fullmatch(next(iter(files))) is None):
+        if not reburn and (
+            not 1 <= len(files) <= 2
+            or any(_SUBTITLE_NAME.fullmatch(name) is None for name in files)
+        ):
             raise ValueError("invalid subtitle target")
         seen_backups = set()
         for name, backup in files.items():
@@ -217,7 +220,12 @@ def _read_publication_journal(task_id: str, directory: Path, expected_token: str
             if backup_path.is_symlink() or not backup_path.is_file() or backup_path.resolve().parent != directory:
                 raise ValueError("missing or unsafe backup")
         temporary_names = journal["temporary_names"]
-        if not isinstance(temporary_names, list) or len(temporary_names) > 1:
+        max_temps = 1 if reburn else 2
+        if (
+            not isinstance(temporary_names, list)
+            or len(temporary_names) > max_temps
+            or len(set(temporary_names)) != len(temporary_names)
+        ):
             raise ValueError("invalid temporary targets")
         pattern = r"\.reburn-[0-9a-f]{32}\.mp4" if reburn else r"\.subtitle-edit-[A-Za-z0-9_-]+\.srt"
         for name in temporary_names:

@@ -366,6 +366,64 @@ def test_recover_interrupted_subtitle_save_uses_same_journal(task):
     assert not (directory / ".subtitle-publication.json").exists()
 
 
+def test_recover_interrupted_bilingual_subtitle_save_restores_both_tracks(task):
+    store, task_id, directory = task
+    orig = directory / "original.srt"
+    trans = directory / "translated.srt"
+    orig.write_text("1\n00:00:00,000 --> 00:00:01,000\norig-before\n", encoding="utf-8")
+    before_orig = orig.read_bytes()
+    before_trans = trans.read_bytes()
+
+    previous, token = store.claim_operation(task_id, operation="subtitle_edit")
+    temp_a = directory / ".subtitle-edit-a.srt"
+    temp_b = directory / ".subtitle-edit-b.srt"
+    temp_a.write_text("partial-orig", encoding="utf-8")
+    temp_b.write_text("partial-trans", encoding="utf-8")
+    subtitle_reburn.SubtitlePublication(
+        directory,
+        (orig, trans),
+        record=previous,
+        token=token,
+        temporary_names=(temp_a.name, temp_b.name),
+    )
+    # 模拟 os.replace(temp, target) 原子替换第一轨后崩溃，第二轨临时文件仍留在目录中
+    temp_a.replace(orig)
+
+    restored = subtitle_reburn.recover_subtitle_publication(task_id, directory, expected_token=token)
+    assert restored == {"token": token, "previous": {"status": "SUCCESS", "progress": 100, "current_step": None}}
+    assert orig.read_bytes() == before_orig
+    assert trans.read_bytes() == before_trans
+    assert not temp_a.exists()
+    assert not temp_b.exists()
+    assert not (directory / ".subtitle-publication.json").exists()
+    assert not list(directory.glob(".reburn-backup-*"))
+
+
+def test_read_publication_journal_rejects_excess_subtitle_targets(task):
+    store, task_id, directory = task
+    previous, token = store.claim_operation(task_id, operation="subtitle_edit")
+    subtitle_reburn.SubtitlePublication(
+        directory,
+        (directory / "original.srt", directory / "translated.srt"),
+        record=previous,
+        token=token,
+        temporary_names=(".subtitle-edit-a.srt", ".subtitle-edit-b.srt"),
+    )
+    journal_path = directory / ".subtitle-publication.json"
+    journal = json.loads(journal_path.read_text())
+    journal["files"]["original.v2.srt"] = None
+    journal_path.write_text(json.dumps(journal))
+    with pytest.raises(subtitle_reburn.SubtitleOperationError):
+        subtitle_reburn.recover_subtitle_publication(task_id, directory, expected_token=token)
+
+    journal = json.loads(journal_path.read_text())
+    journal["files"].pop("original.v2.srt")
+    journal["temporary_names"].append(".subtitle-edit-c.srt")
+    journal_path.write_text(json.dumps(journal))
+    with pytest.raises(subtitle_reburn.SubtitleOperationError):
+        subtitle_reburn.recover_subtitle_publication(task_id, directory, expected_token=token)
+
+
 @pytest.mark.parametrize("damage", ["path_escape", "backup_escape", "backup_symlink", "target_symlink", "token", "task_id"])
 def test_recovery_rejects_untrusted_journal_and_keeps_backups(task, damage):
     store, task_id, directory = task
