@@ -563,10 +563,15 @@ def create_upload_task(
     )
 
     directory = task_dir(rec.id)
-    directory.mkdir(parents=True, exist_ok=True)
     dest_part = directory / f"{source_video_stem}{ext}.part"
     dest = directory / f"{source_video_stem}{ext}"
+
+    def _rollback_upload() -> None:
+        store.delete(rec.id)
+        shutil.rmtree(directory, ignore_errors=True)
+
     try:
+        directory.mkdir(parents=True, exist_ok=True)
         written_bytes = 0
         with dest_part.open("wb") as output:
             while True:
@@ -584,30 +589,31 @@ def create_upload_task(
                     )
                 output.write(chunk)
     except http_exception_type:
-        store.delete(rec.id)
-        shutil.rmtree(directory, ignore_errors=True)
+        _rollback_upload()
         raise
     except Exception as exc:
-        store.delete(rec.id)
-        shutil.rmtree(directory, ignore_errors=True)
+        _rollback_upload()
         raise UploadTaskError(500, "保存上传文件失败") from exc
     finally:
         file.file.close()
 
-    if not dest_part.exists() or dest_part.stat().st_size == 0:
-        store.delete(rec.id)
-        shutil.rmtree(directory, ignore_errors=True)
-        raise UploadTaskError(400, "上传的视频文件为空")
+    try:
+        if not dest_part.exists() or dest_part.stat().st_size == 0:
+            raise UploadTaskError(400, "上传的视频文件为空")
+        duration_sec = probe_duration(dest_part, settings.ffprobe_bin)
+    except UploadTaskError:
+        _rollback_upload()
+        raise
+    except Exception as exc:
+        _rollback_upload()
+        raise UploadTaskError(500, "视频时长探测失败") from exc
 
-    duration_sec = probe_duration(dest_part, settings.ffprobe_bin)
     if duration_sec is None:
-        store.delete(rec.id)
-        shutil.rmtree(directory, ignore_errors=True)
+        _rollback_upload()
         raise UploadTaskError(400, "无法解析视频时长，请确认文件格式正确且 ffprobe 可用")
 
     if duration_sec > settings.max_video_minutes * 60:
-        store.delete(rec.id)
-        shutil.rmtree(directory, ignore_errors=True)
+        _rollback_upload()
         release_lock(rec.id)
         raise upload_error(
             400,
@@ -623,8 +629,16 @@ def create_upload_task(
             suggestion="请裁剪或切分视频后重新上传。",
         )
 
-    dest_part.replace(dest)
-    enqueue_pipeline(rec.id)
+    try:
+        dest_part.replace(dest)
+        enqueue_pipeline(rec.id)
+    except UploadTaskError:
+        _rollback_upload()
+        raise
+    except Exception as exc:
+        _rollback_upload()
+        raise UploadTaskError(500, "提交上传任务失败") from exc
+
     return store.get(rec.id) or rec
 
 
