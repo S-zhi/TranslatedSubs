@@ -56,9 +56,6 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(storage_routes, "task_dir", fake_dir)
     # asset_resolver 也独立 import 了 task_dir，同步重定向到 tmp_path
     monkeypatch.setattr(asset_resolver_mod, "task_dir", fake_dir)
-    # 保留策略文件落点重定向到 tmp_path（settings 是 frozen dataclass，
-    # 不能直接 setattr，所以覆盖 _retention_path 即可）
-    monkeypatch.setattr(storage_routes, "_retention_path", lambda: tmp_path / ".retention.json")
     # 不真跑流水线
     monkeypatch.setattr(tasks_routes, "enqueue_pipeline", lambda task_id: None)
 

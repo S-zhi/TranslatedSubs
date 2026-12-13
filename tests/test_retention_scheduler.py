@@ -20,12 +20,10 @@ from src.service.retention_scheduler import (
 from src.store import ProbeStore, TaskStore
 
 
-def test_execute_retention_cleanup_when_none_or_zero(tmp_path, monkeypatch):
+def test_execute_retention_cleanup_when_none_or_zero(tmp_path):
     db_p = tmp_path / "test.db"
     store = TaskStore(db_p)
     probe_store = ProbeStore(db_p)
-
-    monkeypatch.setattr(storage_routes, "_retention_path", lambda: tmp_path / ".retention.json")
 
     # Explicitly configured unlimited retention -> no cleanup performed.
     storage_routes._save_retention(
@@ -35,9 +33,7 @@ def test_execute_retention_cleanup_when_none_or_zero(tmp_path, monkeypatch):
     assert res is None
 
 
-def test_retention_defaults_to_30_days(tmp_path, monkeypatch):
-    monkeypatch.setattr(storage_routes, "_retention_path", lambda: tmp_path / ".retention.json")
-
+def test_retention_defaults_to_30_days():
     ret = storage_routes._load_retention()
 
     assert ret.days == 30
@@ -48,7 +44,6 @@ def test_execute_retention_cleanup_deletes_expired_and_updates_last_run(tmp_path
     store = TaskStore(db_p)
     probe_store = ProbeStore(db_p)
 
-    monkeypatch.setattr(storage_routes, "_retention_path", lambda: tmp_path / ".retention.json")
     def fake_dir(tid: str):
         return tmp_path / tid
     monkeypatch.setattr(storage_routes, "task_dir", fake_dir)
@@ -126,7 +121,6 @@ def test_retention_cleanup_preserves_probe_records(tmp_path, monkeypatch):
     store = TaskStore(db_p)
     probe_store = ProbeStore(db_p)
 
-    monkeypatch.setattr(storage_routes, "_retention_path", lambda: tmp_path / ".retention.json")
     monkeypatch.setattr("src.store.probe_store._now_ms", lambda: int((time.time() - 31 * 86400) * 1000))
     probe_store.record(url="https://example.com/old", ok=True)
     storage_routes._save_retention(storage_routes.RetentionOut(days=30))
