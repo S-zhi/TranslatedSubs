@@ -333,8 +333,8 @@ def resolve_plugin_plan(
                 "service_url": service_url,
                 "credential_ref": credential_ref,
                 "timeout_seconds": timeout_seconds,
-                "device": "cpu",
-                "compute_type": "int8",
+                "device": str(_setting(settings, "local_whisper_device", "cpu") or "cpu"),
+                "compute_type": str(_setting(settings, "local_whisper_compute_type", "int8") or "int8"),
                 "download_root": None,
                 "beam_size": int(_setting(settings, "local_whisper_beam_size", 5)),
             }, resolved_plugin_defaults,
@@ -513,6 +513,11 @@ def ensure_plan(
             raw_threads = whisper.get("threads")
             if backend == "local_whisper" and type(raw_threads) is int and 0 <= raw_threads <= 512:
                 transcribe["config"]["cpu_threads"] = raw_threads
+            raw_device = whisper.get("device")
+            if backend == "local_whisper" and isinstance(raw_device, str):
+                normalized_device = raw_device.strip().lower()
+                if normalized_device in {"auto", "cpu", "cuda", "mps"}:
+                    transcribe["config"]["device"] = normalized_device
 
         tts = runtime_snapshot.get("tts") or {}
         tts_slot = slots.get("tts")

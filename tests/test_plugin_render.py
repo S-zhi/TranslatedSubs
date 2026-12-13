@@ -217,3 +217,29 @@ def test_render_dependency_cause_is_actionable_and_existing_core_code_wins(tmp_p
         session.run(request)
     assert preserved.value.code == "codec_not_supported"
     assert preserved.value.cause is core_error
+
+
+def test_subtitle_hard_burn_cancellation_prevents_libx264_fallback(tmp_path, monkeypatch):
+    video = tmp_path / "source.mp4"
+    srt = tmp_path / "translated.srt"
+    video.write_bytes(b"video")
+    srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nhi\n", encoding="utf-8")
+    context = FakeContext(task_dir=tmp_path, purpose="render.subtitle")
+    session = subtitle_ffmpeg.factory.create_session({"mode": "hard"}, context)
+    calls = []
+
+    def fake_run_ffmpeg(cmd, on_tick=None, **kwargs):
+        calls.append(cmd[cmd.index("-c:v") + 1])
+        context.cancelled = True
+        raise subtitle_ffmpeg.subtitle_burner.BurnError("ffmpeg 执行失败（退出码 -15）: ")
+
+    monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "has_subtitles_filter", lambda _bin: True)
+    monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "resolve_burn_encoder", lambda _bin: "h264_videotoolbox")
+    monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "ensure_task_dir", lambda _tid: tmp_path)
+    monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "probe_duration", lambda *_args: 10.0)
+    monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "run_ffmpeg", fake_run_ffmpeg)
+
+    with pytest.raises(PluginCancelled):
+        session.run(_video_request(tmp_path, video, srt, mode="hard"))
+    assert calls == ["h264_videotoolbox"]
+    assert not (tmp_path / "tmp_burn.srt").exists()

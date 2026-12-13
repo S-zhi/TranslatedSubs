@@ -19,6 +19,8 @@ from fastapi import HTTPException
 
 from src.config import settings
 from src.core.ffmpeg_utils import has_subtitles_filter
+from src.core.subtitle_burner import detect_hardware_burn_encoders, resolve_burn_encoder
+from src.core.transcriber import detect_available_whisper_devices, resolve_whisper_device
 from src.service.translation_model_manager import get_translation_model_manager
 from src.store import DEFAULT_TRANSLATION_ENGINE_ID
 from src.store.model_settings_store import ModelSettingsStore
@@ -325,6 +327,35 @@ def build_readiness() -> dict[str, Any]:
         ffmpeg_status == "available"
         and has_subtitles_filter(settings.ffmpeg_bin)
     )
+    configured_whisper_device = str(getattr(settings, "local_whisper_device", "cpu") or "cpu")
+    whisper_is_hf = False
+    try:
+        from src.service.model_manager import model_manager
+
+        whisper_model_name = (
+            model_settings_status.get("whisper", {}).get("model")
+            or getattr(settings, "local_whisper_model", "tiny")
+        )
+        canonical_name = str(whisper_model_name).removeprefix("local:")
+        if canonical_name:
+            whisper_is_hf = bool(model_manager.is_hf(canonical_name))
+    except Exception:
+        whisper_is_hf = False
+    whisper_device = resolve_whisper_device(
+        configured_whisper_device,
+        is_hf=whisper_is_hf,
+        allow_torch_import=False,
+    )
+    whisper_available_devices = detect_available_whisper_devices(allow_torch_import=False)
+    if hard_burn_ready:
+        hard_burn_hardware_encoders = detect_hardware_burn_encoders(settings.ffmpeg_bin)
+        hard_burn_encoder = resolve_burn_encoder(
+            settings.ffmpeg_bin,
+            getattr(settings, "burn_encoder", "auto"),
+        )
+    else:
+        hard_burn_hardware_encoders = []
+        hard_burn_encoder = None
 
     download_ready = (
         ffmpeg_status == "available"
@@ -445,7 +476,11 @@ def build_readiness() -> dict[str, Any]:
             "youtube_ejs": bool(js_runtime_info["available"]),
             "full_pipeline": full_pipeline_ready,
             "hard_burn": hard_burn_ready,
+            "hard_burn_encoder": hard_burn_encoder,
+            "hard_burn_hardware_encoders": hard_burn_hardware_encoders,
             "soft_burn": full_pipeline_ready,
+            "whisper_device": whisper_device,
+            "whisper_available_devices": whisper_available_devices,
             "default_translation_engine": default_translation_engine,
             "default_multilingual_translation_engine": default_multilingual_translation_engine,
             "max_concurrent_tasks": settings.pipeline_workers,

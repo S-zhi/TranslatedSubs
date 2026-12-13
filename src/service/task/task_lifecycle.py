@@ -226,6 +226,11 @@ def _resolve_creation_plan(
                 raw_threads = whisper_snapshot.get("threads")
                 if type(raw_threads) is int and 0 <= raw_threads <= 512:
                     transcribe_slot["config"]["cpu_threads"] = raw_threads
+                raw_device = whisper_snapshot.get("device")
+                if isinstance(raw_device, str):
+                    normalized_device = raw_device.strip().lower()
+                    if normalized_device in {"auto", "cpu", "cuda", "mps"}:
+                        transcribe_slot["config"]["device"] = normalized_device
 
     transcribe = slots.get("transcribe")
     if transcribe and transcribe["plugin_id"] == "builtin.whisper" and not runtime_snapshot:

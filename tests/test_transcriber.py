@@ -73,7 +73,7 @@ def test_local_faster_whisper_normalizes_segments(monkeypatch, tmp_path):
     monkeypatch.setattr(transcriber.model_manager, "resolve_path", lambda _name: str(model_dir)); monkeypatch.setattr(transcriber.model_manager, "is_hf", lambda _name: False)
     events = []; result = LocalWhisperTranscriber(model_name="tiny", device="cuda", compute_type="float16", beam_size=2).transcribe(TranscribeRequest(audio, "t1", language="en"), on_progress=events.append)
     assert result.output["segments"] == [{"text": "hello", "start": 0.0, "end": 1.25}]
-    assert captured["init"] == {"device": "cpu", "compute_type": "int8", "cpu_threads": 0, "local_files_only": True}
+    assert captured["init"] == {"device": "cuda", "compute_type": "float16", "cpu_threads": 0, "local_files_only": True}
     assert captured["kwargs"] == {"language": "en", "beam_size": 2, "vad_filter": True}; assert any(event.status == "processing" for event in events)
 
 def test_local_huggingface_whisper_contract(monkeypatch, tmp_path):
@@ -337,3 +337,95 @@ def test_transcribe_all_invalid_srt_raises_empty_response(tmp_path):
     with pytest.raises(TranscribeError, match="空字幕") as exc_info:
         transcribe(audio, "t_empty", service=Service())
     assert exc_info.value.code == "empty_response"
+
+
+def test_resolve_whisper_device_auto_and_fallback(monkeypatch):
+    import sys
+
+    def fake_torch(cuda_ok: bool, mps_ok: bool):
+        return SimpleNamespace(
+            cuda=SimpleNamespace(is_available=lambda: cuda_ok),
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: mps_ok)),
+        )
+
+    monkeypatch.setitem(sys.modules, "torch", fake_torch(True, True))
+    assert transcriber.resolve_whisper_device("auto", is_hf=False) == "cuda"
+    assert transcriber.resolve_whisper_device("auto", is_hf=True) == "cuda"
+    assert transcriber.detect_available_whisper_devices() == ["cpu", "cuda", "mps"]
+
+    monkeypatch.setitem(sys.modules, "torch", fake_torch(False, True))
+    assert transcriber.resolve_whisper_device("auto", is_hf=False) == "cpu"
+    assert transcriber.resolve_whisper_device("auto", is_hf=True) == "mps"
+    assert transcriber.resolve_whisper_device("mps", is_hf=False) == "cpu"
+    assert transcriber.resolve_whisper_device("mps", is_hf=True) == "mps"
+
+    monkeypatch.setitem(sys.modules, "torch", None)
+    assert transcriber.resolve_whisper_device("auto", is_hf=True) == "cpu"
+    assert transcriber.detect_available_whisper_devices() == ["cpu"]
+    assert transcriber.resolve_whisper_device("unknown", is_hf=False) == "cpu"
+
+
+def test_local_whisper_runtime_load_failure_falls_back_to_cpu_int8(monkeypatch, tmp_path):
+    audio = make_audio(tmp_path)
+    calls = []
+
+    class Segment:
+        text, start, end = "ok", 0.0, 1.0
+
+    class Info:
+        language = "en"
+        language_probability = 0.9
+        duration = 1.0
+
+    class Model:
+        def transcribe(self, _path, **_kwargs):
+            return iter([Segment()]), Info()
+
+    def fake_whisper_model(_model_ref, **kwargs):
+        calls.append((kwargs["device"], kwargs["compute_type"]))
+        if kwargs["device"] == "cuda":
+            raise RuntimeError("CUDA driver version is insufficient")
+        return Model()
+
+    monkeypatch.setitem(__import__("sys").modules, "faster_whisper", SimpleNamespace(WhisperModel=fake_whisper_model))
+    model_dir = tmp_path / "tiny"
+    model_dir.mkdir()
+    monkeypatch.setattr(transcriber.model_manager, "resolve_path", lambda _name: str(model_dir))
+    monkeypatch.setattr(transcriber.model_manager, "is_hf", lambda _name: False)
+
+    res = LocalWhisperTranscriber(model_name="tiny", device="cuda", compute_type="float16").transcribe(
+        TranscribeRequest(audio, "t_fallback_cpu", language="en")
+    )
+    assert res.output["segments"] == [{"text": "ok", "start": 0.0, "end": 1.0}]
+    assert calls == [("cuda", "float16"), ("cpu", "int8")]
+
+
+def test_local_hf_whisper_passes_mps_and_falls_back_on_error(monkeypatch, tmp_path):
+    audio = make_audio(tmp_path)
+    model_dir = tmp_path / "hf-mps"
+    model_dir.mkdir()
+    monkeypatch.setattr(transcriber.model_manager, "resolve_path", lambda _name: str(model_dir))
+    monkeypatch.setattr(transcriber.model_manager, "is_hf", lambda _name: True)
+
+    devices = []
+
+    def fake_pipeline(_task, **kwargs):
+        devices.append(kwargs["device"])
+        if kwargs["device"] == "mps":
+            raise RuntimeError("MPS init failed")
+        return lambda _audio, **_kw: {"text": "ok", "chunks": [{"text": "ok", "timestamp": [0.0, 1.0]}]}
+
+    fake_transformers = SimpleNamespace(
+        WhisperProcessor=SimpleNamespace(
+            from_pretrained=lambda *a, **kw: SimpleNamespace(tokenizer=object(), feature_extractor=object())
+        ),
+        WhisperForConditionalGeneration=SimpleNamespace(from_pretrained=lambda *a, **kw: object()),
+        pipeline=fake_pipeline,
+    )
+    monkeypatch.setitem(__import__("sys").modules, "transformers", fake_transformers)
+
+    res = LocalWhisperTranscriber(model_name="hf-mps", device="mps").transcribe(
+        TranscribeRequest(audio, "t_hf_mps", language="en")
+    )
+    assert res.output["segments"] == [{"text": "ok", "start": 0.0, "end": 1.0}]
+    assert devices == ["mps", "cpu"]

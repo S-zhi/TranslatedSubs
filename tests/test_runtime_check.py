@@ -662,3 +662,27 @@ def test_build_readiness_exposes_js_runtime_non_blocking(monkeypatch, tmp_path):
     available_res = runtime_check.build_readiness()
     assert available_res["checks"]["js_runtime"] == "available"
     assert available_res["capabilities"]["youtube_ejs"] is True
+
+
+def test_build_readiness_exposes_hardware_acceleration_capabilities(monkeypatch, tmp_path):
+    current = _settings(tmp_path)
+    current.local_whisper_device = "auto"
+    current.burn_encoder = "auto"
+    monkeypatch.setattr(runtime_check, "settings", current)
+    _ready(monkeypatch)
+    monkeypatch.setattr(runtime_check, "resolve_whisper_device", lambda device, **_kw: "cuda")
+    monkeypatch.setattr(runtime_check, "detect_available_whisper_devices", lambda **_kw: ["cpu", "cuda"])
+    monkeypatch.setattr(runtime_check, "detect_hardware_burn_encoders", lambda _bin: ["h264_nvenc"])
+    monkeypatch.setattr(runtime_check, "resolve_burn_encoder", lambda _bin, _cfg: "h264_nvenc")
+
+    result = runtime_check.build_readiness()
+    assert result["capabilities"]["whisper_device"] == "cuda"
+    assert result["capabilities"]["whisper_available_devices"] == ["cpu", "cuda"]
+    assert result["capabilities"]["hard_burn_encoder"] == "h264_nvenc"
+    assert result["capabilities"]["hard_burn_hardware_encoders"] == ["h264_nvenc"]
+
+    monkeypatch.setattr(runtime_check, "has_subtitles_filter", lambda _bin: False)
+    no_hard = runtime_check.build_readiness()
+    assert no_hard["capabilities"]["hard_burn"] is False
+    assert no_hard["capabilities"]["hard_burn_encoder"] is None
+    assert no_hard["capabilities"]["hard_burn_hardware_encoders"] == []

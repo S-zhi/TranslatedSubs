@@ -183,6 +183,16 @@ def build_instance_plan(
                 card_threads = card.get("threads", block.get("threads"))
                 if type(card_threads) is int and 0 <= card_threads <= 512:
                     config["cpu_threads"] = card_threads
+            if "device" not in instance["config"]:
+                raw_device = whisper_route.get("device")
+                normalized_device = raw_device.strip().lower() if isinstance(raw_device, str) else ""
+                if normalized_device in {"auto", "cpu", "cuda", "mps"}:
+                    config["device"] = normalized_device
+                elif model_ref:
+                    card_device = card.get("device", block.get("device"))
+                    normalized_card_device = card_device.strip().lower() if isinstance(card_device, str) else ""
+                    if normalized_card_device in {"auto", "cpu", "cuda", "mps"}:
+                        config["device"] = normalized_card_device
         config = manager.validate_config(instance["plugin_id"], instance["implementation_version"],
                                          config, purpose=purpose, partial=True)
         slots[purpose] = {

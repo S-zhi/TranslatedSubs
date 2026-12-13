@@ -439,3 +439,112 @@ def test_transcribe_cpu_threads_optional_validation_and_ensure_plan():
     )
     plan = parse_plugin_plan(updated.plugin_plan_json)
     assert plan["slots"]["transcribe"]["config"]["cpu_threads"] == 6
+
+
+def test_plugin_plan_and_schema_support_whisper_device_and_burn_encoder():
+    from src.config.schema import BUSINESS_DEFAULTS, validate_business_value
+
+    assert BUSINESS_DEFAULTS["burn_encoder"] == "auto"
+    validate_business_value("burn_encoder", "h264_videotoolbox")
+    validate_business_value("local_whisper_device", "auto")
+    validate_business_value("local_whisper_compute_type", "float16")
+    with pytest.raises(ValueError, match="burn_encoder"):
+        validate_business_value("burn_encoder", "h264;rm -rf")
+    with pytest.raises(ValueError, match="local_whisper_device"):
+        validate_business_value("local_whisper_device", "tpu")
+
+    plan = _resolve(
+        settings=_settings(
+            local_whisper_device="cuda",
+            local_whisper_compute_type="float16",
+        )
+    )
+    assert plan["slots"]["transcribe"]["config"]["device"] == "cuda"
+    assert plan["slots"]["transcribe"]["config"]["compute_type"] == "float16"
+
+
+@pytest.mark.parametrize("card_device", ["cuda", "mps", "auto"])
+def test_ensure_plan_honors_whisper_device_from_runtime_snapshot(card_device):
+    from src.config.redis_store import ConfigSnapshot
+    from src.service.model_runtime import resolve_runtime
+    from src.service.plugin_plan import ensure_plan
+
+    engine = SimpleNamespace(
+        id="deepseek",
+        api_type="openai_compatible",
+        base_url="https://example.test/v1",
+        model="model-a",
+        api_key="secret-api-key",
+        enabled=True,
+        availability="AVAILABLE",
+        concurrency=1,
+    )
+    config_snapshot = ConfigSnapshot(
+        schema=1,
+        revision=1,
+        values={
+            "business": {"transcriber_backend": "local_whisper", "local_whisper_device": "cpu"},
+            "models": {
+                "whisper": {
+                    "enabled": True,
+                    "_runtimeManaged": True,
+                    "provider": "local",
+                    "model": "small",
+                    "device": card_device,
+                    "models": [{
+                        "id": "w-card",
+                        "provider": "local",
+                        "model": "small",
+                        "device": card_device,
+                        "enabled": True,
+                        "isCurrent": True,
+                    }],
+                },
+            },
+        },
+        updated_at="2026-01-01T00:00:00Z",
+        updated_by="test",
+    )
+    runtime = resolve_runtime(
+        engine="deepseek",
+        need_subtitle=True,
+        request_model="local:tiny",
+        source_lang="en",
+        target_lang="zh-CN",
+        tts_enabled=False,
+        tts_voice="auto",
+        engines=EngineStore(engine),
+        config_snapshot=config_snapshot,
+        ensure_local_model_ready=lambda _: None,
+    )
+    assert runtime.snapshot["whisper"]["device"] == card_device
+
+    class FakeTaskStore:
+        def ensure_plugin_plan(self, task_id: str, plan_json: str):
+            return SimpleNamespace(id=task_id, plugin_plan_json=plan_json)
+
+    record = SimpleNamespace(
+        id=f"t-device-{card_device}",
+        plugin_plan_json=None,
+        source_type="upload",
+        source_lang="en",
+        target_lang="zh-CN",
+        mode="mono",
+        burn="soft",
+        model="local:tiny",
+        engine="deepseek",
+        need_subtitle=True,
+        quality="480p",
+        tts_enabled=False,
+        tts_voice="auto",
+        original_voice_mode="keep",
+    )
+    updated = ensure_plan(
+        record,
+        FakeTaskStore(),
+        EngineStore(engine),
+        settings=_settings(local_whisper_device="cpu"),
+        runtime_snapshot=runtime.snapshot,
+    )
+    plan = parse_plugin_plan(updated.plugin_plan_json)
+    assert plan["slots"]["transcribe"]["config"]["device"] == card_device
