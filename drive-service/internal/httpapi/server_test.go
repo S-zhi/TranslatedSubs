@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,12 +13,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/s-zhi/subtitles-ai-drive/internal/config"
 	driveclient "github.com/s-zhi/subtitles-ai-drive/internal/drive"
 	"github.com/s-zhi/subtitles-ai-drive/internal/oauth"
 	"github.com/s-zhi/subtitles-ai-drive/internal/store"
 	"github.com/s-zhi/subtitles-ai-drive/internal/transfer"
+	"golang.org/x/oauth2"
 )
 
 type taskFolderDriveStub struct {
@@ -445,5 +448,205 @@ func TestFolderUploadCleansUpCreatedFoldersOnFailure(t *testing.T) {
 	batches := state.ListFolderBatches()
 	if len(batches) != 1 || batches[0].State != transfer.StateFailed {
 		t.Fatalf("expected 1 failed batch, got %#v", batches)
+	}
+}
+
+type importRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f importRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type offlineImportDrive struct {
+	*driveclient.Client
+	httpClient *http.Client
+}
+
+func (d *offlineImportDrive) ValidateFileUnderRoot(ctx context.Context, fileID string) (*driveclient.File, error) {
+	if d.httpClient != nil && ctx.Value(oauth2.HTTPClient) == nil {
+		ctx = context.WithValue(ctx, oauth2.HTTPClient, d.httpClient)
+	}
+	return d.Client.ValidateFileUnderRoot(ctx, fileID)
+}
+
+func (d *offlineImportDrive) Metadata(ctx context.Context, fileID string) (*driveclient.File, error) {
+	if d.httpClient != nil && ctx.Value(oauth2.HTTPClient) == nil {
+		ctx = context.WithValue(ctx, oauth2.HTTPClient, d.httpClient)
+	}
+	return d.Client.Metadata(ctx, fileID)
+}
+
+func TestHandleImportRejectsOutsideRootAndNonFileTargetsWith4xx(t *testing.T) {
+	t.Parallel()
+	cfg := config.Default()
+	cfg.DataDir = t.TempDir()
+	cfg.DriveFolderID = "app-root"
+	cfg.GoogleClientID = "test-client-id"
+	cfg.GoogleClientSecret = "test-client-secret"
+	if err := cfg.EnsureDataDir(); err != nil {
+		t.Fatal(err)
+	}
+	tokenBytes, err := json.Marshal(&oauth2.Token{
+		AccessToken:  "test-access-token",
+		RefreshToken: "test-refresh-token",
+		TokenType:    "Bearer",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg.TokenPath(), tokenBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state, err := store.Open(filepath.Join(cfg.DataDir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	files := map[string]driveclient.File{
+		"in-root": {
+			ID: "in-root", Name: "clip.mp4", MimeType: "video/mp4", Size: 0,
+			Parents: []string{"app-root"},
+		},
+		"nested-file": {
+			ID: "nested-file", Name: "nested.mp4", MimeType: "video/mp4", Size: 0,
+			Parents: []string{"sub-folder"},
+		},
+		"sub-folder": {
+			ID: "sub-folder", Name: "season-1", MimeType: "application/vnd.google-apps.folder",
+			Parents: []string{"app-root"},
+		},
+		"outside-file": {
+			ID: "outside-file", Name: "secret.pdf", MimeType: "application/pdf", Size: 128,
+			Parents: []string{"foreign-root"},
+		},
+		"foreign-root": {
+			ID: "foreign-root", Name: "Other", MimeType: "application/vnd.google-apps.folder",
+		},
+		"trashed-file": {
+			ID: "trashed-file", Name: "old.mp4", MimeType: "video/mp4", Size: 128, Trashed: true,
+			Parents: []string{"app-root"},
+		},
+	}
+
+	var downloadHits int
+	var mu sync.Mutex
+	httpClient := &http.Client{
+		Transport: importRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Query().Get("alt") == "media" {
+				mu.Lock()
+				downloadHits++
+				mu.Unlock()
+				return &http.Response{
+					StatusCode: http.StatusInternalServerError,
+					Status:     "500 Internal Server Error",
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("unexpected download")),
+				}, nil
+			}
+			id := filepath.Base(r.URL.Path)
+			file, ok := files[id]
+			if !ok {
+				body, _ := json.Marshal(map[string]string{"error": "not found"})
+				return &http.Response{
+					StatusCode: http.StatusNotFound,
+					Status:     "404 Not Found",
+					Header:     make(http.Header),
+					Body:       io.NopCloser(bytes.NewReader(body)),
+				}, nil
+			}
+			body, _ := json.Marshal(file)
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Status:     "200 OK",
+				Header:     make(http.Header),
+				Body:       io.NopCloser(bytes.NewReader(body)),
+			}, nil
+		}),
+	}
+
+	auth := oauth.NewManager(&cfg)
+	client := driveclient.NewClient(&cfg, auth, state)
+	offlineDrive := &offlineImportDrive{Client: client, httpClient: httpClient}
+	transfers := transfer.NewManager(&cfg, state, offlineDrive)
+	server := New(&cfg, auth, client, transfers, state)
+
+	withClient := func(req *http.Request) *http.Request {
+		return req.WithContext(context.WithValue(req.Context(), oauth2.HTTPClient, httpClient))
+	}
+
+	rejected := []struct {
+		name       string
+		fileID     string
+		wantStatus int
+	}{
+		{name: "outside root file", fileID: "outside-file", wantStatus: http.StatusForbidden},
+		{name: "root folder itself", fileID: "app-root", wantStatus: http.StatusBadRequest},
+		{name: "subfolder", fileID: "sub-folder", wantStatus: http.StatusBadRequest},
+		{name: "trashed file", fileID: "trashed-file", wantStatus: http.StatusBadRequest},
+		{name: "missing file", fileID: "nonexistent-id", wantStatus: http.StatusNotFound},
+	}
+	for _, tc := range rejected {
+		t.Run(tc.name, func(t *testing.T) {
+			req := withClient(httptest.NewRequest(http.MethodPost, "/api/drive/files/"+tc.fileID+"/import", nil))
+			resp := httptest.NewRecorder()
+			server.ServeHTTP(resp, req)
+			if resp.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d, body=%s", resp.Code, tc.wantStatus, resp.Body.String())
+			}
+			if got := state.ListTransfers(); len(got) != 0 {
+				t.Fatalf("expected 0 transfers created for %s, got %d", tc.name, len(got))
+			}
+		})
+	}
+
+	mu.Lock()
+	hits := downloadHits
+	mu.Unlock()
+	if hits != 0 {
+		t.Fatalf("expected 0 media download requests for rejected imports, got %d", hits)
+	}
+
+	// Valid direct and nested files inside app-root are accepted.
+	for _, validID := range []string{"in-root", "nested-file"} {
+		req := withClient(httptest.NewRequest(http.MethodPost, "/api/drive/files/"+validID+"/import", nil))
+		resp := httptest.NewRecorder()
+		server.ServeHTTP(resp, req)
+		if resp.Code != http.StatusAccepted {
+			t.Fatalf("valid import %s status = %d, want 202, body=%s", validID, resp.Code, resp.Body.String())
+		}
+		var payload store.Transfer
+		if err := json.Unmarshal(resp.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.Kind != transfer.KindPythonImport || payload.FileID != validID {
+			t.Fatalf("unexpected transfer payload: %#v", payload)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			cur, ok := state.GetTransfer(payload.ID)
+			if ok && (cur.State == transfer.StateFailed || cur.State == transfer.StateSuccess || cur.State == transfer.StateCancelled) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for background worker %s to settle", payload.ID)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	// Unauthenticated OAuth state surfaces 503 rather than 400.
+	unauthCfg := config.Default()
+	unauthCfg.DataDir = t.TempDir()
+	unauthState, err := store.Open(filepath.Join(unauthCfg.DataDir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unauthAuth := oauth.NewManager(&unauthCfg)
+	unauthDrive := driveclient.NewClient(&unauthCfg, unauthAuth, unauthState)
+	unauthTransfers := transfer.NewManager(&unauthCfg, unauthState, unauthDrive)
+	unauthServer := New(&unauthCfg, unauthAuth, unauthDrive, unauthTransfers, unauthState)
+	unauthReq := httptest.NewRequest(http.MethodPost, "/api/drive/files/any-id/import", nil)
+	unauthResp := httptest.NewRecorder()
+	unauthServer.ServeHTTP(unauthResp, unauthReq)
+	if unauthResp.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unauth import status = %d, want 503, body=%s", unauthResp.Code, unauthResp.Body.String())
 	}
 }

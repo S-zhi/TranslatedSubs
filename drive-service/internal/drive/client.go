@@ -29,7 +29,28 @@ const (
 	rootFolderName  = "Subtitles AI"
 	appPropertyKey  = "subtitles_ai"
 	rootPropertyKey = "subtitles_ai_root"
+	maxRootBFSNodes = 256
 )
+
+var (
+	// ErrInvalidTarget indicates the requested Drive ID is empty, trashed,
+	// has an incompatible MIME type (such as folder vs file), or is the root itself.
+	ErrInvalidTarget = errors.New("invalid Drive target")
+	// ErrOutsideRoot indicates the Drive target does not resolve under the sidecar root.
+	ErrOutsideRoot = errors.New("Drive target is outside the sidecar root")
+)
+
+// APIError preserves the upstream Drive HTTP status code for callers that map
+// Drive errors to client-facing responses.
+type APIError struct {
+	StatusCode int
+	Status     string
+	Body       string
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("Drive API %s: %s", e.Status, e.Body)
+}
 
 // Capabilities 描述 HTTP API 所需的 Drive 文件权限。
 type Capabilities struct {
@@ -206,21 +227,41 @@ func (c *Client) createFolder(ctx context.Context, name, parentID string, appPro
 // strictly below the sidecar root. It rejects the root itself and unrelated
 // Drive folders.
 func (c *Client) ValidateFolderUnderRoot(ctx context.Context, folderID string) (*File, error) {
-	folderID = strings.TrimSpace(folderID)
-	if folderID == "" {
-		return nil, errors.New("Drive folder ID is empty")
+	return c.validateUnderRoot(ctx, folderID, true)
+}
+
+// ValidateFileUnderRoot resolves fileID and verifies it is a live, non-folder
+// file strictly below the sidecar root. It rejects the root itself, folders,
+// trashed items, and files outside the sidecar root.
+func (c *Client) ValidateFileUnderRoot(ctx context.Context, fileID string) (*File, error) {
+	return c.validateUnderRoot(ctx, fileID, false)
+}
+
+func (c *Client) validateUnderRoot(ctx context.Context, targetID string, expectFolder bool) (*File, error) {
+	targetID = strings.TrimSpace(targetID)
+	if targetID == "" {
+		if expectFolder {
+			return nil, fmt.Errorf("%w: Drive folder ID is empty", ErrInvalidTarget)
+		}
+		return nil, fmt.Errorf("%w: Drive file ID is empty", ErrInvalidTarget)
 	}
 	rootID, err := c.ensureFolder(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if folderID == rootID {
-		return nil, errors.New("Drive root folder cannot be used as a target")
+	if targetID == rootID {
+		if expectFolder {
+			return nil, fmt.Errorf("%w: Drive root folder cannot be used as a target", ErrInvalidTarget)
+		}
+		return nil, fmt.Errorf("%w: Drive root folder cannot be imported as a file", ErrInvalidTarget)
 	}
-	seen := map[string]bool{folderID: true}
-	queue := []string{folderID}
+	seen := map[string]bool{targetID: true}
+	queue := []string{targetID}
 	var target *File
 	for len(queue) > 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		id := queue[0]
 		queue = queue[1:]
 		file, err := c.Metadata(ctx, id)
@@ -228,19 +269,24 @@ func (c *Client) ValidateFolderUnderRoot(ctx context.Context, folderID string) (
 			return nil, err
 		}
 		if file == nil {
-			return nil, errors.New("Drive target metadata is empty")
+			return nil, fmt.Errorf("%w: Drive target metadata is empty", ErrInvalidTarget)
 		}
 		if file.Trashed {
-			return nil, errors.New("Drive target folder is in the trash")
-		}
-		if !IsFolder(file) {
-			if id == folderID {
-				return nil, errors.New("Drive target is not a folder")
+			if !expectFolder && id == targetID {
+				return nil, fmt.Errorf("%w: Drive target file is in the trash", ErrInvalidTarget)
 			}
-			return nil, errors.New("Drive target has a non-folder parent")
+			return nil, fmt.Errorf("%w: Drive target folder is in the trash", ErrInvalidTarget)
 		}
-		if target == nil {
+		if id == targetID {
+			if expectFolder && !IsFolder(file) {
+				return nil, fmt.Errorf("%w: Drive target is not a folder", ErrInvalidTarget)
+			}
+			if !expectFolder && IsFolder(file) {
+				return nil, fmt.Errorf("%w: 不能把 Drive 文件夹导入 Python 流水线", ErrInvalidTarget)
+			}
 			target = file
+		} else if !IsFolder(file) {
+			return nil, fmt.Errorf("%w: Drive target has a non-folder parent", ErrInvalidTarget)
 		}
 		for _, parent := range file.Parents {
 			parent = strings.TrimSpace(parent)
@@ -248,12 +294,18 @@ func (c *Client) ValidateFolderUnderRoot(ctx context.Context, folderID string) (
 				return target, nil
 			}
 			if parent != "" && !seen[parent] {
+				if len(seen) >= maxRootBFSNodes {
+					return nil, fmt.Errorf("%w: Drive target ancestry exceeds maximum depth", ErrOutsideRoot)
+				}
 				seen[parent] = true
 				queue = append(queue, parent)
 			}
 		}
 	}
-	return nil, errors.New("Drive target folder is outside the sidecar root")
+	if expectFolder {
+		return nil, fmt.Errorf("%w: Drive target folder is outside the sidecar root", ErrOutsideRoot)
+	}
+	return nil, fmt.Errorf("%w: Drive target file is outside the sidecar root", ErrOutsideRoot)
 }
 
 // ResolveTargetFolder is an explicit alias for callers that need the
@@ -541,7 +593,11 @@ func (c *Client) doJSON(ctx context.Context, method, endpoint string, body io.Re
 	defer resp.Body.Close()
 	responseBody, _ := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("Drive API %s: %s", resp.Status, strings.TrimSpace(string(responseBody)))
+		return &APIError{
+			StatusCode: resp.StatusCode,
+			Status:     resp.Status,
+			Body:       strings.TrimSpace(string(responseBody)),
+		}
 	}
 	if output != nil && len(responseBody) > 0 {
 		if err := json.Unmarshal(responseBody, output); err != nil {

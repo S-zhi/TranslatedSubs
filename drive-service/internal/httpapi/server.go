@@ -928,12 +928,29 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request, fileID s
 
 // handleImport 创建一个异步 Drive 到 Python 流水线的导入任务。
 func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, fileID string) {
-	t, err := s.transfers.StartPythonImport(fileID)
+	t, err := s.transfers.StartPythonImportContext(r.Context(), fileID)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
+		writeImportError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, t)
+}
+
+func writeImportError(w http.ResponseWriter, err error) {
+	if errors.Is(err, driveclient.ErrOutsideRoot) {
+		writeError(w, http.StatusForbidden, err)
+		return
+	}
+	if errors.Is(err, driveclient.ErrInvalidTarget) {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	var apiErr *driveclient.APIError
+	if errors.As(err, &apiErr) && apiErr.StatusCode >= 400 && apiErr.StatusCode < 500 {
+		writeError(w, apiErr.StatusCode, err)
+		return
+	}
+	writeDriveError(w, err)
 }
 
 // handleCreateUpload 创建本地暂存上传记录，并返回后续分片上传地址。
