@@ -94,6 +94,9 @@ export async function createTask(payload, options = {}) {
   state.tasks.unshift(t);
   state.filter = "all";
   emit({ type: "created", id: t.id });
+  if (!TERMINAL.has(t.status)) {
+    notifications?.prime(t.id);
+  }
   track(t);
   return t;
 }
@@ -126,8 +129,11 @@ export async function retryTask(id) {
   if (i >= 0) state.tasks[i] = { ...state.tasks[i], ...t };
   emit({ type: "retried", id });
   if (i >= 0) {
-    // 重置通知节流窗口，让"任务重新开始"能被通知到。
+    // 重置通知节流窗口并预登记任务 ID，避免重试后的首条 SSE 状态跃迁被吞掉。
     notifications?.forget(id);
+    if (!TERMINAL.has(state.tasks[i].status)) {
+      notifications?.prime(id);
+    }
     track(state.tasks[i]);
   }
 }
