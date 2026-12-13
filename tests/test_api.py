@@ -567,6 +567,9 @@ def test_cancel_running_task_succeeds(client):
     data = r.json()
     assert data["status"] == "CANCELLED"
     assert data["error"] == "用户取消"
+    assert data["resourceStatus"] == RESOURCE_STATUS_MISSING
+    assert data["downgradeReason"] == "USER_CLEANED"
+    assert data["downgradedAt"] is not None
 
 
 def test_cancel_terminal_task_returns_409(client):
@@ -606,7 +609,15 @@ def test_delete_cancelling_task_returns_409(client):
 
 def test_retry_cancelled_task_succeeds(client, monkeypatch):
     cid = client.post("/api/tasks", json=_payload()).json()["id"]
-    client._store.update(cid, status="CANCELLED", error="用户取消")
+    client._store.update(
+        cid,
+        status="CANCELLED",
+        error="用户取消",
+        error_code="cancelled",
+        resource_status=RESOURCE_STATUS_MISSING,
+        downgrade_reason="USER_CLEANED",
+        downgraded_at=123,
+    )
     enqueued = []
     monkeypatch.setattr(tasks_routes, "enqueue_pipeline", enqueued.append)
 
@@ -616,7 +627,82 @@ def test_retry_cancelled_task_succeeds(client, monkeypatch):
     assert data["status"] == "PENDING"
     assert data["progress"] == 0
     assert data["error"] is None
+    assert data["errorCode"] is None
+    assert data["resourceStatus"] == RESOURCE_STATUS_AVAILABLE
+    assert data["downgradeReason"] is None
+    assert data["downgradeErrno"] is None
+    assert data["downgradedAt"] is None
     assert enqueued == [cid]
+
+    rec = client._store.get(cid)
+    assert rec.resource_status == RESOURCE_STATUS_AVAILABLE
+    assert rec.downgrade_reason is None
+    assert rec.downgrade_errno is None
+    assert rec.downgraded_at is None
+    assert rec.error_code is None
+
+
+def test_retry_cancelling_task_returns_409(client, monkeypatch):
+    cid = client.post("/api/tasks", json=_payload()).json()["id"]
+    client._store.update(cid, status="CANCELLED", is_cancelling=1)
+    enqueued = []
+    monkeypatch.setattr(tasks_routes, "enqueue_pipeline", enqueued.append)
+
+    response = client.post(f"/api/tasks/{cid}/retry")
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "任务正在取消，请稍后再试"
+    assert enqueued == []
+
+
+def test_cancel_retry_success_restores_output_links(client, monkeypatch):
+    from src.service import runner
+    from src.service.orchestrator import PipelineEvent
+
+    cid = client.post("/api/tasks", json=_payload()).json()["id"]
+    client._store.update(cid, status="TRANSLATING", progress=70, current_step="TRANSLATING")
+
+    cancel_res = client.post(f"/api/tasks/{cid}/cancel")
+    assert cancel_res.status_code == 200
+    cancel_data = cancel_res.json()
+    assert cancel_data["status"] == "CANCELLED"
+    assert cancel_data["resourceStatus"] == RESOURCE_STATUS_MISSING
+    assert cancel_data["downgradeReason"] == "USER_CLEANED"
+    assert cancel_data["downgradedAt"] is not None
+    assert cancel_data["outputs"] is None
+
+    enqueued = []
+    monkeypatch.setattr(tasks_routes, "enqueue_pipeline", enqueued.append)
+    retry_res = client.post(f"/api/tasks/{cid}/retry")
+    assert retry_res.status_code == 200
+    retry_data = retry_res.json()
+    assert retry_data["status"] == "PENDING"
+    assert retry_data["resourceStatus"] == RESOURCE_STATUS_AVAILABLE
+    assert retry_data["downgradeReason"] is None
+    assert retry_data["downgradedAt"] is None
+    assert enqueued == [cid]
+
+    def fake_pipeline(params, on_event, **kwargs):
+        on_event(PipelineEvent(
+            "SUCCESS", 100, None,
+            title="Retried Done",
+            outputs={"video": "/d/output.mp4", "subtitle": "/d/translated.srt"},
+        ))
+
+    monkeypatch.setattr(runner, "run_pipeline", fake_pipeline)
+    runner._run(cid)
+
+    done_res = client.get(f"/api/tasks/{cid}")
+    assert done_res.status_code == 200
+    done_data = done_res.json()
+    assert done_data["status"] == "SUCCESS"
+    assert done_data["resourceStatus"] == RESOURCE_STATUS_AVAILABLE
+    assert done_data["downgradeReason"] is None
+    assert done_data["downgradedAt"] is None
+    assert done_data["outputs"] == {
+        "video": f"/api/tasks/{cid}/download",
+        "subtitle": f"/api/tasks/{cid}/subtitle",
+    }
 
 
 def test_retry_resets_status(client, monkeypatch):
@@ -643,6 +729,7 @@ def test_retry_enqueue_failure_restores_terminal_state(client, monkeypatch):
         progress=40,
         current_step="TRANSLATING",
         error="boom",
+        error_code="download_failed",
     )
 
     def fail_enqueue(_task_id):
@@ -658,6 +745,42 @@ def test_retry_enqueue_failure_restores_terminal_state(client, monkeypatch):
     assert rec.progress == 40
     assert rec.current_step == "TRANSLATING"
     assert rec.error == "boom"
+    assert rec.error_code == "download_failed"
+
+
+def test_retry_enqueue_failure_restores_cancelled_downgrade_metadata(client, monkeypatch):
+    cid = client.post("/api/tasks", json=_payload()).json()["id"]
+    client._store.update(
+        cid,
+        status="CANCELLED",
+        progress=60,
+        current_step="TRANSCRIBING",
+        error="用户取消",
+        error_code="cancelled",
+        resource_status=RESOURCE_STATUS_MISSING,
+        downgrade_reason="USER_CLEANED",
+        downgrade_errno=None,
+        downgraded_at=1700000000000,
+    )
+
+    def fail_enqueue(_task_id):
+        raise RuntimeError("queue unavailable")
+
+    monkeypatch.setattr(tasks_routes, "enqueue_pipeline", fail_enqueue)
+
+    response = client.post(f"/api/tasks/{cid}/retry")
+
+    assert response.status_code == 409
+    rec = client._store.get(cid)
+    assert rec.status == "CANCELLED"
+    assert rec.progress == 60
+    assert rec.current_step == "TRANSCRIBING"
+    assert rec.error == "用户取消"
+    assert rec.error_code == "cancelled"
+    assert rec.resource_status == RESOURCE_STATUS_MISSING
+    assert rec.downgrade_reason == "USER_CLEANED"
+    assert rec.downgrade_errno is None
+    assert rec.downgraded_at == 1700000000000
 
 
 def test_retry_running_task_returns_409(client, monkeypatch):

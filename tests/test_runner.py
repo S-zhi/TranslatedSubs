@@ -145,7 +145,11 @@ def test_run_cancelled_resource_error_marks_resources_missing(store, monkeypatch
     monkeypatch.setattr(runner, "run_pipeline", cancelled_resource_error)
     runner._run(tid)
 
-    assert store.get(tid).status == "CANCELLED"
+    rec = store.get(tid)
+    assert rec.status == "CANCELLED"
+    assert rec.resource_status == "MISSING"
+    assert rec.downgrade_reason == "USER_CLEANED"
+    assert rec.downgraded_at is not None
 
 
 def test_run_cancelled_exception_marks_resources_missing(store, monkeypatch):
@@ -159,7 +163,11 @@ def test_run_cancelled_exception_marks_resources_missing(store, monkeypatch):
     monkeypatch.setattr(runner, "run_pipeline", cancelled_exception)
     runner._run(tid)
 
-    assert store.get(tid).status == "CANCELLED"
+    rec = store.get(tid)
+    assert rec.status == "CANCELLED"
+    assert rec.resource_status == "MISSING"
+    assert rec.downgrade_reason == "USER_CLEANED"
+    assert rec.downgraded_at is not None
 
 
 def test_run_missing_task_skips(store, monkeypatch):
@@ -180,6 +188,9 @@ def test_cancel_pipeline_terminates_procs_and_updates_status(store):
     rec = store.get(tid)
     assert rec.status == "CANCELLED"
     assert rec.error == "用户取消"
+    assert rec.resource_status == "MISSING"
+    assert rec.downgrade_reason == "USER_CLEANED"
+    assert rec.downgraded_at is not None
     proc.wait(timeout=2)
     assert proc.poll() is not None
 
@@ -211,24 +222,364 @@ def test_cancel_pipeline_cleans_up_partial_artifacts(store, tmp_path, monkeypatc
 
 def test_retry_cancelled_task_clears_signal_and_resumes(store, monkeypatch):
     tid = _make_task(store)
-    store.update(tid, status="CANCELLED", error="用户取消")
+    store.update(
+        tid,
+        status="CANCELLED",
+        error="用户取消",
+        resource_status="MISSING",
+        downgrade_reason="USER_CLEANED",
+        downgraded_at=123456,
+    )
 
     seen_cancellation_state = []
 
     def fake_pipeline(params, on_event, **kwargs):
         from src.service.orchestrator import is_cancelled_signal
         seen_cancellation_state.append(is_cancelled_signal(params.task_id))
-        on_event(PipelineEvent("SUCCESS", 100, None, title="Retry Done"))
+        on_event(PipelineEvent(
+            "SUCCESS", 100, None,
+            title="Retry Done",
+            outputs={"video": "/d/output.mp4", "subtitle": "/d/translated.srt"},
+        ))
 
     monkeypatch.setattr(runner, "run_pipeline", fake_pipeline)
 
-    # Simulate retry resetting status to PENDING and enqueuing
+    # Simulate retry resetting status to PENDING and enqueuing directly
     store.update(tid, status="PENDING", progress=0, error=None)
     runner._run(tid)
 
     rec = store.get(tid)
     assert rec.status == "SUCCESS"
+    assert rec.resource_status == "AVAILABLE"
+    assert rec.downgrade_reason is None
+    assert rec.downgrade_errno is None
+    assert rec.downgraded_at is None
     assert seen_cancellation_state == [False]
+
+
+def test_cancel_retry_success_restores_resource_availability_and_outputs(store, monkeypatch):
+    from src.handler.schemas import to_out
+    from src.service.task import task_lifecycle
+
+    tid = _make_task(store)
+    store.update(tid, status="DOWNLOADING", current_step="DOWNLOADING")
+
+    assert runner.cancel_pipeline(tid) is True
+    cancelled = store.get(tid)
+    assert cancelled.status == "CANCELLED"
+    assert cancelled.resource_status == "MISSING"
+    assert cancelled.downgrade_reason == "USER_CLEANED"
+    assert cancelled.downgraded_at is not None
+    assert to_out(cancelled).outputs is None
+
+    enqueued = []
+    retried_out = task_lifecycle.retry_task(
+        store=store,
+        task_id=tid,
+        enqueue_pipeline=enqueued.append,
+        to_out=to_out,
+    )
+    assert enqueued == [tid]
+    assert retried_out.status == "PENDING"
+    assert retried_out.resourceStatus == "AVAILABLE"
+    assert retried_out.downgradeReason is None
+    assert retried_out.downgradedAt is None
+
+    def fake_pipeline(params, on_event, **kwargs):
+        on_event(PipelineEvent(
+            "SUCCESS", 100, None,
+            title="Retried Video",
+            outputs={"video": "/d/output.mp4", "subtitle": "/d/translated.srt"},
+        ))
+
+    monkeypatch.setattr(runner, "run_pipeline", fake_pipeline)
+    runner._run(tid)
+
+    finished = store.get(tid)
+    assert finished.status == "SUCCESS"
+    assert finished.resource_status == "AVAILABLE"
+    assert finished.downgrade_reason is None
+    assert finished.downgrade_errno is None
+    assert finished.downgraded_at is None
+    out = to_out(finished)
+    assert out.resourceStatus == "AVAILABLE"
+    assert out.outputs == {
+        "video": f"/api/tasks/{tid}/download",
+        "subtitle": f"/api/tasks/{tid}/subtitle",
+    }
+
+
+def test_retry_waits_for_cancel_pipeline_cleanup(store, monkeypatch):
+    import threading
+    from src.handler.schemas import to_out
+    from src.service.task import task_lifecycle
+
+    tid = _make_task(store)
+    store.update(tid, status="DOWNLOADING", current_step="DOWNLOADING")
+    cleanup_started = threading.Event()
+    allow_cleanup = threading.Event()
+
+    def blocked_cleanup(task_id):
+        cleanup_started.set()
+        assert allow_cleanup.wait(timeout=3)
+
+    monkeypatch.setattr(runner, "_cleanup_partial_artifacts", blocked_cleanup)
+
+    cancel_thread = threading.Thread(target=runner.cancel_pipeline, args=(tid,))
+    cancel_thread.start()
+    assert cleanup_started.wait(timeout=3)
+
+    retry_done = threading.Event()
+    retry_result = []
+    enqueued = []
+
+    def do_retry():
+        retry_result.append(task_lifecycle.retry_task(
+            store=store,
+            task_id=tid,
+            enqueue_pipeline=enqueued.append,
+            to_out=to_out,
+        ))
+        retry_done.set()
+
+    retry_thread = threading.Thread(target=do_retry)
+    retry_thread.start()
+    assert not retry_done.wait(timeout=0.1)
+
+    allow_cleanup.set()
+    cancel_thread.join(timeout=3)
+    retry_thread.join(timeout=3)
+
+    assert not cancel_thread.is_alive()
+    assert not retry_thread.is_alive()
+    assert enqueued == [tid]
+    assert retry_result and retry_result[0].status == "PENDING"
+    assert retry_result[0].resourceStatus == "AVAILABLE"
+    rec = store.get(tid)
+    assert rec.status == "PENDING"
+    assert rec.is_cancelling == 0
+    assert rec.resource_status == "AVAILABLE"
+    assert rec.downgrade_reason is None
+    assert rec.downgraded_at is None
+
+
+@pytest.mark.parametrize("exc_factory", [
+    lambda: runner.ResourceError("missing", runner.ResourceState.DELETED),
+    lambda: runner.PipelineCancelledError("cancelled"),
+    lambda: RuntimeError("interrupted by cancel"),
+])
+def test_stale_cancelled_worker_cannot_downgrade_or_unregister_retried_run(
+    store, monkeypatch, exc_factory,
+):
+    """Old cancelled worker resuming after cancel+retry must not flip MISSING or clear new signal."""
+    import subprocess
+    import threading
+    from unittest.mock import MagicMock
+    from src.handler.schemas import to_out
+    from src.service import orchestrator
+    from src.service.task import task_lifecycle
+
+    tid = _make_task(store)
+    worker_started = threading.Event()
+    old_worker_observed_cancel = threading.Event()
+    allow_old_worker_resume = threading.Event()
+    old_proc = MagicMock(spec=subprocess.Popen)
+    old_proc.poll.return_value = None
+    new_proc = MagicMock(spec=subprocess.Popen)
+    new_proc.poll.return_value = None
+
+    def slow_old_pipeline(params, on_event, **kwargs):
+        runner.register_process(tid, old_proc)
+        worker_started.set()
+        cancel_ev = kwargs.get("cancel_event")
+        assert cancel_ev is not None
+        assert cancel_ev.wait(timeout=3)
+        old_worker_observed_cancel.set()
+        # Block here while cancel_pipeline finishes and retry_task starts a new generation.
+        assert allow_old_worker_resume.wait(timeout=3)
+        raise exc_factory()
+
+    monkeypatch.setattr(runner, "run_pipeline", slow_old_pipeline)
+    old_worker = threading.Thread(target=runner._run, args=(tid,))
+    old_worker.start()
+    assert worker_started.wait(timeout=3)
+
+    assert runner.cancel_pipeline(tid) is True
+    assert old_worker_observed_cancel.wait(timeout=3)
+    cancelled = store.get(tid)
+    assert cancelled.status == "CANCELLED"
+    assert cancelled.resource_status == "MISSING"
+    assert cancelled.is_cancelling == 0
+
+    enqueued = []
+    retried = task_lifecycle.retry_task(
+        store=store,
+        task_id=tid,
+        enqueue_pipeline=enqueued.append,
+        to_out=to_out,
+    )
+    assert enqueued == [tid]
+    assert retried.status == "PENDING"
+    assert retried.resourceStatus == "AVAILABLE"
+    new_cancel_event = orchestrator._cancel_events.get(tid)
+    assert new_cancel_event is not None
+    assert not new_cancel_event.is_set()
+    runner.register_process(tid, new_proc)
+
+    try:
+        # Resume stale worker through its exception and finally cleanup paths.
+        allow_old_worker_resume.set()
+        old_worker.join(timeout=3)
+        assert not old_worker.is_alive()
+
+        rec = store.get(tid)
+        assert rec.status == "PENDING"
+        assert rec.resource_status == "AVAILABLE"
+        assert rec.downgrade_reason is None
+        assert rec.downgraded_at is None
+        assert rec.error is None
+        assert orchestrator._cancel_events.get(tid) is new_cancel_event
+        assert not runner.is_cancelled_signal(tid)
+        new_proc.terminate.assert_not_called()
+
+        # Newer run's cancellation signal must still be live and responsive.
+        runner.set_cancelled_signal(tid)
+        assert new_cancel_event.is_set()
+    finally:
+        runner.unregister_process(tid, new_proc)
+        orchestrator.unregister_cancellation_signal(tid)
+
+
+def test_retry_waits_when_cancelled_worker_blocks_in_cleanup(store, monkeypatch):
+    """Retry must serialize behind a worker's own cancellation cleanup under the task lock."""
+    import threading
+    from src.handler.schemas import to_out
+    from src.service import orchestrator
+    from src.service.task import task_lifecycle
+
+    tid = _make_task(store)
+    cleanup_entered = threading.Event()
+    allow_cleanup_finish = threading.Event()
+
+    def cooperative_cancel(params, on_event, **kwargs):
+        raise runner.PipelineCancelledError("cancelled")
+
+    def blocked_cleanup(task_id):
+        cleanup_entered.set()
+        assert allow_cleanup_finish.wait(timeout=3)
+
+    monkeypatch.setattr(runner, "run_pipeline", cooperative_cancel)
+    monkeypatch.setattr(runner, "_cleanup_partial_artifacts", blocked_cleanup)
+
+    worker = threading.Thread(target=runner._run, args=(tid,))
+    worker.start()
+    assert cleanup_entered.wait(timeout=3)
+
+    retry_done = threading.Event()
+    retry_out = []
+
+    def do_retry():
+        retry_out.append(task_lifecycle.retry_task(
+            store=store,
+            task_id=tid,
+            enqueue_pipeline=lambda _tid: None,
+            to_out=to_out,
+        ))
+        retry_done.set()
+
+    retry_thread = threading.Thread(target=do_retry)
+    retry_thread.start()
+    assert not retry_done.wait(timeout=0.1)
+
+    allow_cleanup_finish.set()
+    worker.join(timeout=3)
+    retry_thread.join(timeout=3)
+
+    assert not worker.is_alive()
+    assert not retry_thread.is_alive()
+    assert retry_out and retry_out[0].status == "PENDING"
+    assert retry_out[0].resourceStatus == "AVAILABLE"
+    rec = store.get(tid)
+    assert rec.status == "PENDING"
+    assert rec.resource_status == "AVAILABLE"
+    assert rec.downgrade_reason is None
+    assert rec.downgraded_at is None
+    assert tid in orchestrator._cancel_events
+    assert not runner.is_cancelled_signal(tid)
+    orchestrator.unregister_cancellation_signal(tid)
+
+
+def test_stale_cancelled_orchestrator_cleanup_does_not_delete_retried_files(
+    store, tmp_path, monkeypatch,
+):
+    """Stale worker unwinding through orchestrator.cleanup_unpublished cannot delete retried outputs."""
+    import json
+    import threading
+    from src.handler.schemas import to_out
+    from src.plugin_system import PluginCancelled
+    from src.service import orchestrator
+    from src.service.task import task_lifecycle
+    import src.plugins
+
+    tid = _make_task(store)
+    tdir = tmp_path / tid
+    tdir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(runner, "task_dir", lambda _t: tdir)
+    monkeypatch.setattr("src.service.orchestrator.task_dir", lambda _t: tdir)
+    monkeypatch.setattr("src.service.asset_resolver.task_dir", lambda _t: tdir)
+    store.update(tid, need_subtitle=0, plugin_plan_json=json.dumps({
+        "schema_version": 1,
+        "slots": {
+            "download": {
+                "plugin_id": "builtin.ytdlp",
+                "implementation_version": "1",
+                "config": {"quality": "480p"},
+            },
+        },
+    }))
+    monkeypatch.setattr(runner, "ensure_plan", lambda rec, *_a, **_k: rec)
+
+    plugin_started = threading.Event()
+    allow_plugin_exit = threading.Event()
+
+    class BlockingPluginManager:
+        def run(self, plugin_id, version, request, config, context):
+            (request.target_dir / "source.mp4").write_bytes(b"old-partial")
+            plugin_started.set()
+            assert allow_plugin_exit.wait(timeout=3)
+            context.check_cancelled()
+            raise PluginCancelled("cancelled")
+
+    monkeypatch.setattr(src.plugins, "get_plugin_manager", lambda: BlockingPluginManager())
+
+    worker = threading.Thread(target=runner._run, args=(tid,))
+    worker.start()
+    assert plugin_started.wait(timeout=3)
+
+    assert runner.cancel_pipeline(tid) is True
+    assert store.get(tid).resource_status == "MISSING"
+
+    task_lifecycle.retry_task(
+        store=store,
+        task_id=tid,
+        enqueue_pipeline=lambda _tid: None,
+        to_out=to_out,
+    )
+    # Simulate retried run writing a fresh source artifact before old worker unwinds.
+    retried_source = tdir / "source.mp4"
+    retried_source.write_bytes(b"new-retried-video")
+
+    allow_plugin_exit.set()
+    worker.join(timeout=3)
+    assert not worker.is_alive()
+
+    assert retried_source.exists()
+    assert retried_source.read_bytes() == b"new-retried-video"
+    rec = store.get(tid)
+    assert rec.status == "PENDING"
+    assert rec.resource_status == "AVAILABLE"
+    assert not runner.is_cancelled_signal(tid)
+    orchestrator.unregister_cancellation_signal(tid)
 
 
 def test_run_does_not_overwrite_cancelled_status(store, monkeypatch):
@@ -298,6 +649,9 @@ def test_plugin_cooperative_cancel_marks_task_cancelled(store, monkeypatch):
     rec = store.get(tid)
     assert rec.status == "CANCELLED"
     assert rec.error_code == "cancelled"
+    assert rec.resource_status == "MISSING"
+    assert rec.downgrade_reason == "USER_CLEANED"
+    assert rec.downgraded_at is not None
 
 
 def test_runner_resolves_cookie_path_setting_for_download_plugin(store, monkeypatch, tmp_path):

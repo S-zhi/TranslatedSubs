@@ -17,6 +17,7 @@ import json
 import math
 import subprocess
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Optional
@@ -30,6 +31,7 @@ from src.service.orchestrator import (
     PipelineParams,
     PipelineCancelledError,
     is_cancelled_signal,
+    is_current_cancellation_event,
     register_cancellation_signal,
     run_pipeline,
     set_cancelled_signal,
@@ -37,8 +39,18 @@ from src.service.orchestrator import (
 )
 from src.service.asset_resolver import AssetResolver, ResourceError, ResourceState
 from src.service.plugin_plan import ensure_plan, parse_plugin_plan
+from src.service.task_operations import get_task_operation_lock
 from src.plugin_system import PluginError
-from src.store import MODEL_KINDS, ModelSettingsStore, STATUSES, TaskStore, TranslationEngineStore
+from src.store import (
+    DOWNGRADE_REASON_USER_CLEANED,
+    MODEL_KINDS,
+    ModelSettingsStore,
+    RESOURCE_STATUS_AVAILABLE,
+    RESOURCE_STATUS_MISSING,
+    STATUSES,
+    TaskStore,
+    TranslationEngineStore,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -480,9 +492,13 @@ def _upgrade_legacy_snapshot(snapshot: dict, rec, config_bundle, plugin_plan=Non
     return _validate_runtime_snapshot(routes)
 
 _procs: dict[str, list[subprocess.Popen]] = {}
+_proc_generations: dict[int, int] = {}
 _procs_lock = threading.Lock()
 _task_state_locks: dict[str, threading.RLock] = {}
 _task_state_locks_lock = threading.Lock()
+_run_generations: dict[str, int] = {}
+_run_generations_lock = threading.Lock()
+_thread_run_context = threading.local()
 
 
 def _task_state_lock(task_id: str) -> threading.RLock:
@@ -490,15 +506,75 @@ def _task_state_lock(task_id: str) -> threading.RLock:
         return _task_state_locks.setdefault(task_id, threading.RLock())
 
 
+def _current_generation(task_id: str) -> int:
+    with _run_generations_lock:
+        return _run_generations.get(task_id, 0)
+
+
+def _next_generation(task_id: str) -> int:
+    with _run_generations_lock:
+        generation = _run_generations.get(task_id, 0) + 1
+        _run_generations[task_id] = generation
+        return generation
+
+
+def _is_current_generation(task_id: str, generation: int) -> bool:
+    with _run_generations_lock:
+        return _run_generations.get(task_id, 0) == generation
+
+
+def prepare_retry_run(task_id: str) -> threading.Event:
+    """推进任务执行代际并注册新的未取消信号，防止旧取消 worker 覆盖重试状态。"""
+    with _task_state_lock(task_id):
+        _next_generation(task_id)
+        return register_cancellation_signal(task_id, is_cancelled=False)
+
+
+def _unregister_run_signal(task_id: str, cancel_event: threading.Event) -> None:
+    """仅当给定取消事件仍属于当前代际时才注销全局取消信号。"""
+    if not is_current_cancellation_event(task_id, cancel_event):
+        return
+    fn = unregister_cancellation_signal
+    try:
+        params = inspect.signature(fn).parameters
+        if "expected_event" in params:
+            fn(task_id, expected_event=cancel_event)
+            return
+    except (TypeError, ValueError):
+        pass
+    fn(task_id)
+
+
+def _mark_resource_missing(task_id: str, store: TaskStore | None = None) -> None:
+    """将已取消任务的资源幂等标记为缺失，并记录用户取消清理原因。"""
+    target_store = store or _get_store()
+    rec = target_store.get(task_id)
+    if rec is None or rec.status != "CANCELLED" or rec.resource_status == RESOURCE_STATUS_MISSING:
+        return
+    target_store.update(
+        task_id,
+        resource_status=RESOURCE_STATUS_MISSING,
+        downgrade_reason=DOWNGRADE_REASON_USER_CLEANED,
+        downgrade_errno=None,
+        downgraded_at=int(time.time() * 1000),
+    )
+
+
 def register_process(task_id: str, proc: subprocess.Popen) -> None:
     """注册运行中的子进程（如 ffmpeg），以便任务取消时终止。"""
+    if getattr(_thread_run_context, "task_id", None) == task_id:
+        generation = getattr(_thread_run_context, "generation", 0)
+    else:
+        generation = _current_generation(task_id)
     with _procs_lock:
         _procs.setdefault(task_id, []).append(proc)
+        _proc_generations[id(proc)] = generation
 
 
 def unregister_process(task_id: str, proc: subprocess.Popen) -> None:
     """移除已退出的子进程。"""
     with _procs_lock:
+        _proc_generations.pop(id(proc), None)
         if task_id in _procs:
             try:
                 _procs[task_id].remove(proc)
@@ -506,6 +582,33 @@ def unregister_process(task_id: str, proc: subprocess.Popen) -> None:
                 pass
             if not _procs[task_id]:
                 del _procs[task_id]
+
+
+def _pop_task_processes(task_id: str, *, generation: int | None = None) -> list[subprocess.Popen]:
+    """弹出任务关联子进程；指定 generation 时仅弹出不晚于该代际的进程。"""
+    with _procs_lock:
+        if generation is None:
+            procs = _procs.pop(task_id, [])
+            for proc in procs:
+                _proc_generations.pop(id(proc), None)
+            return procs
+        existing = _procs.get(task_id)
+        if not existing:
+            return []
+        matched: list[subprocess.Popen] = []
+        remaining: list[subprocess.Popen] = []
+        for proc in existing:
+            proc_gen = _proc_generations.get(id(proc), generation)
+            if proc_gen <= generation:
+                matched.append(proc)
+                _proc_generations.pop(id(proc), None)
+            else:
+                remaining.append(proc)
+        if remaining:
+            _procs[task_id] = remaining
+        else:
+            _procs.pop(task_id, None)
+        return matched
 
 
 def _terminate_process(proc: subprocess.Popen, task_id: Optional[str] = None) -> None:
@@ -554,38 +657,43 @@ def _cleanup_partial_artifacts(task_id: str) -> None:
 def cancel_pipeline(task_id: str) -> bool:
     """取消运行中的任务，终止其关联子进程，清理半截产物并更新状态为 CANCELLED。"""
     store = _get_store()
-    lock = _task_state_lock(task_id)
-    with lock:
-        set_cancelled_signal(task_id)
-        rec = store.get(task_id)
-        if rec is None or rec.status in {"SUCCESS", "FAILED", "CANCELLED"}:
-            return False
-        store.update(task_id, is_cancelling=1)
-        store.update(task_id, status="CANCELLED", error="用户取消", error_code="cancelled")
-    try:
-        with _procs_lock:
-            procs = _procs.pop(task_id, [])
+    with get_task_operation_lock(task_id):
+        with _task_state_lock(task_id):
+            rec = store.get(task_id)
+            if rec is None or rec.status in {"SUCCESS", "FAILED", "CANCELLED"}:
+                return False
+            set_cancelled_signal(task_id)
+            store.update(
+                task_id,
+                is_cancelling=1,
+                status="CANCELLED",
+                error="用户取消",
+                error_code="cancelled",
+            )
+        try:
+            procs = _pop_task_processes(task_id)
 
-        for proc in procs:
-            _terminate_process(proc, task_id=task_id)
+            for proc in procs:
+                _terminate_process(proc, task_id=task_id)
 
-        _cleanup_partial_artifacts(task_id)
+            _cleanup_partial_artifacts(task_id)
 
-        for proc in procs:
-            try:
-                proc.wait(timeout=2.0)
-            except subprocess.TimeoutExpired:
+            for proc in procs:
                 try:
-                    proc.kill()
-                    proc.wait(timeout=1.0)
-                except Exception as e:
-                    logger.warning("强制杀死子进程失败: task=%s, err=%s", task_id, e)
+                    proc.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=1.0)
+                    except Exception as e:
+                        logger.warning("强制杀死子进程失败: task=%s, err=%s", task_id, e)
 
-        logger.info("任务已取消并清理产物: %s", task_id)
-        return True
-    finally:
-        # 删除接口依赖此标记避开整个取消清理窗口；异常也不能留下永久阻塞。
-        store.update(task_id, is_cancelling=0)
+            _mark_resource_missing(task_id, store)
+            logger.info("任务已取消并清理产物: %s", task_id)
+            return True
+        finally:
+            # 删除与重试接口依赖此标记避开整个取消清理窗口；异常也不能留下永久阻塞。
+            store.update(task_id, is_cancelling=0)
 
 
 def enqueue_pipeline(task_id: str) -> None:
@@ -680,6 +788,49 @@ def _execution_business_settings(runtime_snapshot: dict, config_bundle) -> dict:
     return business
 
 
+def _finalize_run_cleanup(
+    task_id: str,
+    store: TaskStore,
+    *,
+    run_generation: int,
+    cancel_event: threading.Event,
+    mark_cancelled_if_active: bool = False,
+) -> None:
+    """在任务操作锁下执行当前代际收尾：终止本代际子进程、清理取消产物并降级资源状态。"""
+    with get_task_operation_lock(task_id):
+        remaining_procs = _pop_task_processes(task_id, generation=run_generation)
+        for proc in remaining_procs:
+            _terminate_process(proc, task_id=task_id)
+
+        with _task_state_lock(task_id):
+            if not _is_current_generation(task_id, run_generation):
+                _unregister_run_signal(task_id, cancel_event)
+                return
+
+            was_cancelled = cancel_event.is_set() or is_cancelled_signal(task_id)
+            if mark_cancelled_if_active:
+                cancel_event.set()
+                set_cancelled_signal(task_id)
+                was_cancelled = True
+                current = store.get(task_id)
+                if current is not None and current.status not in {"SUCCESS", "FAILED", "CANCELLED"}:
+                    store.update(
+                        task_id,
+                        status="CANCELLED",
+                        error="任务已取消",
+                        error_code="cancelled",
+                    )
+
+        if was_cancelled:
+            current = store.get(task_id)
+            if current is not None and current.status == "CANCELLED":
+                _cleanup_partial_artifacts(task_id)
+                _mark_resource_missing(task_id, store)
+
+        with _task_state_lock(task_id):
+            _unregister_run_signal(task_id, cancel_event)
+
+
 def _run(task_id: str) -> None:
     """线程内执行：读记录 → 跑五步 → 进度写库。"""
     store = _get_store()
@@ -692,17 +843,46 @@ def _run(task_id: str) -> None:
         # be erased between the initial row read and Event registration.
         if rec.status == "CANCELLED":
             logger.info("任务已被取消，跳过执行: %s", task_id)
-            unregister_cancellation_signal(task_id)
+            if not getattr(rec, "is_cancelling", 0):
+                unregister_cancellation_signal(task_id)
             return
-        register_cancellation_signal(task_id)
+        run_generation = _next_generation(task_id)
+        cancel_event = register_cancellation_signal(task_id)
+
+    def is_current_run() -> bool:
+        return _is_current_generation(task_id, run_generation)
+
+    def is_run_cancelled() -> bool:
+        return cancel_event.is_set() or (is_current_run() and is_cancelled_signal(task_id))
+
+    def fail_before_pipeline(error: str, error_code: str, *, cleanup: bool = False) -> None:
+        with get_task_operation_lock(task_id):
+            with _task_state_lock(task_id):
+                if not is_current_run():
+                    _unregister_run_signal(task_id, cancel_event)
+                    return
+                was_cancelled = is_run_cancelled()
+                if not was_cancelled:
+                    current = store.get(task_id)
+                    if current is not None and current.status not in {"CANCELLED", "SUCCESS", "FAILED"}:
+                        store.update(task_id, status="FAILED", error=error, error_code=error_code)
+            if cleanup:
+                _cleanup_partial_artifacts(task_id)
+            if was_cancelled:
+                current = store.get(task_id)
+                if current is not None and current.status == "CANCELLED":
+                    if not cleanup:
+                        _cleanup_partial_artifacts(task_id)
+                    _mark_resource_missing(task_id, store)
+            with _task_state_lock(task_id):
+                _unregister_run_signal(task_id, cancel_event)
 
     def fail_invalid_snapshot() -> None:
-        store.update(
-            task_id, status="FAILED", error="任务配置快照损坏或字段无效",
-            error_code="runtime_snapshot_invalid",
+        fail_before_pipeline(
+            "任务配置快照损坏或字段无效",
+            "runtime_snapshot_invalid",
+            cleanup=True,
         )
-        _cleanup_partial_artifacts(task_id)
-        unregister_cancellation_signal(task_id)
 
     try:
         runtime_snapshot = json.loads(rec.runtime_config_json) if rec.runtime_config_json else None
@@ -721,11 +901,7 @@ def _run(task_id: str) -> None:
         config_bundle = get_config_provider().read()
     except Exception as exc:
         logger.exception("读取 Redis 配置失败，无法执行任务: %s", task_id)
-        store.update(
-            task_id, status="FAILED", error="Redis 配置存储不可用，无法执行任务",
-            error_code="config_unavailable",
-        )
-        unregister_cancellation_signal(task_id)
+        fail_before_pipeline("Redis 配置存储不可用，无法执行任务", "config_unavailable")
         return
 
     existing_plugin_plan = None
@@ -734,11 +910,7 @@ def _run(task_id: str) -> None:
             existing_plugin_plan = parse_plugin_plan(rec.plugin_plan_json)
         except Exception:
             logger.warning("任务插件计划不可用: task=%s code=plugin_plan_invalid", task_id)
-            store.update(
-                task_id, status="FAILED", error="任务插件计划不可用",
-                error_code="plugin_plan_invalid",
-            )
-            unregister_cancellation_signal(task_id)
+            fail_before_pipeline("任务插件计划不可用", "plugin_plan_invalid")
             return
 
     # Null/v1 rows and any missing plugin plan are completed from one aggregate
@@ -754,14 +926,15 @@ def _run(task_id: str) -> None:
             return
         except Exception:
             logger.exception("旧任务快照无法补全: task=%s", task_id)
-            store.update(
-                task_id, status="FAILED", error="旧任务配置快照无法补全，请重新创建任务",
-                error_code="runtime_snapshot_upgrade_failed",
+            fail_before_pipeline(
+                "旧任务配置快照无法补全，请重新创建任务",
+                "runtime_snapshot_upgrade_failed",
             )
-            unregister_cancellation_signal(task_id)
             return
         encoded_snapshot = json.dumps(runtime_snapshot, ensure_ascii=False, separators=(",", ":"))
-        store.update(task_id, runtime_config_json=encoded_snapshot)
+        with _task_state_lock(task_id):
+            if is_current_run():
+                store.update(task_id, runtime_config_json=encoded_snapshot)
         rec.runtime_config_json = encoded_snapshot
     try:
         _validate_runtime_snapshot(runtime_snapshot)
@@ -792,14 +965,7 @@ def _run(task_id: str) -> None:
     except Exception:
         code = "plugin_plan_migration_failed" if legacy_cache else "plugin_plan_invalid"
         logger.warning("任务插件计划不可用: task=%s code=%s", task_id, code)
-        with _task_state_lock(task_id):
-            current = store.get(task_id)
-            if (not is_cancelled_signal(task_id) and current is not None
-                    and current.status not in {"CANCELLED", "SUCCESS", "FAILED"}):
-                store.update(
-                    task_id, status="FAILED", error="任务插件计划不可用", error_code=code
-                )
-        unregister_cancellation_signal(task_id)
+        fail_before_pipeline("任务插件计划不可用", code)
         return
     whisper_model = (
         _active_unified_model("whisper", task_db_path, snapshot=config_bundle)
@@ -854,7 +1020,13 @@ def _run(task_id: str) -> None:
         lock = _task_state_lock(task_id)
         with lock:
             current = store.get(task_id)
-            if is_cancelled_signal(task_id) or current is None or current.status in {"CANCELLED", "SUCCESS", "FAILED"}:
+            if (
+                not is_current_run()
+                or cancel_event.is_set()
+                or is_cancelled_signal(task_id)
+                or current is None
+                or current.status in {"CANCELLED", "SUCCESS", "FAILED"}
+            ):
                 return
             ev_current_step = getattr(ev, "current_step", None)
             status_changed = ev.status != last_state["status"]
@@ -899,6 +1071,15 @@ def _run(task_id: str) -> None:
                 fields["tts_status"] = ev.tts_status
             if ev.tts_error is not None:
                 fields["tts_error"] = ev.tts_error
+            if ev.status == "SUCCESS":
+                fields["resource_status"] = RESOURCE_STATUS_AVAILABLE
+                fields["downgrade_reason"] = None
+                fields["downgrade_errno"] = None
+                fields["downgraded_at"] = None
+                if ev.error is None:
+                    fields["error"] = None
+                if ev.error_code is None:
+                    fields["error_code"] = None
 
             store.update(task_id, **fields)
             last_state["status"] = ev.status
@@ -976,18 +1157,23 @@ def _run(task_id: str) -> None:
             model_store=model_snapshot_store,
         )
     pipeline_parameters = inspect.signature(run_pipeline).parameters
-    supports_plugin_plan = "plugin_plan" in pipeline_parameters or any(
+    has_var_kwargs = any(
         parameter.kind is inspect.Parameter.VAR_KEYWORD
         for parameter in pipeline_parameters.values()
     )
+    supports_plugin_plan = "plugin_plan" in pipeline_parameters or has_var_kwargs
     authoritative_plan_over_legacy_snapshot = runtime_snapshot_missing and not legacy_cache
     if requires_builtin_engine and not instance_plan and engine_config is None and not authoritative_plan_over_legacy_snapshot:
-        store.update(
-            task_id, status="FAILED", error="翻译引擎配置不存在、已停用或缺少对应 API Key",
-            error_code="engine_credentials_missing",
+        fail_before_pipeline(
+            "翻译引擎配置不存在、已停用或缺少对应 API Key",
+            "engine_credentials_missing",
         )
-        unregister_cancellation_signal(task_id)
         return
+    cooperative_cancel = False
+    prev_ctx_task_id = getattr(_thread_run_context, "task_id", None)
+    prev_ctx_generation = getattr(_thread_run_context, "generation", None)
+    _thread_run_context.task_id = task_id
+    _thread_run_context.generation = run_generation
     try:
         pipeline_kwargs = {
             "api_key": None,
@@ -997,37 +1183,43 @@ def _run(task_id: str) -> None:
         from src.plugins import get_plugin_manager
         with settings_scope(_execution_business_settings(runtime_snapshot, config_bundle)):
             if supports_plugin_plan:
-                run_pipeline(
-                    params, on_event, plugin_manager=get_plugin_manager(),
-                    plugin_plan=plugin_plan, credential_resolver=resolve_credential,
-                    legacy_cache=legacy_cache,
-                )
+                run_kwargs = {
+                    "plugin_manager": get_plugin_manager(),
+                    "plugin_plan": plugin_plan,
+                    "credential_resolver": resolve_credential,
+                    "legacy_cache": legacy_cache,
+                }
+                if "cancel_event" in pipeline_parameters or has_var_kwargs:
+                    run_kwargs["cancel_event"] = cancel_event
+                if "can_cleanup" in pipeline_parameters or has_var_kwargs:
+                    run_kwargs["can_cleanup"] = is_current_run
+                run_pipeline(params, on_event, **run_kwargs)
             elif "engine_config" in pipeline_parameters:
                 run_pipeline(params, on_event, **pipeline_kwargs)
             else:
                 run_pipeline(params, on_event, api_key=None)
     except ResourceError as e:
-        if is_cancelled_signal(task_id):
+        if is_run_cancelled():
+            cooperative_cancel = True
             logger.info("任务已被取消: %s", task_id)
             return
         logger.error("任务由于资源异常执行失败: %s", task_id)
         with _task_state_lock(task_id):
+            if not is_current_run() or is_run_cancelled():
+                if is_run_cancelled():
+                    cooperative_cancel = True
+                return
             current = store.get(task_id)
             if current is not None and current.status not in {"CANCELLED", "SUCCESS", "FAILED"}:
                 store.update(task_id, status="FAILED", error="任务资源不可用", error_code=getattr(e, "code", "resource_error"))
                 last_state["status"] = "FAILED"
     except PipelineCancelledError:
-        set_cancelled_signal(task_id)
-        with _task_state_lock(task_id):
-            current = store.get(task_id)
-            if current is not None and current.status not in {"SUCCESS", "FAILED", "CANCELLED"}:
-                store.update(
-                    task_id, status="CANCELLED", error="任务已取消", error_code="cancelled"
-                )
-                last_state["status"] = "CANCELLED"
+        cooperative_cancel = True
+        cancel_event.set()
         logger.info("流水线协作式取消: task=%s", task_id)
     except Exception as exc:
-        if is_cancelled_signal(task_id):
+        if is_run_cancelled():
+            cooperative_cancel = True
             logger.info("任务已被取消: %s", task_id)
             return
         if isinstance(exc, PluginError):
@@ -1037,15 +1229,21 @@ def _run(task_id: str) -> None:
             err_code, public_error = getattr(exc, "code", "execution_error"), "任务执行失败"
             logger.error("流水线执行失败: task=%s code=%s", task_id, err_code)
         with _task_state_lock(task_id):
+            if not is_current_run() or is_run_cancelled():
+                if is_run_cancelled():
+                    cooperative_cancel = True
+                return
             current = store.get(task_id)
             if current is not None and current.status not in {"CANCELLED", "SUCCESS", "FAILED"}:
                 store.update(task_id, status="FAILED", error=public_error, error_code=err_code)
                 last_state["status"] = "FAILED"
     finally:
-        with _procs_lock:
-            remaining_procs = _procs.pop(task_id, [])
-        for proc in remaining_procs:
-            _terminate_process(proc, task_id=task_id)
-        if is_cancelled_signal(task_id):
-            _cleanup_partial_artifacts(task_id)
-        unregister_cancellation_signal(task_id)
+        _thread_run_context.task_id = prev_ctx_task_id
+        _thread_run_context.generation = prev_ctx_generation
+        _finalize_run_cleanup(
+            task_id,
+            store,
+            run_generation=run_generation,
+            cancel_event=cancel_event,
+            mark_cancelled_if_active=cooperative_cancel,
+        )

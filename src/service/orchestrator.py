@@ -37,6 +37,7 @@ from src.plugin_system import (
 )
 from src.plugin_system.context import PluginContext, PluginContextBase
 from src.service.asset_resolver import AssetResolver, ResourceError, ResourceState
+from src.service.task_operations import get_task_operation_lock
 from src.store import DEFAULT_TRANSLATION_ENGINE_ID
 
 logger = logging.getLogger(__name__)
@@ -46,20 +47,30 @@ _cancel_events_lock = threading.Lock()
 
 
 def register_cancellation_signal(task_id: str, is_cancelled: bool = False) -> threading.Event:
-    """注册任务取消事件，并按初始状态设置其标记。"""
+    """为本次任务执行注册全新的取消事件（代际隔离），并按初始状态设置其标记。"""
+    ev = threading.Event()
+    if is_cancelled:
+        ev.set()
     with _cancel_events_lock:
-        ev = _cancel_events.setdefault(task_id, threading.Event())
-        if is_cancelled:
-            ev.set()
-        else:
-            ev.clear()
-        return ev
+        _cancel_events[task_id] = ev
+    return ev
 
 
-def unregister_cancellation_signal(task_id: str) -> None:
-    """移除任务取消事件，释放全局注册表中的任务引用。"""
+def unregister_cancellation_signal(
+    task_id: str,
+    *,
+    expected_event: threading.Event | None = None,
+) -> None:
+    """移除任务取消事件；传入 expected_event 时仅在仍为当前事件时移除。"""
     with _cancel_events_lock:
-        _cancel_events.pop(task_id, None)
+        if expected_event is None or _cancel_events.get(task_id) is expected_event:
+            _cancel_events.pop(task_id, None)
+
+
+def is_current_cancellation_event(task_id: str, expected_event: threading.Event) -> bool:
+    """判断给定取消事件是否仍是该任务当前注册的代际事件。"""
+    with _cancel_events_lock:
+        return _cancel_events.get(task_id) is expected_event
 
 
 def set_cancelled_signal(task_id: str) -> None:
@@ -224,7 +235,7 @@ class _PipelinePluginContext(PluginContextBase):
         self._lock = threading.RLock()
 
     def check_cancelled(self) -> None:
-        if is_cancelled_signal(self._task_id):
+        if self._pipeline.is_cancelled():
             raise PluginCancelled("plugin invocation cancelled")
 
     def report_progress(self, percent: float | None) -> None:
@@ -311,6 +322,8 @@ class PipelineContext:
     # 与后续分离阶段不一致。直接构造 Context 的旧调用方可留 None，回退
     # 到动态 settings（主要用于单元测试和自定义责任链）。
     vocal_separation_enabled: Optional[bool] = None
+    cancel_event: Optional[threading.Event] = None
+    can_cleanup: Optional[Callable[[], bool]] = None
     _unpublished: set[Path] = field(default_factory=set)
     _pending_purposes: set[str] = field(default_factory=set)
 
@@ -319,9 +332,15 @@ class PipelineContext:
         """返回上下文关联任务的唯一标识。"""
         return self.params.task_id
 
+    def is_cancelled(self) -> bool:
+        """检查本次执行代际是否已收到取消信号。"""
+        if self.cancel_event is not None:
+            return self.cancel_event.is_set()
+        return is_cancelled_signal(self.task_id)
+
     def emit(self, status: str, progress: int, **extra) -> None:
         """发布阶段事件，并单调更新上下文中的整体进度。"""
-        _check_cancelled(self.task_id)
+        self.check_cancelled()
         self.progress = max(self.progress, progress)
         self.current_step = status if status in _BANDS else None
         self.on_event(PipelineEvent(
@@ -361,7 +380,7 @@ class PipelineContext:
         return resource_state == ResourceState.AVAILABLE and path is not None
 
     def check_cancelled(self) -> None:
-        if is_cancelled_signal(self.task_id):
+        if self.is_cancelled():
             raise PipelineCancelledError("任务已被用户取消")
 
     @property
@@ -479,9 +498,7 @@ class PipelineContext:
             # A failed call must not leave artifacts that a later run can mistake
             # for published output. Preserve already completed purposes.
             failed_paths = output_paths | (self._unpublished - previously_unpublished)
-            AssetResolver.cleanup_unpublished_invocation(
-                self.task_id, failed_paths, {purpose}
-            )
+            self._cleanup_invocation_artifacts(failed_paths, {purpose})
             self._unpublished.difference_update(failed_paths)
             self._pending_purposes.discard(purpose)
             raise
@@ -493,10 +510,18 @@ class PipelineContext:
                 if resolved not in preexisting:
                     self._unpublished.add(path)
 
+    def _cleanup_invocation_artifacts(self, paths: set[Path], purposes: set[str]) -> None:
+        if not paths and not purposes:
+            return
+        with get_task_operation_lock(self.task_id):
+            if self.can_cleanup is not None and not self.can_cleanup():
+                return
+            AssetResolver.cleanup_unpublished_invocation(
+                self.task_id, paths, purposes
+            )
+
     def cleanup_unpublished(self) -> None:
-        AssetResolver.cleanup_unpublished_invocation(
-            self.task_id, self._unpublished, self._pending_purposes
-        )
+        self._cleanup_invocation_artifacts(self._unpublished, self._pending_purposes)
         self._unpublished.clear()
         self._pending_purposes.clear()
 
@@ -841,7 +866,7 @@ class SubtitleBurningHandler(PipelineHandler):
             logger.warning("TTS plugin failed: task=%s code=%s", tid, exc.code)
             context.emit("DUBBING", 99, tts_status="FAILED", tts_error=exc.message)
         except Exception as exc:
-            if is_cancelled_signal(tid):
+            if context.is_cancelled():
                 raise PipelineCancelledError("任务已被用户取消") from exc
             logger.error("TTS plugin failed: task=%s code=%s", tid, _error_code_for_exception(exc))
             context.emit("DUBBING", 99, tts_status="FAILED", tts_error="配音生成失败")
@@ -878,9 +903,15 @@ def run_pipeline(
     credential_resolver: Callable[[str], str],
     legacy_cache: bool = False,
     handler_chain: Optional[PipelineHandler] = None,
+    cancel_event: Optional[threading.Event] = None,
+    can_cleanup: Optional[Callable[[], bool]] = None,
 ) -> PipelineEvent:
     """执行通过版本化插件计划固定的责任链。"""
-    _check_cancelled(params.task_id)
+    if cancel_event is not None:
+        if cancel_event.is_set():
+            raise PipelineCancelledError("任务已被用户取消")
+    else:
+        _check_cancelled(params.task_id)
     slots = {
         purpose: MappingProxyType({
             "plugin_id": slot["plugin_id"],
@@ -897,6 +928,8 @@ def run_pipeline(
         credential_resolver=credential_resolver,
         legacy_cache=legacy_cache,
         vocal_separation_enabled="separate.asr" in slots,
+        cancel_event=cancel_event,
+        can_cleanup=can_cleanup,
     )
     try:
         chain = handler_chain if handler_chain is not None else build_default_pipeline_chain()
@@ -907,7 +940,7 @@ def run_pipeline(
         context.cleanup_unpublished()
         raise
     except ResourceError as exc:
-        if is_cancelled_signal(params.task_id):
+        if context.is_cancelled():
             logger.info("责任链已被用户取消: task=%s", params.task_id)
             context.cleanup_unpublished()
             raise PipelineCancelledError("任务已被用户取消") from exc
@@ -921,7 +954,7 @@ def run_pipeline(
         ))
         raise
     except Exception as exc:
-        if is_cancelled_signal(params.task_id):
+        if context.is_cancelled():
             logger.info("责任链已被用户取消: task=%s", params.task_id)
             context.cleanup_unpublished()
             raise PipelineCancelledError("任务已被用户取消") from exc

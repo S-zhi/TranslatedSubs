@@ -44,7 +44,13 @@ from src.service.plugin_plan import (
 from src.service.plugin_preflight import preflight_plugin_plan
 from src.plugin_system import PluginError
 from src.service.task_operations import get_task_operation_lock
-from src.store import DEFAULT_TRANSLATION_ENGINE_ID, ProbeStore, TaskStore, TranslationEngineStore
+from src.store import (
+    DEFAULT_TRANSLATION_ENGINE_ID,
+    RESOURCE_STATUS_AVAILABLE,
+    ProbeStore,
+    TaskStore,
+    TranslationEngineStore,
+)
 from src.service.asset_resolver import AssetResolver
 from src.service.task.task import task_error_boundary
 
@@ -728,23 +734,44 @@ def retry_task(
 ) -> Any:
     with get_task_operation_lock(task_id):
         rec = require(store, task_id)
+        if getattr(rec, "is_cancelling", 0):
+            raise LifecycleConflictError("任务正在取消，请稍后再试")
         if rec.status not in {"FAILED", "CANCELLED"}:
             raise LifecycleConflictError("只有失败或已取消任务可以重试")
         original_status = rec.status
         original_progress = rec.progress
         original_step = rec.current_step
         original_error = rec.error
+        original_error_code = getattr(rec, "error_code", None)
+        original_resource_status = getattr(rec, "resource_status", RESOURCE_STATUS_AVAILABLE)
+        original_downgrade_reason = getattr(rec, "downgrade_reason", None)
+        original_downgrade_errno = getattr(rec, "downgrade_errno", None)
+        original_downgraded_at = getattr(rec, "downgraded_at", None)
         # Leave NULL plans for Runner's first atomic legacy migration.
         if rec.plugin_plan_json is not None:
             parse_plugin_plan(rec.plugin_plan_json)
-        fields = dict(status="PENDING", progress=0, current_step=None, error=None)
+        fields = dict(
+            status="PENDING",
+            progress=0,
+            current_step=None,
+            error=None,
+            error_code=None,
+            resource_status=RESOURCE_STATUS_AVAILABLE,
+            downgrade_reason=None,
+            downgrade_errno=None,
+            downgraded_at=None,
+        )
         conditional_update = getattr(store, "update_if_status", None)
-        if callable(conditional_update):
-            updated = conditional_update(task_id, (original_status,), **fields)
-            if updated is None:
-                raise LifecycleConflictError("任务状态已变化，请稍后重试")
-        else:
-            updated = store.update(task_id, **fields)
+        from src.service.runner import _task_state_lock, prepare_retry_run
+
+        with _task_state_lock(task_id):
+            if callable(conditional_update):
+                updated = conditional_update(task_id, (original_status,), **fields)
+                if updated is None:
+                    raise LifecycleConflictError("任务状态已变化，请稍后重试")
+            else:
+                updated = store.update(task_id, **fields)
+            prepare_retry_run(task_id)
         try:
             enqueue_pipeline(task_id)
         except Exception:
@@ -753,6 +780,11 @@ def retry_task(
                 progress=original_progress,
                 current_step=original_step,
                 error=original_error,
+                error_code=original_error_code,
+                resource_status=original_resource_status,
+                downgrade_reason=original_downgrade_reason,
+                downgrade_errno=original_downgrade_errno,
+                downgraded_at=original_downgraded_at,
             )
             try:
                 if callable(conditional_update):
