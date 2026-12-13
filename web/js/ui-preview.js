@@ -6,11 +6,12 @@ import { $, el, escapeHtml } from "./utils.js";
 import { state, subscribe, completedTasks, setPreviewId } from "./store.js";
 import { Api, USE_MOCK } from "./api.js";
 import { toast } from "./toast.js";
-import { translate } from "./i18n.js";
+import { translate, getLocale } from "./i18n.js";
 
 let stageEl, listEl;
 let lastStageId = undefined;
 let selectedTrack = "subtitled";
+let currentStage = null;
 const VIDEO_AVAILABILITY_TIMEOUT_MS = 5000;
 export const VIDEO_MISSING_TITLE = "视频找不到了";
 
@@ -80,7 +81,6 @@ export async function checkVideoAvailability(
 }
 
 function handleLocaleChange() {
-  lastStageId = undefined;
   if (stageEl && listEl && state.view === "preview") {
     renderPreview();
   }
@@ -90,6 +90,7 @@ export function initPreview() {
   stageEl = $("#previewStage");
   listEl = $("#previewList");
   lastStageId = undefined;
+  currentStage = null;
   subscribe(renderPreview);
   if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
     if (typeof document.removeEventListener === "function") {
@@ -110,6 +111,8 @@ function renderPreview() {
   if (selKey !== lastStageId) {
     renderStage(sel);
     lastStageId = selKey;
+  } else if (currentStage && currentStage.locale !== getLocale()) {
+    updateStageLocale(sel);
   }
 }
 
@@ -144,15 +147,133 @@ function renderList(completed) {
   });
 }
 
+function renderEmptyStage(kind) {
+  stageEl.replaceChildren();
+  if (kind === "mock") {
+    stageEl.append(stageEmpty("ph-flask", translate("示例模式"), translate("当前为前端示例数据，没有真实视频可播放。")));
+  } else {
+    stageEl.append(stageEmpty("ph-monitor-play", translate("选择一个成品"), translate("从右侧已完成列表挑一个开始播放。")));
+  }
+  currentStage = { kind, locale: getLocale() };
+}
+
+function updateStageLocale(sel) {
+  if (!currentStage) {
+    renderStage(sel);
+    return;
+  }
+  if (currentStage.kind === "empty" || currentStage.kind === "mock") {
+    renderEmptyStage(currentStage.kind);
+    return;
+  }
+  if (!stageEl.contains(currentStage.stage)) {
+    renderStage(sel);
+    return;
+  }
+  if (sel) {
+    currentStage.task = sel;
+  }
+  currentStage.locale = getLocale();
+  applyStageCopy(currentStage);
+}
+
+function setButtonLabel(button, iconClass, label, title = label) {
+  button.title = title;
+  button.setAttribute("aria-label", label);
+  button.innerHTML = `<i class="ph ${iconClass}" aria-hidden="true"></i><span>${escapeHtml(label)}</span>`;
+}
+
+function setTrackLabel(button, iconClass, label) {
+  button.setAttribute("aria-label", label);
+  button.innerHTML = `<i class="ph ${iconClass}" aria-hidden="true"></i><span>${escapeHtml(label)}</span>`;
+}
+
+function applyDownloadVideoButton(stageRef) {
+  const { dlVideo, screenState, trackLabelZh } = stageRef;
+  if (screenState === "missing") {
+    const unavailableLabel = translate(`${trackLabelZh}不可用`);
+    dlVideo.className = "btn btn--ghost btn--sm";
+    dlVideo.disabled = true;
+    setButtonLabel(dlVideo, "ph-video-camera-slash", unavailableLabel);
+    return;
+  }
+  const dlVideoLabel = translate(`下载${trackLabelZh}`);
+  dlVideo.className = "btn btn--primary btn--sm";
+  dlVideo.disabled = screenState !== "ready";
+  setButtonLabel(dlVideo, "ph-download-simple", dlVideoLabel);
+}
+
+function applyStageCopy(stageRef) {
+  const {
+    task: sel,
+    hasSubtitledVideo,
+    trackLabelZh,
+    screen,
+    title,
+    tracks,
+    sourceTrack,
+    subtitledTrack,
+    dubbedTrack,
+    langTag,
+    modeTag,
+    burnTag,
+    folder,
+    dlSub,
+  } = stageRef;
+
+  const displayTitle = sel.title || translate("成品视频");
+  title.textContent = displayTitle;
+
+  tracks.setAttribute("aria-label", translate("视频轨道"));
+  setTrackLabel(sourceTrack, "ph-video-camera", translate("源视频"));
+  setTrackLabel(subtitledTrack, "ph-closed-captioning", translate("带字幕视频"));
+  if (!hasSubtitledVideo) {
+    subtitledTrack.disabled = true;
+    subtitledTrack.title = translate("该任务未生成字幕成品");
+  } else {
+    subtitledTrack.disabled = false;
+    subtitledTrack.title = "";
+  }
+  setTrackLabel(dubbedTrack, "ph-closed-captioning", translate("配音视频"));
+  const dubbedState = dubbedTrackState(sel);
+  dubbedTrack.disabled = dubbedState.disabled;
+  dubbedTrack.title = dubbedState.title;
+
+  langTag.textContent = formatLangPair(sel.sourceLang, sel.targetLang);
+  modeTag.textContent = translate(sel.mode === "bilingual" ? "双语" : "单语");
+  burnTag.textContent = translate(sel.burn === "hard" ? "硬字幕" : "软字幕（可开关）");
+
+  setButtonLabel(folder, "ph-folder-open", translate("打开文件夹"));
+  applyDownloadVideoButton(stageRef);
+
+  const dlSubLabel = translate("下载字幕");
+  dlSub.disabled = !hasSubtitledVideo;
+  setButtonLabel(
+    dlSub,
+    "ph-closed-captioning",
+    dlSubLabel,
+    hasSubtitledVideo ? dlSubLabel : translate("该任务未生成字幕"),
+  );
+
+  if (stageRef.screenState === "ready") {
+    stageRef.video?.setAttribute("aria-label", displayTitle);
+  } else if (stageRef.screenState === "missing") {
+    screen.classList.add("is-unavailable");
+    screen.replaceChildren(stageVideoMissing(trackLabelZh));
+  } else {
+    screen.replaceChildren(stageVideoChecking(trackLabelZh));
+  }
+}
+
 function renderStage(sel) {
   stageEl.replaceChildren();
 
   if (!sel) {
-    stageEl.append(stageEmpty("ph-monitor-play", translate("选择一个成品"), translate("从右侧已完成列表挑一个开始播放。")));
+    renderEmptyStage("empty");
     return;
   }
   if (USE_MOCK) {
-    stageEl.append(stageEmpty("ph-flask", translate("示例模式"), translate("当前为前端示例数据，没有真实视频可播放。")));
+    renderEmptyStage("mock");
     return;
   }
 
@@ -169,107 +290,107 @@ function renderStage(sel) {
 
   const bar = el("div", "stage__bar");
   const title = el("div", "stage__title");
-  title.textContent = sel.title || translate("成品视频");
   const tags = el("div", "stage__tags");
   const tracks = el("div", "stage__tracks");
   tracks.setAttribute("role", "group");
-  tracks.setAttribute("aria-label", translate("视频轨道"));
-  const sourceTrack = stageTrack("source", translate("源视频"), track === "source");
-  const subtitledTrack = stageTrack("subtitled", translate("带字幕视频"), track === "subtitled");
-  const dubbedTrack = stageTrack("dubbed", translate("配音视频"), track === "dubbed");
-  if (!hasSubtitledVideo) {
-    subtitledTrack.disabled = true;
-    subtitledTrack.title = translate("该任务未生成字幕成品");
-  }
-  const dubbedState = dubbedTrackState(sel);
-  if (dubbedState.disabled) {
-    dubbedTrack.disabled = true;
-    dubbedTrack.title = dubbedState.title;
-  }
+  const sourceTrack = stageTrack("source", track === "source");
+  const subtitledTrack = stageTrack("subtitled", track === "subtitled");
+  const dubbedTrack = stageTrack("dubbed", track === "dubbed");
   tracks.append(sourceTrack, subtitledTrack, dubbedTrack);
-  tracks.addEventListener("click", (event) => {
-    const next = event.target.closest("[data-track]")?.dataset.track;
-    if (!next || next === track || (next === "subtitled" && !hasSubtitledVideo) || (next === "dubbed" && sel.ttsStatus !== "SUCCESS")) return;
-    selectedTrack = next;
-    renderStage(sel);
-  });
-  tags.append(
-    tracks,
-    stageTag(formatLangPair(sel.sourceLang, sel.targetLang)),
-    stageTag(translate(sel.mode === "bilingual" ? "双语" : "单语")),
-    stageTag(translate(sel.burn === "hard" ? "硬字幕" : "软字幕（可开关）"))
-  );
+
+  const langTag = stageTag("");
+  const modeTag = stageTag("");
+  const burnTag = stageTag("");
+  tags.append(tracks, langTag, modeTag, burnTag);
+
   const actions = el("div", "stage__actions");
   const folder = el("button", "btn btn--ghost btn--sm");
-  const folderLabel = translate("打开文件夹");
   folder.type = "button";
-  folder.title = folderLabel;
-  folder.setAttribute("aria-label", folderLabel);
-  folder.innerHTML = `<i class="ph ph-folder-open" aria-hidden="true"></i><span>${escapeHtml(folderLabel)}</span>`;
-  folder.addEventListener("click", () => openFolder(sel));
   const dlVideo = el("button", "btn btn--primary btn--sm");
-  const dlVideoLabel = translate(`下载${trackLabelZh}`);
   dlVideo.type = "button";
-  dlVideo.disabled = true;
-  dlVideo.title = dlVideoLabel;
-  dlVideo.setAttribute("aria-label", dlVideoLabel);
-  dlVideo.innerHTML = `<i class="ph ph-download-simple" aria-hidden="true"></i><span>${escapeHtml(dlVideoLabel)}</span>`;
-  dlVideo.addEventListener("click", () => open(sel, videoKind));
   const dlSub = el("button", "btn btn--ghost btn--sm");
-  const dlSubLabel = translate("下载字幕");
   dlSub.type = "button";
-  dlSub.title = dlSubLabel;
-  dlSub.setAttribute("aria-label", dlSubLabel);
-  dlSub.innerHTML = `<i class="ph ph-closed-captioning" aria-hidden="true"></i><span>${escapeHtml(dlSubLabel)}</span>`;
-  dlSub.addEventListener("click", () => open(sel, "subtitle"));
-  if (!hasSubtitledVideo) {
-    dlSub.disabled = true;
-    dlSub.title = translate("该任务未生成字幕");
-  }
   actions.append(folder, dlVideo, dlSub);
+
+  const stageRef = {
+    kind: "task",
+    locale: getLocale(),
+    task: sel,
+    hasSubtitledVideo,
+    track,
+    videoKind,
+    trackLabelZh,
+    screenState: isVideoKnownMissing(sel, videoKind) ? "missing" : "checking",
+    stage,
+    screen,
+    video: null,
+    title,
+    tracks,
+    sourceTrack,
+    subtitledTrack,
+    dubbedTrack,
+    langTag,
+    modeTag,
+    burnTag,
+    folder,
+    dlVideo,
+    dlSub,
+  };
+  currentStage = stageRef;
+
+  tracks.addEventListener("click", (event) => {
+    const next = event.target.closest("[data-track]")?.dataset.track;
+    if (!next || next === track || (next === "subtitled" && !hasSubtitledVideo) || (next === "dubbed" && stageRef.task.ttsStatus !== "SUCCESS")) return;
+    selectedTrack = next;
+    renderStage(stageRef.task);
+  });
+  folder.addEventListener("click", () => openFolder(stageRef.task));
+  dlVideo.addEventListener("click", () => open(stageRef.task, videoKind));
+  dlSub.addEventListener("click", () => open(stageRef.task, "subtitle"));
+
+  applyStageCopy(stageRef);
 
   bar.append(title, tags, actions);
   stage.append(screen, bar);
   stageEl.append(stage);
-  if (isVideoKnownMissing(sel, videoKind)) {
-    showStageVideoMissing(screen, dlVideo, trackLabelZh);
+  if (stageRef.screenState === "missing") {
     return;
   }
 
-  screen.append(stageVideoChecking(trackLabelZh));
   // 先确认资源可用，再创建 <video>。这样 409 不会暴露原生播放器的加载转圈。
-  void prepareStageVideo(stage, screen, dlVideo, Api.downloadUrl(sel.id, videoKind), trackLabelZh, sel.title);
+  void prepareStageVideo(stageRef, Api.downloadUrl(sel.id, videoKind));
 }
 
-async function prepareStageVideo(stage, screen, dlVideo, videoUrl, trackLabelZh, taskTitle) {
+async function prepareStageVideo(stageRef, videoUrl) {
   const available = await checkVideoAvailability(videoUrl);
-  if (!stageEl.contains(stage)) return;
+  if (currentStage !== stageRef || !stageEl.contains(stageRef.stage)) return;
   if (!available) {
-    showStageVideoMissing(screen, dlVideo, trackLabelZh);
+    showStageVideoMissing(stageRef);
     return;
   }
 
   const video = el("video");
   video.controls = true;
   video.preload = "metadata";
-  video.setAttribute("aria-label", taskTitle || translate("成品视频"));
+  video.setAttribute("aria-label", stageRef.task.title || translate("成品视频"));
   video.addEventListener("error", () => {
-    if (stageEl.contains(stage)) showStageVideoMissing(screen, dlVideo, trackLabelZh);
+    if (currentStage === stageRef && stageEl.contains(stageRef.stage)) {
+      showStageVideoMissing(stageRef);
+    }
   }, { once: true });
-  screen.replaceChildren(video);
-  dlVideo.disabled = false;
+  stageRef.screenState = "ready";
+  stageRef.video = video;
+  stageRef.screen.replaceChildren(video);
+  applyDownloadVideoButton(stageRef);
   video.src = videoUrl;
 }
 
-function showStageVideoMissing(screen, dlVideo, trackLabelZh) {
-  const unavailableLabel = translate(`${trackLabelZh}不可用`);
-  screen.classList.add("is-unavailable");
-  screen.replaceChildren(stageVideoMissing(trackLabelZh));
-  dlVideo.className = "btn btn--ghost btn--sm";
-  dlVideo.disabled = true;
-  dlVideo.title = unavailableLabel;
-  dlVideo.setAttribute("aria-label", unavailableLabel);
-  dlVideo.innerHTML = `<i class="ph ph-video-camera-slash" aria-hidden="true"></i><span>${escapeHtml(unavailableLabel)}</span>`;
+function showStageVideoMissing(stageRef) {
+  stageRef.screenState = "missing";
+  stageRef.video = null;
+  stageRef.screen.classList.add("is-unavailable");
+  stageRef.screen.replaceChildren(stageVideoMissing(stageRef.trackLabelZh));
+  applyDownloadVideoButton(stageRef);
 }
 
 function open(sel, kind) {
@@ -302,13 +423,11 @@ function stageTag(text) {
   return s;
 }
 
-function stageTrack(id, label, active) {
+function stageTrack(id, active) {
   const button = el("button", "stage__track" + (active ? " is-active" : ""));
   button.type = "button";
   button.dataset.track = id;
   button.setAttribute("aria-pressed", String(active));
-  button.setAttribute("aria-label", label);
-  button.innerHTML = `<i class="ph ${id === "source" ? "ph-video-camera" : "ph-closed-captioning"}" aria-hidden="true"></i><span>${escapeHtml(label)}</span>`;
   return button;
 }
 

@@ -396,3 +396,178 @@ test("changing locale while viewing preview immediately re-renders stage and lis
     setLocale("zh-CN", { persist: false });
   }
 });
+
+test("switching locale preserves mounted video element, playback state, and avoids re-checking availability", async () => {
+  const originalFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = async () => {
+    fetchCalls += 1;
+    return { ok: true, status: 204 };
+  };
+  try {
+    state.tasks = [
+      {
+        id: "t_playing",
+        title: "",
+        status: "SUCCESS",
+        sourceLang: "en",
+        targetLang: "zh-CN",
+        mode: "bilingual",
+        burn: "hard",
+        needSubtitle: true,
+        ttsStatus: "MISSING",
+        resourceStatus: "AVAILABLE",
+      },
+    ];
+    state.previewId = "t_playing";
+    setLocale("zh-CN", { persist: false });
+    setView("preview");
+
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(fetchCalls, 1);
+
+    const stageNode = stageEl.children[0];
+    const screenNode = stageNode.children[0];
+    const barNode = stageNode.children[1];
+    const actionsNode = barNode.children[2];
+    const dlVideoBtn = actionsNode.children[1];
+    const videoEl = screenNode.children[0];
+
+    assert.equal(videoEl.tag, "video");
+    assert.equal(videoEl.getAttribute("aria-label"), "成品视频");
+    assert.equal(dlVideoBtn.disabled, false);
+
+    // Simulate active playback and custom player settings
+    videoEl.currentTime = 42.5;
+    videoEl.paused = false;
+    videoEl.playbackRate = 1.5;
+    videoEl.volume = 0.65;
+    videoEl.muted = false;
+    const originalSrc = videoEl.src;
+
+    // Switch locale while staying on preview
+    setLocale("en", { persist: false });
+
+    assert.equal(fetchCalls, 1, "locale switch must not re-run video availability check");
+    assert.equal(stageEl.children[0], stageNode);
+    assert.equal(stageNode.children[0], screenNode);
+    assert.equal(screenNode.children[0], videoEl, "mounted <video> element must be preserved in place");
+    assert.equal(videoEl.currentTime, 42.5);
+    assert.equal(videoEl.paused, false);
+    assert.equal(videoEl.playbackRate, 1.5);
+    assert.equal(videoEl.volume, 0.65);
+    assert.equal(videoEl.muted, false);
+    assert.equal(videoEl.src, originalSrc);
+    assert.equal(videoEl.getAttribute("aria-label"), translate("成品视频", "en"));
+    assert.equal(dlVideoBtn.disabled, false);
+
+    const enListStats = collectNodeStats(listEl);
+    const enStageStats = collectNodeStats(stageEl);
+    const allEnText = [
+      ...enListStats.texts,
+      ...enListStats.ariaLabels,
+      ...enStageStats.texts,
+      ...enStageStats.titles,
+      ...enStageStats.ariaLabels,
+    ].join(" | ");
+    assert.ok(allEnText.includes(translate("成品视频", "en")));
+    assert.ok(allEnText.includes(translate("视频轨道", "en")));
+    assert.ok(allEnText.includes(translate("源视频", "en")));
+    assert.ok(allEnText.includes(translate("带字幕视频", "en")));
+    assert.ok(allEnText.includes(translate("配音视频", "en")));
+    assert.ok(allEnText.includes(translate("配音视频已清理或不可用", "en")));
+    assert.ok(allEnText.includes(translate("双语", "en")));
+    assert.ok(allEnText.includes(translate("硬字幕", "en")));
+    assert.ok(allEnText.includes(translate("打开文件夹", "en")));
+    assert.ok(allEnText.includes(translate("下载带字幕视频", "en")));
+    assert.ok(allEnText.includes(translate("下载字幕", "en")));
+    assert.equal(/[\u4e00-\u9fff]/.test(allEnText), false, `en leaked CJK: ${allEnText}`);
+
+    // Switch locale while away from preview, then return — player must still be preserved and copy updated
+    setView("tasks");
+    setLocale("fr", { persist: false });
+    setView("preview");
+
+    assert.equal(fetchCalls, 1, "returning to preview after locale change must not re-run availability check");
+    assert.equal(screenNode.children[0], videoEl, "returning to preview must keep the same <video> element");
+    assert.equal(videoEl.currentTime, 42.5);
+    assert.equal(videoEl.paused, false);
+    assert.equal(videoEl.getAttribute("aria-label"), translate("成品视频", "fr"));
+    const frStageStats = collectNodeStats(stageEl);
+    const allFrText = [
+      ...frStageStats.texts,
+      ...frStageStats.titles,
+      ...frStageStats.ariaLabels,
+    ].join(" | ");
+    assert.ok(allFrText.includes(translate("打开文件夹", "fr")));
+    assert.ok(allFrText.includes(translate("下载带字幕视频", "fr")));
+    assert.equal(/[\u4e00-\u9fff]/.test(allFrText), false, `fr leaked CJK: ${allFrText}`);
+  } finally {
+    globalThis.fetch = originalFetch;
+    state.tasks = [];
+    state.previewId = null;
+    state.view = "tasks";
+    setLocale("zh-CN", { persist: false });
+  }
+});
+
+test("switching locale updates unavailable fallback copy in place without re-checking availability", async () => {
+  const originalFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = async () => {
+    fetchCalls += 1;
+    return { ok: false, status: 409 };
+  };
+  try {
+    state.tasks = [
+      {
+        id: "t_unavail",
+        title: "Unavailable Clip",
+        status: "SUCCESS",
+        sourceLang: "en",
+        targetLang: "zh-CN",
+        mode: "translate",
+        burn: "soft",
+        needSubtitle: true,
+        ttsStatus: "PENDING",
+        resourceStatus: "AVAILABLE",
+      },
+    ];
+    state.previewId = "t_unavail";
+    setLocale("zh-CN", { persist: false });
+    setView("preview");
+
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(fetchCalls, 1);
+
+    const stageNode = stageEl.children[0];
+    const barNode = stageNode.children[1];
+    const dlVideoBtn = barNode.children[2].children[1];
+    assert.equal(dlVideoBtn.disabled, true);
+    assert.ok(dlVideoBtn.className.includes("btn--ghost"));
+
+    setLocale("en", { persist: false });
+    assert.equal(fetchCalls, 1, "locale switch on unavailable fallback must not re-run availability check");
+    assert.equal(stageEl.children[0], stageNode);
+    assert.equal(dlVideoBtn.disabled, true);
+    assert.ok(dlVideoBtn.className.includes("btn--ghost"));
+
+    const enStageStats = collectNodeStats(stageEl);
+    const allEnText = [
+      ...enStageStats.texts,
+      ...enStageStats.titles,
+      ...enStageStats.ariaLabels,
+    ].join(" | ");
+    assert.ok(allEnText.includes(translate(VIDEO_MISSING_TITLE, "en")));
+    assert.ok(allEnText.includes(translate("带字幕视频不可用", "en")));
+    assert.ok(allEnText.includes(translate("带字幕视频文件可能已被清理或移动。", "en")));
+    assert.ok(allEnText.includes(translate("请返回任务页重新处理后，再回来预览。", "en")));
+    assert.equal(/[\u4e00-\u9fff]/.test(allEnText), false, `unavailable fallback leaked CJK: ${allEnText}`);
+  } finally {
+    globalThis.fetch = originalFetch;
+    state.tasks = [];
+    state.previewId = null;
+    state.view = "tasks";
+    setLocale("zh-CN", { persist: false });
+  }
+});
