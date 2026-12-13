@@ -388,6 +388,13 @@
                   <button class="btn btn--ghost btn--sm" id="editorSave" type="button">
                     <i class="ph ph-floppy-disk"></i><span>保存</span>
                   </button>
+                  <label class="editor__burnmode" title="选择本次重新烧录使用的字幕模式">
+                    <span>烧录</span>
+                    <select class="editor__burnselect" id="editorBurnMode" aria-label="选择烧录模式">
+                      <option value="hard">硬字幕</option>
+                      <option value="soft">软字幕</option>
+                    </select>
+                  </label>
                   <button class="btn btn--reburn btn--sm" id="editorReburn" type="button" title="基于当前译文重新烧录成品">
                     <i class="ph ph-fire"></i><span>重新烧录</span>
                   </button>

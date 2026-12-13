@@ -8,7 +8,7 @@ import { state, subscribe, setEditorDirty } from "./store.js";
 import { Api } from "./api.js";
 import { toast } from "./toast.js";
 
-let listEl, hintEl, titleEl, subEl, actionsEl, versionSelect, versionInput;
+let listEl, hintEl, titleEl, subEl, actionsEl, versionSelect, versionInput, burnModeSelect;
 let subsEl;
 let addBtn, saveBtn, reburnBtn;
 let railEl, railToggle;
@@ -18,9 +18,16 @@ const EDITOR_RAIL_COLLAPSED_KEY = "subtrans_editor_rail_collapsed_v1";
 let currentTaskId = null;
 let currentDoc = null;        // { taskId, title, burn, hasOriginal, hasTranslated, original, translated, currentVersion, versions }
 let currentVersion = null;
+let selectedBurnMode = null;
+let hardBurnSupported = null;
+let readinessPromise = null;
 let loadSeq = 0;
+let initSeq = 0;
+let editSeq = 0;
 let dirty = false;
 let unsubscribeStore = null;
+const savingTaskIds = new Set();
+const reburningTaskIds = new Set();
 
 export function handleEditorBeforeUnload(event) {
   if (!dirty) return false;
@@ -32,6 +39,18 @@ export function handleEditorBeforeUnload(event) {
 }
 
 export function initEditor() {
+  initSeq += 1;
+  loadSeq += 1;
+  editSeq = 0;
+  currentTaskId = null;
+  currentDoc = null;
+  currentVersion = null;
+  selectedBurnMode = null;
+  hardBurnSupported = null;
+  readinessPromise = null;
+  savingTaskIds.clear();
+  reburningTaskIds.clear();
+
   listEl = $("#editorList");
   hintEl = $("#editorHint");
   railEl = document.querySelector(".editor__rail");
@@ -41,14 +60,20 @@ export function initEditor() {
   actionsEl = $("#editorActions");
   versionSelect = $("#editorVersionSelect");
   versionInput = $("#editorVersion");
+  burnModeSelect = $("#editorBurnMode");
   subsEl = $("#editorSubs");
   addBtn = $("#editorAdd");
   saveBtn = $("#editorSave");
   reburnBtn = $("#editorReburn");
+  clearDirty();
+  syncActionControls();
   addBtn.addEventListener("click", () => onAdd());
   saveBtn.addEventListener("click", () => onSave());
   reburnBtn.addEventListener("click", () => onReburn());
   versionSelect?.addEventListener("change", () => onVersionChange());
+  burnModeSelect?.addEventListener("change", () => {
+    selectedBurnMode = normalizeBurnMode(burnModeSelect.value, defaultTaskBurnMode());
+  });
   railToggle.addEventListener("click", toggleRail);
   setRailCollapsed(readRailCollapsed());
 
@@ -84,11 +109,14 @@ function toggleRail() {
 }
 
 function resetEditorSelection() {
+  loadSeq += 1;
   currentTaskId = null;
   currentDoc = null;
   currentVersion = null;
+  selectedBurnMode = null;
   renderVersionOptions([], null);
   clearDirty();
+  syncActionControls();
 }
 
 function renderIfActive(detail) {
@@ -142,6 +170,7 @@ function renderList() {
   if (!currentTaskId) {
     currentTaskId = candidates[0].id;
     currentVersion = null;
+    selectedBurnMode = null;
   }
 
   for (const t of candidates) {
@@ -165,12 +194,15 @@ function renderList() {
 function selectTask(id) {
   if (id === currentTaskId) return;
   if (dirty && !confirm("当前修改尚未保存，切换任务会丢失。确定继续？")) return;
+  loadSeq += 1;
   currentTaskId = id;
   currentVersion = null;
+  selectedBurnMode = null;
   clearDirty();
   currentDoc = null; // 强制重拉
-  versionInput.value = "";
+  if (versionInput) versionInput.value = "";
   renderVersionOptions([], null);
+  syncActionControls();
   renderList();
 }
 
@@ -200,6 +232,9 @@ function renderVersionOptions(versions = [], activeVersion = null) {
 
 async function ensureLoaded() {
   if (!currentTaskId) return;
+  if (burnModeSelect && hardBurnSupported === null) {
+    void refreshHardBurnCapability();
+  }
   if (
     currentDoc
     && currentDoc.taskId === currentTaskId
@@ -270,18 +305,24 @@ function renderMain() {
     ? `当前查看历史版本：${currentVersion} · 清空版本号保存可恢复覆盖主字幕 · 共 ${entryCount()} 条`
     : `烧录方式：${burn} · 原文与译文对照编辑 · 共 ${entryCount()} 条`;
   renderVersionOptions(currentDoc.versions || [], currentVersion);
+  syncBurnModeControl();
+  syncActionControls();
   actionsEl.hidden = false;
   renderSubs();
 }
 
 /* ---------- 字幕条目 ---------- */
 
-function editableLocales() {
-  if (!currentDoc) return [];
+function editableLocalesFor(doc) {
+  if (!doc) return [];
   return ["original", "translated"].filter((locale) => {
-    const available = locale === "original" ? currentDoc.hasOriginal : currentDoc.hasTranslated;
-    return available || entriesFor(locale).length > 0;
+    const available = locale === "original" ? doc.hasOriginal : doc.hasTranslated;
+    return available || (doc[locale] || []).length > 0;
   });
+}
+
+function editableLocales() {
+  return editableLocalesFor(currentDoc);
 }
 
 function entriesFor(locale) {
@@ -503,7 +544,108 @@ function onAdd() {
 
 /* ---------- 工具：dirty / 保存 / 烧录 ---------- */
 
+export function normalizeBurnMode(mode, fallback = "hard") {
+  if (mode === "hard" || mode === "soft") return mode;
+  return fallback === "soft" ? "soft" : "hard";
+}
+
+export function buildReburnConfirmMessage({ dirty: isDirty = false, mode = "hard", hardBurnSupported: canHardBurn = null } = {}) {
+  const normalizedMode = normalizeBurnMode(mode);
+  const modeLabel = normalizedMode === "soft" ? "软字幕" : "硬字幕";
+  const base = isDirty
+    ? `检测到未保存的字幕修改，是否先保存覆盖当前字幕再以${modeLabel}重新烧录？`
+    : `将基于当前 translated.srt 以${modeLabel}重新烧录并生成成品视频。确定继续？`;
+  if (normalizedMode === "hard" && canHardBurn === false) {
+    return `${base}\n提示：当前环境 FFmpeg 未检测到 libass（subtitles 滤镜），硬字幕烧录可能失败，建议切换为软字幕。`;
+  }
+  return base;
+}
+
+function defaultTaskBurnMode(taskId = currentTaskId, doc = currentDoc) {
+  const task = state.tasks.find((x) => x.id === taskId);
+  return normalizeBurnMode(doc?.burn ?? task?.burn, "hard");
+}
+
+function isEditableTask(taskId) {
+  return state.tasks.some(
+    (t) => t.id === taskId && t.status === "SUCCESS" && t.needSubtitle !== false,
+  );
+}
+
+function isActiveDocument(taskId, doc, expectedLoadSeq) {
+  return currentTaskId === taskId && currentDoc === doc && loadSeq === expectedLoadSeq;
+}
+
+function syncActionControls() {
+  const isSaving = Boolean(currentTaskId && savingTaskIds.has(currentTaskId));
+  const isReburning = Boolean(currentTaskId && reburningTaskIds.has(currentTaskId));
+  if (saveBtn) saveBtn.disabled = isSaving || isReburning;
+  if (reburnBtn) reburnBtn.disabled = isSaving || isReburning;
+  if (burnModeSelect) burnModeSelect.disabled = isReburning;
+}
+
+function updateBurnModeControlHint() {
+  if (!burnModeSelect) return;
+  const options = burnModeSelect.options
+    ? Array.from(burnModeSelect.options)
+    : (burnModeSelect.children || []);
+  const hardOption = options.find((opt) => opt.value === "hard");
+  if (hardBurnSupported === false) {
+    if (hardOption) hardOption.textContent = "硬字幕（缺少 libass）";
+    burnModeSelect.title = "当前环境 FFmpeg 未检测到 libass，硬字幕烧录可能失败，建议切换为软字幕";
+  } else {
+    if (hardOption) hardOption.textContent = "硬字幕";
+    burnModeSelect.title = "选择本次重新烧录使用的字幕模式";
+  }
+}
+
+function syncBurnModeControl() {
+  if (!burnModeSelect) return;
+  const mode = normalizeBurnMode(selectedBurnMode, defaultTaskBurnMode());
+  selectedBurnMode = mode;
+  burnModeSelect.value = mode;
+  updateBurnModeControlHint();
+}
+
+async function refreshHardBurnCapability() {
+  if (typeof hardBurnSupported === "boolean") return hardBurnSupported;
+  if (readinessPromise) return readinessPromise;
+  if (typeof Api?.getRuntimeReadiness !== "function") return null;
+  const seq = initSeq;
+  const pending = Promise.resolve()
+    .then(() => Api.getRuntimeReadiness())
+    .then((readiness) => {
+      if (seq !== initSeq) return null;
+      const cap = readiness?.capabilities?.hard_burn;
+      if (typeof cap === "boolean") {
+        hardBurnSupported = cap;
+        updateBurnModeControlHint();
+      }
+      return hardBurnSupported;
+    })
+    .catch(() => null)
+    .finally(() => {
+      if (readinessPromise === pending) {
+        readinessPromise = null;
+      }
+    });
+  readinessPromise = pending;
+  return pending;
+}
+
+function validateAllRows(errorMessage) {
+  const rows = subsEl?.querySelectorAll(".subrow") || [];
+  for (const r of rows) {
+    if (!validateRow(r)) {
+      toast(errorMessage, "ph-warning-circle");
+      return false;
+    }
+  }
+  return true;
+}
+
 function markDirty() {
+  editSeq += 1;
   dirty = true;
   saveBtn?.classList.add("btn--accent");
   saveBtn?.classList.remove("btn--ghost");
@@ -517,67 +659,155 @@ function clearDirty() {
   setEditorDirty(false);
 }
 
-async function onSave() {
-  if (!currentDoc || !currentTaskId) return;
-  const locales = editableLocales();
-  if (locales.length === 0) return;
+async function saveDocument({
+  taskId,
+  doc,
+  overwrite = false,
+  loadedVersion = null,
+  expectedLoadSeq = loadSeq,
+  expectedEditSeq = editSeq,
+  validate = true,
+  allowDuringReburn = false,
+}) {
+  if (!doc || !taskId) return false;
+  if (savingTaskIds.has(taskId)) return false;
+  if (!allowDuringReburn && reburningTaskIds.has(taskId)) return false;
+  const locales = editableLocalesFor(doc);
+  if (locales.length === 0) return false;
   // 提交前再做一次全表校验
-  const rows = subsEl.querySelectorAll(".subrow");
-  for (const r of rows) if (!validateRow(r)) {
-    toast("存在非法时间，请修正后再保存", "ph-warning-circle");
-    return;
-  }
-  const version = (versionInput.value || "").trim() || null;
-  saveBtn.disabled = true;
+  if (validate && !validateAllRows("存在非法时间，请修正后再保存")) return false;
+  const version = overwrite ? null : ((versionInput?.value || "").trim() || null);
+  const documents = locales.map((locale) => ({
+    locale,
+    entries: (doc[locale] || []).map((entry, i) => ({
+      id: entry.id,
+      index: i + 1,
+      start: round2(entry.start),
+      end: round2(entry.end),
+      text: entry.text || "",
+    })),
+  }));
+
+  const opInitSeq = initSeq;
+  savingTaskIds.add(taskId);
+  syncActionControls();
   try {
-    const documents = locales.map((locale) => ({
-      locale,
-      entries: entriesFor(locale).map((entry, i) => ({
-        id: entry.id,
-        index: i + 1,
-        start: round2(entry.start),
-        end: round2(entry.end),
-        text: entry.text || "",
-      })),
-    }));
-    const res = await Api.saveSubtitlesBatch(currentTaskId, { version, documents });
-    clearDirty();
+    const res = await Api.saveSubtitlesBatch(taskId, { version, documents });
+    if (opInitSeq !== initSeq) return false;
     const count = Number.isFinite(res?.count)
       ? res.count
       : (res?.items || []).reduce((sum, item) => sum + item.count, 0);
+    const isSameDoc = isActiveDocument(taskId, doc, expectedLoadSeq);
+    if (isSameDoc && editSeq === expectedEditSeq) {
+      clearDirty();
+    }
     if (version) {
-      currentDoc.versions = Array.from(
-        new Set([...(currentDoc.versions || []), version]),
+      doc.versions = Array.from(
+        new Set([...(doc.versions || []), version]),
       ).sort();
-      renderVersionOptions(currentDoc.versions, currentVersion);
+      if (isSameDoc) {
+        renderVersionOptions(doc.versions, currentVersion);
+      }
       toast(`已保存原文和译文版本 ${version}（共 ${count} 条）`, "ph-floppy-disk");
-    } else if (currentVersion !== null) {
-      const restoredFrom = currentVersion;
-      currentVersion = null;
-      currentDoc.currentVersion = null;
-      renderMain();
-      toast(`已将历史版本 ${restoredFrom} 恢复并覆盖保存为主字幕（共 ${count} 条）`, "ph-floppy-disk");
+    } else if (loadedVersion !== null) {
+      doc.currentVersion = null;
+      if (isSameDoc) {
+        currentVersion = null;
+        renderMain();
+      }
+      toast(`已将历史版本 ${loadedVersion} 恢复并覆盖保存为主字幕（共 ${count} 条）`, "ph-floppy-disk");
     } else {
       toast(`已保存原文和译文（共 ${count} 条）`, "ph-floppy-disk");
     }
+    return true;
   } catch (e) {
-    toast(e.message || "保存失败", "ph-warning-circle");
+    if (opInitSeq === initSeq) {
+      toast(e.message || "保存失败", "ph-warning-circle");
+    }
+    return false;
   } finally {
-    saveBtn.disabled = false;
+    if (opInitSeq === initSeq) {
+      savingTaskIds.delete(taskId);
+      syncActionControls();
+    }
   }
 }
 
-async function onReburn() {
-  if (!currentTaskId) return;
-  if (!confirm("将基于当前 translated.srt 重新烧录并生成带模式标识的成品视频。确定继续？")) return;
-  reburnBtn.disabled = true;
+export async function onSave({ overwrite = false } = {}) {
+  if (!currentDoc || !currentTaskId) return false;
+  return saveDocument({
+    taskId: currentTaskId,
+    doc: currentDoc,
+    overwrite,
+    loadedVersion: currentVersion,
+    expectedLoadSeq: loadSeq,
+    expectedEditSeq: editSeq,
+    validate: true,
+  });
+}
+
+export async function onReburn() {
+  const opInitSeq = initSeq;
+  const targetTaskId = currentTaskId;
+  const targetDoc = currentDoc;
+  const targetLoadSeq = loadSeq;
+  if (!targetTaskId || !targetDoc) return;
+  if (savingTaskIds.has(targetTaskId) || reburningTaskIds.has(targetTaskId)) return;
+  if (!validateAllRows("存在非法时间，请修正后再重新烧录")) return;
+
+  const mode = normalizeBurnMode(
+    burnModeSelect?.value ?? selectedBurnMode,
+    defaultTaskBurnMode(targetTaskId, targetDoc),
+  );
+
+  reburningTaskIds.add(targetTaskId);
+  syncActionControls();
   try {
-    const res = await Api.reburnSubtitles(currentTaskId, {});
-    toast(`已重新烧录 ${res.outputPath}（${res.mode}）`, "ph-fire");
+    if (mode === "hard" && hardBurnSupported === null) {
+      await refreshHardBurnCapability();
+      if (opInitSeq !== initSeq || !isActiveDocument(targetTaskId, targetDoc, targetLoadSeq)) return;
+      if (!validateAllRows("存在非法时间，请修正后再重新烧录")) return;
+    }
+
+    const shouldSave = dirty;
+    const targetVersion = currentVersion;
+    const targetEditSeq = editSeq;
+    const confirmMsg = buildReburnConfirmMessage({
+      dirty: shouldSave,
+      mode,
+      hardBurnSupported,
+    });
+    if (!confirm(confirmMsg)) return;
+    if (opInitSeq !== initSeq || !isActiveDocument(targetTaskId, targetDoc, targetLoadSeq)) return;
+
+    if (shouldSave) {
+      const saved = await saveDocument({
+        taskId: targetTaskId,
+        doc: targetDoc,
+        overwrite: true,
+        loadedVersion: targetVersion,
+        expectedLoadSeq: targetLoadSeq,
+        expectedEditSeq: targetEditSeq,
+        validate: false,
+        allowDuringReburn: true,
+      });
+      if (!saved) return;
+    }
+
+    if (opInitSeq !== initSeq || !isEditableTask(targetTaskId)) return;
+    const res = await Api.reburnSubtitles(targetTaskId, { mode });
+    if (opInitSeq === initSeq) {
+      toast(`已重新烧录 ${res.outputPath}（${res.mode}）`, "ph-fire");
+    }
   } catch (e) {
-    toast(e.message || "重新烧录失败", "ph-warning-circle");
+    if (opInitSeq === initSeq) {
+      toast(e.message || "重新烧录失败", "ph-warning-circle");
+    }
   } finally {
-    reburnBtn.disabled = false;
+    if (opInitSeq === initSeq) {
+      reburningTaskIds.delete(targetTaskId);
+      syncActionControls();
+    }
   }
 }
 
