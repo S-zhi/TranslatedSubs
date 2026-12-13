@@ -191,8 +191,11 @@ test("Api.importLocalModel uploads provided files without requesting a download"
   assert.equal(result.status, "READY");
 });
 
-test("Api.subscribeProgress: handles message, end, timeout, and reconnecting", async () => {
+test("Api.subscribeProgress: handles message, reconnect, timeout fallback, end, and error backoff", async () => {
   const instances = [];
+  const timers = [];
+  const savedSetTimeout = globalThis.setTimeout;
+  const savedClearTimeout = globalThis.clearTimeout;
   class MockEventSource {
     constructor(url) {
       this.url = url;
@@ -220,39 +223,88 @@ test("Api.subscribeProgress: handles message, end, timeout, and reconnecting", a
   }
 
   globalThis.EventSource = MockEventSource;
+  globalThis.setTimeout = (fn, delay) => {
+    const entry = { fn, delay, cleared: false };
+    timers.push(entry);
+    return entry;
+  };
+  globalThis.clearTimeout = (entry) => {
+    if (entry) entry.cleared = true;
+  };
 
-  const updates = [];
-  const unsub = Api.subscribeProgress("task_test1", (data) => {
-    updates.push(data);
-  });
+  try {
+    const updates = [];
+    const unsub = Api.subscribeProgress("task_test1", (data) => {
+      updates.push(data);
+    });
 
-  assert.equal(instances.length, 1);
-  const es1 = instances[0];
+    assert.equal(instances.length, 1);
+    const es1 = instances[0];
 
-  // 1) 收到普通 progress 消息
-  es1.emit("message", { id: "task_test1", status: "TRANSCRIBING", progress: 40 });
-  assert.equal(updates.length, 1);
-  assert.equal(updates[0]._streamStatus, "connected");
-  assert.equal(updates[0].progress, 40);
+    // 1) 收到普通 progress 消息
+    es1.emit("message", { id: "task_test1", status: "TRANSCRIBING", progress: 40 });
+    assert.equal(updates.length, 1);
+    assert.equal(updates[0]._streamStatus, "connected");
+    assert.equal(updates[0].progress, 40);
 
-  // 2) 连接异常 -> 触发 reconnecting 状态
-  es1.emitError();
-  assert.equal(updates.length, 2);
-  assert.equal(updates[1]._streamStatus, "reconnecting");
-  assert.equal(updates[1]._retryCount, 1);
+    // 2) 连接异常 -> 触发 reconnecting 状态与指数退避
+    es1.emitError();
+    assert.equal(es1.readyState, 2);
+    assert.equal(updates.length, 2);
+    assert.equal(updates[1]._streamStatus, "reconnecting");
+    assert.equal(updates[1]._retryCount, 1);
+    assert.equal(timers.length, 1);
+    assert.equal(timers[0].delay, 1000);
 
-  // 3) end 事件处理
-  es1.emit("end", { id: "task_test1", status: "SUCCESS", progress: 100 });
-  assert.equal(updates.length, 3);
-  assert.equal(updates[2].status, "SUCCESS");
+    // 触发重连定时器，创建新 EventSource
+    timers[0].fn();
+    assert.equal(instances.length, 2);
+    const es2 = instances[1];
 
-  // 4) timeout 事件处理
-  es1.emit("timeout", { error: "stream timeout" });
-  assert.equal(updates.length, 4);
-  assert.equal(updates[3]._streamStatus, "timeout");
+    // 3) 服务端超时推送 reconnect 事件 -> 重置退避并调度重连，不污染 task.error
+    es2.emit("reconnect", { retry: 1000, error: "stream timeout" });
+    assert.equal(es2.readyState, 2);
+    assert.equal(updates.length, 3);
+    assert.equal(updates[2]._streamStatus, "reconnecting");
+    assert.equal(updates[2]._retryCount, 1);
+    assert.equal("error" in updates[2], false);
+    assert.equal(timers.length, 2);
+    assert.equal(timers[1].delay, 1000);
 
-  unsub();
-  delete globalThis.EventSource;
+    // 紧随其后的底层连接断开 onerror 不应重复调度
+    es2.emitError();
+    assert.equal(updates.length, 3);
+    assert.equal(timers.length, 2);
+
+    // 触发 reconnect 重连并测试兼容旧版 timeout 事件同样自动重连
+    timers[1].fn();
+    assert.equal(instances.length, 3);
+    const es3 = instances[2];
+    es3.emit("timeout", { error: "stream timeout" });
+    assert.equal(es3.readyState, 2);
+    assert.equal(updates.length, 4);
+    assert.equal(updates[3]._streamStatus, "reconnecting");
+    assert.equal("error" in updates[3], false);
+    assert.equal(timers.length, 3);
+
+    timers[2].fn();
+    assert.equal(instances.length, 4);
+    const es4 = instances[3];
+
+    // 4) end 事件处理后关闭连接，不再响应后续 reconnect/timeout
+    es4.emit("end", { id: "task_test1", status: "SUCCESS", progress: 100 });
+    assert.equal(updates.length, 5);
+    assert.equal(updates[4].status, "SUCCESS");
+    es4.emit("reconnect", { retry: 1000 });
+    es4.emit("timeout", { error: "stream timeout" });
+    assert.equal(updates.length, 5);
+
+    unsub();
+  } finally {
+    globalThis.setTimeout = savedSetTimeout;
+    globalThis.clearTimeout = savedClearTimeout;
+    delete globalThis.EventSource;
+  }
 });
 
 test("Api.openFolder: non-JSON response fallback to text content", async () => {
