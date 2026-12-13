@@ -49,6 +49,17 @@ class BurnResult:
 ProgressHook = Callable[[BurnProgress], None]
 
 
+def _is_task_cancelled(task_id: str) -> bool:
+    """检查任务取消标记；按需导入避免 core 与 service 循环依赖。"""
+    if not task_id:
+        return False
+    try:
+        from src.service.orchestrator import is_cancelled_signal
+        return bool(is_cancelled_signal(task_id))
+    except Exception:
+        return False
+
+
 def platform_hardware_burn_candidates(platform: Optional[str] = None) -> tuple[str, ...]:
     """Return preferred H.264 hardware encoders for the current OS."""
     plat = platform or sys.platform
@@ -131,6 +142,7 @@ def burn_subtitles(
     *,
     mode: str = "hard",
     output_path: Path | str | None = None,
+    cancel_check: Optional[Callable[[], None]] = None,
 ) -> BurnResult:
     """把字幕烧录 / 内封到视频，默认输出任务目录的模式化成品。
 
@@ -211,6 +223,10 @@ def burn_subtitles(
 
     logger.info("开始烧录字幕: task=%s mode=%s encoder=%s", task_id, mode, selected_encoder if mode == "hard" else "copy")
     try:
+        if cancel_check is not None:
+            cancel_check()
+        if _is_task_cancelled(task_id):
+            raise BurnError("字幕烧录已取消")
         try:
             run_ffmpeg(
                 cmd, _tick,
@@ -220,6 +236,10 @@ def burn_subtitles(
                 task_id=task_id,
             )
         except BurnError as exc:
+            if cancel_check is not None:
+                cancel_check()
+            if _is_task_cancelled(task_id):
+                raise
             if (
                 mode == "hard"
                 and selected_encoder != "libx264"

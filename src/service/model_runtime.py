@@ -24,6 +24,7 @@ _LLM_PROVIDERS = {
     "anthropic_compatible", "custom",
 }
 _TTS_PROVIDERS = {"kokoro", "local"}
+_WHISPER_DEVICES = frozenset({"auto", "cpu", "cuda", "mps"})
 
 
 def _error(status: int, code: str, message: str) -> HTTPException:
@@ -273,6 +274,11 @@ def _resolve_whisper(
         raw_threads = card.get("threads")
         if type(raw_threads) is int and 0 <= raw_threads <= 512:
             snapshot["threads"] = raw_threads
+        raw_device = card.get("device")
+        if isinstance(raw_device, str):
+            normalized_device = raw_device.strip().lower()
+            if normalized_device in _WHISPER_DEVICES:
+                snapshot["device"] = normalized_device
     return snapshot
 
 

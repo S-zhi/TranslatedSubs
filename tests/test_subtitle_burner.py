@@ -280,63 +280,6 @@ def test_burn_soft_real(tmp_path, monkeypatch):
     assert out.stdout.strip()
 
 
-def test_resolve_burn_encoder_platform_policies(monkeypatch):
-    monkeypatch.setattr(sb, "has_encoder", lambda _bin, name: name in {"h264_videotoolbox", "h264_nvenc"})
-    assert sb.resolve_burn_encoder("ffmpeg", "auto", platform="darwin") == "h264_videotoolbox"
-    assert sb.resolve_burn_encoder("ffmpeg", "auto", platform="linux") == "h264_nvenc"
-    assert sb.resolve_burn_encoder("ffmpeg", "auto", platform="win32") == "h264_nvenc"
-    assert sb.resolve_burn_encoder("ffmpeg", "cpu", platform="darwin") == "libx264"
-    assert sb.resolve_burn_encoder("ffmpeg", "h264_nvenc", platform="darwin") == "h264_nvenc"
-
-    monkeypatch.setattr(sb, "has_encoder", lambda _bin, _name: False)
-    assert sb.resolve_burn_encoder("ffmpeg", "auto", platform="darwin") == "libx264"
-    assert sb.resolve_burn_encoder("ffmpeg", "auto", platform="linux") == "libx264"
-
-
-def test_hard_burn_falls_back_to_libx264_when_hw_encoder_fails(inputs, tmp_path, monkeypatch):
-    video, srt = inputs
-    out_dir = tmp_path / "out"
-    calls = []
-
-    def fake_run(cmd, on_tick=None, **kw):
-        encoder = cmd[cmd.index("-c:v") + 1]
-        calls.append(encoder)
-        if encoder == "h264_videotoolbox":
-            Path(cmd[-1]).write_bytes(b"corrupt")
-            raise BurnError("hw encoder init failed")
-        Path(cmd[-1]).write_bytes(b"good-mp4")
-
-    monkeypatch.setattr(sb, "has_subtitles_filter", lambda _b: True)
-    monkeypatch.setattr(sb, "resolve_burn_encoder", lambda _b: "h264_videotoolbox")
-    monkeypatch.setattr(sb, "ensure_task_dir", _ensure(out_dir))
-    monkeypatch.setattr(sb, "probe_duration", lambda p, b: 10.0)
-    monkeypatch.setattr(sb, "run_ffmpeg", fake_run)
-
-    res = burn_subtitles(video, srt, "task_hw_fallback", mode="hard")
-    assert calls == ["h264_videotoolbox", "libx264"]
-    assert res.output_path.read_bytes() == b"good-mp4"
-    assert not (out_dir / "tmp_burn.srt").exists()
-
-
-def test_hard_burn_does_not_retry_when_libx264_fails(inputs, tmp_path, monkeypatch):
-    video, srt = inputs
-    calls = []
-
-    def fake_run(cmd, on_tick=None, **kw):
-        calls.append(cmd[cmd.index("-c:v") + 1])
-        raise BurnError("libx264 failed")
-
-    monkeypatch.setattr(sb, "has_subtitles_filter", lambda _b: True)
-    monkeypatch.setattr(sb, "resolve_burn_encoder", lambda _b: "libx264")
-    monkeypatch.setattr(sb, "ensure_task_dir", _ensure(tmp_path / "out"))
-    monkeypatch.setattr(sb, "probe_duration", lambda p, b: 10.0)
-    monkeypatch.setattr(sb, "run_ffmpeg", fake_run)
-
-    with pytest.raises(BurnError, match="libx264 failed"):
-        burn_subtitles(video, srt, "task_sw_fail", mode="hard")
-    assert calls == ["libx264"], "软字幕应内封一条字幕流"
-
-
 @pytest.mark.skipif(not _has_subtitles_filter(), reason="ffmpeg 缺少 subtitles 滤镜（libass）")
 def test_burn_hard_real(tmp_path, monkeypatch):
     video = _make_video(tmp_path)
@@ -410,3 +353,64 @@ def test_hard_burn_does_not_retry_when_libx264_fails(inputs, tmp_path, monkeypat
     with pytest.raises(BurnError, match="libx264 failed"):
         burn_subtitles(video, srt, "task_sw_fail", mode="hard")
     assert calls == ["libx264"]
+
+
+def test_hard_burn_does_not_retry_libx264_when_cancelled_signal_is_set(inputs, tmp_path, monkeypatch):
+    from src.service.orchestrator import set_cancelled_signal, unregister_cancellation_signal
+
+    video, srt = inputs
+    out_dir = tmp_path / "out"
+    task_id = "task_hw_cancel_signal"
+    calls = []
+
+    def fake_run(cmd, on_tick=None, **kw):
+        encoder = cmd[cmd.index("-c:v") + 1]
+        calls.append(encoder)
+        # Simulate runner.cancel_pipeline() setting the cancel signal and killing ffmpeg.
+        set_cancelled_signal(task_id)
+        raise BurnError("ffmpeg 执行失败（退出码 -15）: ")
+
+    monkeypatch.setattr(sb, "has_subtitles_filter", lambda _b: True)
+    monkeypatch.setattr(sb, "resolve_burn_encoder", lambda _b: "h264_videotoolbox")
+    monkeypatch.setattr(sb, "ensure_task_dir", _ensure(out_dir))
+    monkeypatch.setattr(sb, "probe_duration", lambda p, b: 10.0)
+    monkeypatch.setattr(sb, "run_ffmpeg", fake_run)
+
+    try:
+        with pytest.raises(BurnError, match="退出码 -15"):
+            burn_subtitles(video, srt, task_id, mode="hard")
+    finally:
+        unregister_cancellation_signal(task_id)
+
+    assert calls == ["h264_videotoolbox"]
+    assert not (out_dir / "tmp_burn.srt").exists()
+
+
+def test_hard_burn_does_not_retry_libx264_when_cancel_check_raises(inputs, tmp_path, monkeypatch):
+    from src.plugin_system import PluginCancelled
+
+    video, srt = inputs
+    out_dir = tmp_path / "out"
+    calls = []
+    state = {"cancelled": False}
+
+    def cancel_check() -> None:
+        if state["cancelled"]:
+            raise PluginCancelled("burn cancelled")
+
+    def fake_run(cmd, on_tick=None, **kw):
+        calls.append(cmd[cmd.index("-c:v") + 1])
+        state["cancelled"] = True
+        raise BurnError("ffmpeg 执行失败（退出码 -15）: ")
+
+    monkeypatch.setattr(sb, "has_subtitles_filter", lambda _b: True)
+    monkeypatch.setattr(sb, "resolve_burn_encoder", lambda _b: "h264_nvenc")
+    monkeypatch.setattr(sb, "ensure_task_dir", _ensure(out_dir))
+    monkeypatch.setattr(sb, "probe_duration", lambda p, b: 10.0)
+    monkeypatch.setattr(sb, "run_ffmpeg", fake_run)
+
+    with pytest.raises(PluginCancelled):
+        burn_subtitles(video, srt, "task_hw_cancel_cb", mode="hard", cancel_check=cancel_check)
+
+    assert calls == ["h264_nvenc"]
+    assert not (out_dir / "tmp_burn.srt").exists()

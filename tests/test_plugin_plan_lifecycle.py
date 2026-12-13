@@ -550,3 +550,51 @@ def test_delete_losing_conditional_write_keeps_existing_files(tmp_path, monkeypa
                     release_lock=lambda *_: pytest.fail("CAS loser released editor lock"))
     assert output.read_bytes() == b"previous-video"
     assert store.get(record.id).current_step == "reburn:other-worker"
+
+
+def test_url_creation_persists_unified_whisper_card_device_over_business_default(
+    tmp_path, memory_config_provider
+):
+    engine_store = TranslationEngineStore(provider=memory_config_provider)
+    engine = engine_store.create(
+        name="Cloud", api_type="openai_compatible",
+        base_url="https://old.example/v1", model="old-model", api_key="test-key",
+    )
+    engine_store.update(engine.id, availability="AVAILABLE")
+    def _configure(document):
+        document["business"].update({"local_whisper_device": "cpu"})
+        document["models"].update({
+            "whisper": {
+                "enabled": True,
+                "_runtimeManaged": True,
+                "provider": "local",
+                "model": "local:small",
+                "device": "cuda",
+                "models": [{
+                    "id": "whisper-gpu",
+                    "provider": "local",
+                    "model": "local:small",
+                    "device": "cuda",
+                    "enabled": True,
+                    "isCurrent": True,
+                }],
+            },
+        })
+
+    memory_config_provider.mutate(_configure)
+    store = TaskStore(tmp_path / "tasks.db")
+    record, created = create_url_task(
+        body=_body(engine=engine.id, needSubtitle=True),
+        store=store,
+        engines=engine_store,
+        ensure_supported_translation_languages=_noop,
+        ensure_local_model_ready=_noop,
+        ensure_translation_engine=_noop,
+        resolve_runtime=model_runtime.resolve_runtime,
+        settings=runtime_settings,
+    )
+    assert created
+    runtime_snapshot = json.loads(record.runtime_config_json)
+    assert runtime_snapshot["whisper"]["device"] == "cuda"
+    plan = parse_plugin_plan(record.plugin_plan_json)
+    assert plan["slots"]["transcribe"]["config"]["device"] == "cuda"

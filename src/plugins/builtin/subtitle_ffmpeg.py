@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import re
 from pathlib import Path
 
@@ -114,13 +115,22 @@ class FFmpegRenderSession(BuiltinSessionBase):
         self._check_cancelled()
         try:
             if isinstance(request, SubtitleRenderRequest):
+                burn_kwargs = {
+                    "on_progress": lambda progress: self._report(progress.percent),
+                    "mode": request.mode,
+                    "output_path": request.output_video,
+                }
+                burn_params = inspect.signature(subtitle_burner.burn_subtitles).parameters
+                if "cancel_check" in burn_params or any(
+                    param.kind is inspect.Parameter.VAR_KEYWORD
+                    for param in burn_params.values()
+                ):
+                    burn_kwargs["cancel_check"] = self._check_cancelled
                 result = subtitle_burner.burn_subtitles(
                     request.source_video,
                     request.translated_srt,
                     self._context.task_id,
-                    on_progress=lambda progress: self._report(progress.percent),
-                    mode=request.mode,
-                    output_path=request.output_video,
+                    **burn_kwargs,
                 )
                 self._check_cancelled()
                 output = Path(result.output_path).resolve()

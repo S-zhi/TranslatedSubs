@@ -514,8 +514,10 @@ def ensure_plan(
             if backend == "local_whisper" and type(raw_threads) is int and 0 <= raw_threads <= 512:
                 transcribe["config"]["cpu_threads"] = raw_threads
             raw_device = whisper.get("device")
-            if backend == "local_whisper" and isinstance(raw_device, str) and raw_device in {"auto", "cpu", "cuda", "mps"}:
-                transcribe["config"]["device"] = raw_device
+            if backend == "local_whisper" and isinstance(raw_device, str):
+                normalized_device = raw_device.strip().lower()
+                if normalized_device in {"auto", "cpu", "cuda", "mps"}:
+                    transcribe["config"]["device"] = normalized_device
 
         tts = runtime_snapshot.get("tts") or {}
         tts_slot = slots.get("tts")

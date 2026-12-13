@@ -710,3 +710,153 @@ def test_resolve_runtime_includes_whisper_threads_only_for_local_card():
         ensure_local_model_ready=lambda _: None,
     )
     assert "threads" not in http_plan.snapshot["whisper"]
+
+
+@pytest.mark.parametrize("card_device,expected", [
+    ("cuda", "cuda"),
+    ("mps", "mps"),
+    ("auto", "auto"),
+    ("cpu", "cpu"),
+    ("CUDA", "cuda"),
+])
+def test_resolve_runtime_includes_whisper_device_only_for_local_card(card_device, expected):
+    from types import SimpleNamespace
+    from src.config.redis_store import ConfigSnapshot
+    from src.service.model_runtime import resolve_runtime
+
+    stub_engines = SimpleNamespace(
+        get=lambda _id: SimpleNamespace(
+            api_key="sk-test",
+            enabled=True,
+            availability="AVAILABLE",
+            model="deepseek-chat",
+            base_url="https://api.deepseek.com/v1",
+        )
+    )
+    local_cfg = ConfigSnapshot(
+        schema=1,
+        revision=1,
+        values={
+            "business": {"transcriber_backend": "local_whisper", "local_whisper_device": "cpu"},
+            "models": {
+                "whisper": {
+                    "enabled": True,
+                    "_runtimeManaged": True,
+                    "provider": "local",
+                    "model": "small",
+                    "device": card_device,
+                    "models": [{
+                        "id": "w-local",
+                        "provider": "local",
+                        "model": "small",
+                        "device": card_device,
+                        "enabled": True,
+                        "isCurrent": True,
+                    }],
+                },
+            },
+        },
+        updated_at="2026-01-01T00:00:00Z",
+        updated_by="test",
+    )
+    local_plan = resolve_runtime(
+        engine="deepseek",
+        need_subtitle=True,
+        request_model="local:tiny",
+        source_lang="en",
+        target_lang="zh-CN",
+        tts_enabled=False,
+        tts_voice="auto",
+        engines=stub_engines,
+        config_snapshot=local_cfg,
+        ensure_local_model_ready=lambda _: None,
+    )
+    assert local_plan.snapshot["whisper"]["device"] == expected
+
+    invalid_cfg = ConfigSnapshot(
+        schema=1,
+        revision=2,
+        values={
+            "business": {"transcriber_backend": "local_whisper"},
+            "models": {
+                "whisper": {
+                    "enabled": True,
+                    "_runtimeManaged": True,
+                    "provider": "local",
+                    "model": "small",
+                    "device": "tpu",
+                    "models": [{
+                        "id": "w-local",
+                        "provider": "local",
+                        "model": "small",
+                        "device": "tpu",
+                        "enabled": True,
+                        "isCurrent": True,
+                    }],
+                },
+            },
+        },
+        updated_at="2026-01-01T00:00:00Z",
+        updated_by="test",
+    )
+    invalid_plan = resolve_runtime(
+        engine="deepseek",
+        need_subtitle=True,
+        request_model="local:tiny",
+        source_lang="en",
+        target_lang="zh-CN",
+        tts_enabled=False,
+        tts_voice="auto",
+        engines=stub_engines,
+        config_snapshot=invalid_cfg,
+        ensure_local_model_ready=lambda _: None,
+    )
+    assert "device" not in invalid_plan.snapshot["whisper"]
+
+    request_cfg = ConfigSnapshot(
+        schema=1,
+        revision=3,
+        values={
+            "business": {"transcriber_backend": "local_whisper", "local_whisper_device": "cpu"},
+            "models": {"whisper": {"_runtimeManaged": False}},
+        },
+        updated_at="2026-01-01T00:00:00Z",
+        updated_by="test",
+    )
+    request_plan = resolve_runtime(
+        engine="deepseek",
+        need_subtitle=True,
+        request_model="local:tiny",
+        source_lang="en",
+        target_lang="zh-CN",
+        tts_enabled=False,
+        tts_voice="auto",
+        engines=stub_engines,
+        config_snapshot=request_cfg,
+        ensure_local_model_ready=lambda _: None,
+    )
+    assert "device" not in request_plan.snapshot["whisper"]
+
+    http_cfg = ConfigSnapshot(
+        schema=1,
+        revision=4,
+        values={
+            "business": {"transcriber_backend": "http"},
+            "models": local_cfg.values["models"],
+        },
+        updated_at="2026-01-01T00:00:00Z",
+        updated_by="test",
+    )
+    http_plan = resolve_runtime(
+        engine="deepseek",
+        need_subtitle=True,
+        request_model="whisper-1",
+        source_lang="en",
+        target_lang="zh-CN",
+        tts_enabled=False,
+        tts_voice="auto",
+        engines=stub_engines,
+        config_snapshot=http_cfg,
+        ensure_local_model_ready=lambda _: None,
+    )
+    assert "device" not in http_plan.snapshot["whisper"]
