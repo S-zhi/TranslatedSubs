@@ -483,6 +483,80 @@ def test_on_event_db_write_throttling(store, monkeypatch):
     assert store.get(tid).status == "SUCCESS"
 
 
+def test_on_event_persists_current_step_changes_within_same_decade(store, monkeypatch):
+    from types import SimpleNamespace
+
+    tid = _make_task(store)
+
+    update_calls = []
+    orig_update = store.update
+
+    def tracked_update(*args, **kwargs):
+        update_calls.append((args, kwargs))
+        return orig_update(*args, **kwargs)
+
+    monkeypatch.setattr(store, "update", tracked_update)
+
+    observed_steps = []
+
+    def fake_pipeline(params, on_event, **kwargs):
+        on_event(PipelineEvent("DOWNLOADING", 1, "DOWNLOADING"))
+        observed_steps.append((store.get(tid).progress, store.get(tid).current_step))
+        # Same status, same 10% decade, same current_step -> throttled
+        on_event(PipelineEvent("DOWNLOADING", 2, "DOWNLOADING"))
+        observed_steps.append((store.get(tid).progress, store.get(tid).current_step))
+        # Same status, same 10% decade, different current_step -> persisted immediately
+        on_event(PipelineEvent("DOWNLOADING", 3, "DOWNLOADING:probe"))
+        observed_steps.append((store.get(tid).progress, store.get(tid).current_step))
+        # Same current_step again -> throttled
+        on_event(PipelineEvent("DOWNLOADING", 4, "DOWNLOADING:probe"))
+        observed_steps.append((store.get(tid).progress, store.get(tid).current_step))
+        # Another current_step change within same decade -> persisted immediately
+        on_event(PipelineEvent("DOWNLOADING", 5, "DOWNLOADING:fetch"))
+        observed_steps.append((store.get(tid).progress, store.get(tid).current_step))
+        # Event double missing current_step attribute stays compatible (changes to None)
+        on_event(SimpleNamespace(
+            status="DOWNLOADING",
+            progress=6,
+            title=None,
+            error=None,
+            error_code=None,
+            outputs=None,
+            tts_status=None,
+            tts_error=None,
+        ))
+        observed_steps.append((store.get(tid).progress, store.get(tid).current_step))
+        # Repeated event without current_step in same decade -> throttled
+        on_event(SimpleNamespace(
+            status="DOWNLOADING",
+            progress=7,
+            title=None,
+            error=None,
+            error_code=None,
+            outputs=None,
+            tts_status=None,
+            tts_error=None,
+        ))
+        observed_steps.append((store.get(tid).progress, store.get(tid).current_step))
+        on_event(PipelineEvent("SUCCESS", 100, None, title="Done"))
+
+    monkeypatch.setattr(runner, "run_pipeline", fake_pipeline)
+    runner._run(tid)
+
+    assert observed_steps == [
+        (1, "DOWNLOADING"),
+        (1, "DOWNLOADING"),
+        (3, "DOWNLOADING:probe"),
+        (3, "DOWNLOADING:probe"),
+        (5, "DOWNLOADING:fetch"),
+        (6, None),
+        (6, None),
+    ]
+    # 1 immutable snapshot write + 5 progress writes (1, 3, 5, 6, 100).
+    assert len(update_calls) == 6
+    assert store.get(tid).status == "SUCCESS"
+
+
 def test_terminate_process_sigkill_fallback(monkeypatch):
     import subprocess
     from unittest.mock import MagicMock
