@@ -66,9 +66,13 @@ function modelKindFromLocation() {
   return ["llm", "whisper", "tts"].includes(kind) ? kind : "llm";
 }
 
-function updateDocument(view) {
+export function formatDocumentTitle(view, editorDirty = state.editorDirty) {
   const route = ROUTES[view] || ROUTES.tasks;
-  document.title = `${route.title} · TranslatedSubs`;
+  return `${editorDirty ? "• " : ""}${route.title} · TranslatedSubs`;
+}
+
+function updateDocument(view) {
+  document.title = formatDocumentTitle(view, state.editorDirty);
   document.body.dataset.route = view;
 }
 
@@ -92,6 +96,10 @@ export function initRouter() {
   });
 
   subscribe(({ type, history }) => {
+    if (type === "editor-dirty") {
+      updateDocument(state.view);
+      return;
+    }
     if (!["view", "model-kind", "legacy-model-navigation", "settings-tab"].includes(type)) return;
     const view = state.view;
     const path = pathForView(view);

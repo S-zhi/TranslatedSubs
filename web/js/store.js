@@ -11,6 +11,7 @@ export const state = {
   modelKind: "llm",
   settingsTab: "engines", // engines | audio | probe | drive | plugins
   previewId: null,
+  editorDirty: false,
   loading: true,
   loadError: null,
   loadErrorStatus: null,
@@ -67,6 +68,12 @@ export function setSettingsTab(tab, options = {}) {
   emit({ type: "settings-tab", settingsTab: tab, history: options.history !== false });
 }
 export function setPreviewId(id) { state.previewId = id; emit({ type: "preview" }); }
+export function setEditorDirty(dirty) {
+  const next = Boolean(dirty);
+  if (state.editorDirty === next) return;
+  state.editorDirty = next;
+  emit({ type: "editor-dirty", dirty: next });
+}
 
 /* ---- 数据动作 ---- */
 export async function loadTasks() {
@@ -164,6 +171,35 @@ function track(t) {
 export function stopAll() {
   subs.forEach((u) => u());
   subs.clear();
+}
+
+let unbindLifecycle = null;
+
+/* 绑定页面生命周期：仅在实际离页（pagehide）时关闭进度订阅，
+ * 避免 beforeunload 被编辑保护取消时中断活跃任务 SSE；bfcache 恢复时重新同步任务与订阅。 */
+export function bindStoreLifecycle(windowLike = typeof window !== "undefined" ? window : null) {
+  unbindLifecycle?.();
+  unbindLifecycle = null;
+  if (!windowLike || typeof windowLike.addEventListener !== "function") {
+    return () => {};
+  }
+  const onPageHide = () => {
+    stopAll();
+  };
+  const onPageShow = (event) => {
+    if (event?.persisted) {
+      void loadTasks();
+    }
+  };
+  windowLike.addEventListener("pagehide", onPageHide);
+  windowLike.addEventListener("pageshow", onPageShow);
+  const unbind = () => {
+    windowLike.removeEventListener?.("pagehide", onPageHide);
+    windowLike.removeEventListener?.("pageshow", onPageShow);
+    if (unbindLifecycle === unbind) unbindLifecycle = null;
+  };
+  unbindLifecycle = unbind;
+  return unbind;
 }
 
 /* 通知模块：仅暴露给设置面板使用，避免视图层直接动 Notification。 */

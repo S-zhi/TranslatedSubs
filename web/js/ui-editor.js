@@ -4,7 +4,7 @@
 
 import { LANG_LABEL } from "./constants.js";
 import { $, el, escapeHtml } from "./utils.js";
-import { state, subscribe } from "./store.js";
+import { state, subscribe, setEditorDirty } from "./store.js";
 import { Api } from "./api.js";
 import { toast } from "./toast.js";
 
@@ -20,6 +20,16 @@ let currentDoc = null;        // { taskId, title, burn, hasOriginal, hasTranslat
 let currentVersion = null;
 let loadSeq = 0;
 let dirty = false;
+let unsubscribeStore = null;
+
+export function handleEditorBeforeUnload(event) {
+  if (!dirty) return false;
+  event?.preventDefault?.();
+  if (event && typeof event === "object") {
+    event.returnValue = "";
+  }
+  return true;
+}
 
 export function initEditor() {
   listEl = $("#editorList");
@@ -42,7 +52,13 @@ export function initEditor() {
   railToggle.addEventListener("click", toggleRail);
   setRailCollapsed(readRailCollapsed());
 
-  subscribe(renderIfActive);
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.removeEventListener?.("beforeunload", handleEditorBeforeUnload);
+    window.addEventListener("beforeunload", handleEditorBeforeUnload);
+  }
+
+  unsubscribeStore?.();
+  unsubscribeStore = subscribe(renderIfActive);
   renderIfActive();
 }
 
@@ -67,8 +83,26 @@ function toggleRail() {
   try { window.localStorage.setItem(EDITOR_RAIL_COLLAPSED_KEY, collapsed ? "1" : "0"); } catch (_) {}
 }
 
-function renderIfActive() {
-  if (state.view !== "editor") return;
+function resetEditorSelection() {
+  currentTaskId = null;
+  currentDoc = null;
+  currentVersion = null;
+  renderVersionOptions([], null);
+  clearDirty();
+}
+
+function renderIfActive(detail) {
+  if (detail?.type === "editor-dirty") return;
+  if (state.view !== "editor") {
+    if (
+      currentTaskId
+      && detail?.id === currentTaskId
+      && (detail?.type === "deleted" || detail?.type === "retried")
+    ) {
+      resetEditorSelection();
+    }
+    return;
+  }
   renderList();
   if (currentTaskId) {
     // 任务可能已被删/重试：始终以 state 为准同步一次
@@ -85,6 +119,9 @@ function renderList() {
   const candidates = state.tasks.filter((t) => t.status === "SUCCESS" && t.needSubtitle !== false);
   listEl.replaceChildren();
   if (candidates.length === 0) {
+    if (currentTaskId || currentDoc || dirty) {
+      resetEditorSelection();
+    }
     hintEl.textContent = "完成一个需要字幕的任务后会自动出现在这里";
     const e = el("div", "state");
     e.innerHTML = `
@@ -100,10 +137,7 @@ function renderList() {
 
   // 如果当前选中的任务已经不在列表里，重置
   if (currentTaskId && !candidates.some((t) => t.id === currentTaskId)) {
-    currentTaskId = null;
-    currentDoc = null;
-    currentVersion = null;
-    renderVersionOptions([], null);
+    resetEditorSelection();
   }
   if (!currentTaskId) {
     currentTaskId = candidates[0].id;
@@ -471,16 +505,16 @@ function onAdd() {
 
 function markDirty() {
   dirty = true;
-  saveBtn.classList.add("btn--accent");
-  saveBtn.classList.remove("btn--ghost");
-  document.title = "• 字幕编辑";
+  saveBtn?.classList.add("btn--accent");
+  saveBtn?.classList.remove("btn--ghost");
+  setEditorDirty(true);
 }
 
 function clearDirty() {
   dirty = false;
-  saveBtn.classList.remove("btn--accent");
-  saveBtn.classList.add("btn--ghost");
-  document.title = "字幕编辑";
+  saveBtn?.classList.remove("btn--accent");
+  saveBtn?.classList.add("btn--ghost");
+  setEditorDirty(false);
 }
 
 async function onSave() {
