@@ -855,7 +855,7 @@ def _run(task_id: str) -> None:
                 return
             ev_current_step = getattr(ev, "current_step", None)
             status_changed = ev.status != last_state["status"]
-            progress_decade_changed = (ev.progress // 10) != (last_state["progress"] // 10)
+            progress_step_changed = (ev.progress - (last_state["progress"] or 0)) >= 2
             current_step_changed = ev_current_step != last_state["current_step"]
             progress_reached_100 = ev.progress == 100
             is_terminal = ev.status in {"SUCCESS", "FAILED", "CANCELLED"}
@@ -865,7 +865,7 @@ def _run(task_id: str) -> None:
 
             if not (
                 status_changed
-                or progress_decade_changed
+                or progress_step_changed
                 or current_step_changed
                 or progress_reached_100
                 or is_terminal

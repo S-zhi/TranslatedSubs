@@ -462,24 +462,44 @@ def test_on_event_db_write_throttling(store, monkeypatch):
     monkeypatch.setattr(store, "update", tracked_update)
 
     def fake_pipeline(params, on_event, **kwargs):
-        # DOWNLOADING (status changed -> write 1)
+        # DOWNLOADING 1 (status changed -> write)
         on_event(PipelineEvent("DOWNLOADING", 1, "DOWNLOADING"))
-        # DOWNLOADING 2..9 (same decade, same status -> skipped)
-        for p in range(2, 10):
+        # Duplicate 1 and 1..19 step by 1 -> writes at 3, 5, 7, 9, 11, 13, 15, 17, 19
+        on_event(PipelineEvent("DOWNLOADING", 1, "DOWNLOADING"))
+        for p in range(2, 20):
             on_event(PipelineEvent("DOWNLOADING", p, "DOWNLOADING"))
-        # DOWNLOADING 10 (decade changed 0 -> 1 -> write 2)
-        on_event(PipelineEvent("DOWNLOADING", 10, "DOWNLOADING"))
-        # DOWNLOADING 11..19 (same decade 1 -> skipped)
-        for p in range(11, 20):
-            on_event(PipelineEvent("DOWNLOADING", p, "DOWNLOADING"))
-        # SUCCESS 100 (terminal & status changed -> write 3)
+        # TRANSCRIBING 20 (status changed with <2% delta -> write)
+        on_event(PipelineEvent("TRANSCRIBING", 20, "TRANSCRIBING"))
+        # 99 (+79% -> write), then 100 (+1% but progress==100 -> write)
+        on_event(PipelineEvent("RENDERING", 99, "RENDERING"))
+        on_event(PipelineEvent("RENDERING", 100, "RENDERING"))
+        # SUCCESS 100 (terminal & status changed -> write)
         on_event(PipelineEvent("SUCCESS", 100, None, title="Done"))
 
     monkeypatch.setattr(runner, "run_pipeline", fake_pipeline)
     runner._run(tid)
 
-    # One immutable snapshot write plus three throttled progress writes.
-    assert len(update_calls) == 4
+    progress_writes = [
+        (kwargs.get("status"), kwargs.get("progress"))
+        for _, kwargs in update_calls
+        if "progress" in kwargs
+    ]
+    assert progress_writes == [
+        ("DOWNLOADING", 1),
+        ("DOWNLOADING", 3),
+        ("DOWNLOADING", 5),
+        ("DOWNLOADING", 7),
+        ("DOWNLOADING", 9),
+        ("DOWNLOADING", 11),
+        ("DOWNLOADING", 13),
+        ("DOWNLOADING", 15),
+        ("DOWNLOADING", 17),
+        ("DOWNLOADING", 19),
+        ("TRANSCRIBING", 20),
+        ("RENDERING", 99),
+        ("RENDERING", 100),
+        ("SUCCESS", 100),
+    ]
     assert store.get(tid).status == "SUCCESS"
 
 
