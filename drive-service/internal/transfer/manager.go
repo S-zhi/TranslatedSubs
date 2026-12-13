@@ -43,6 +43,7 @@ const (
 type DriveClient interface {
 	StartUploadSessionInFolder(context.Context, string, string, int64, string, map[string]string) (driveclient.UploadSession, error)
 	UploadChunk(context.Context, string, *os.File, int64, int64, int64) (driveclient.ChunkResult, error)
+	ValidateFileUnderRoot(context.Context, string) (*driveclient.File, error)
 	Metadata(context.Context, string) (*driveclient.File, error)
 	DownloadRange(context.Context, string, string) (*driveclient.File, *http.Response, error)
 }
@@ -123,20 +124,35 @@ func (m *Manager) StartDriveUpload(upload store.Upload) (store.Transfer, error) 
 
 // StartPythonImport 创建一个从 Drive 下载并导入 Python 的任务。
 func (m *Manager) StartPythonImport(fileID string) (store.Transfer, error) {
+	return m.StartPythonImportContext(context.Background(), fileID)
+}
+
+// StartPythonImportContext 在创建异步导入任务前校验 fileID 位于 sidecar 根目录内。
+func (m *Manager) StartPythonImportContext(ctx context.Context, fileID string) (store.Transfer, error) {
+	fileID = strings.TrimSpace(fileID)
 	if fileID == "" {
-		return store.Transfer{}, errors.New("fileId 不能为空")
+		return store.Transfer{}, fmt.Errorf("%w: fileId 不能为空", driveclient.ErrInvalidTarget)
 	}
-	// Resolve metadata before creating a task. This keeps folder imports a
-	// synchronous 4xx operation instead of an asynchronously failing job.
-	metadata, err := m.drive.Metadata(context.Background(), fileID)
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		timeout := 30 * time.Second
+		if m.cfg != nil && m.cfg.RequestTimeoutSeconds > 0 {
+			timeout = time.Duration(m.cfg.RequestTimeoutSeconds) * time.Second
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	// Resolve metadata and verify root containment before creating a task so
+	// unauthorized, trashed, or folder imports fail synchronously with 4xx.
+	metadata, err := m.drive.ValidateFileUnderRoot(ctx, fileID)
 	if err != nil {
 		return store.Transfer{}, err
 	}
 	if metadata == nil {
-		return store.Transfer{}, errors.New("Drive metadata response is empty")
+		return store.Transfer{}, fmt.Errorf("%w: Drive metadata response is empty", driveclient.ErrInvalidTarget)
 	}
 	if driveclient.IsFolder(metadata) {
-		return store.Transfer{}, errors.New("不能把 Drive 文件夹导入 Python 流水线")
+		return store.Transfer{}, fmt.Errorf("%w: 不能把 Drive 文件夹导入 Python 流水线", driveclient.ErrInvalidTarget)
 	}
 	t, err := m.store.CreateTransfer(store.Transfer{
 		Kind:   KindPythonImport,
@@ -612,7 +628,7 @@ func (m *Manager) runPythonImport(ctx context.Context, id string) error {
 		return err
 	}
 	t, _ := m.store.GetTransfer(id)
-	metadata, err := m.drive.Metadata(ctx, t.FileID)
+	metadata, err := m.drive.ValidateFileUnderRoot(ctx, t.FileID)
 	if err != nil {
 		return err
 	}

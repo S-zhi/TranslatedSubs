@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -353,6 +355,177 @@ func TestValidateFolderUnderRoot(t *testing.T) {
 		cfg.DriveFolderID = "root"
 		if _, err := client.ValidateFolderUnderRoot(ctx, "root"); err == nil || !strings.Contains(err.Error(), "root folder") {
 			t.Fatalf("error = %v", err)
+		}
+	})
+}
+
+func TestValidateFileUnderRoot(t *testing.T) {
+	tests := []struct {
+		name         string
+		files        map[string]File
+		target       string
+		wantID       string
+		wantSentinel error
+	}{
+		{
+			name:   "direct child file",
+			target: "file-1",
+			files:  map[string]File{"file-1": {ID: "file-1", MimeType: "video/mp4", Parents: []string{"root"}}},
+			wantID: "file-1",
+		},
+		{
+			name:   "nested child file",
+			target: "file-2",
+			files: map[string]File{
+				"file-2": {ID: "file-2", MimeType: "video/mp4", Parents: []string{"sub"}},
+				"sub":    {ID: "sub", MimeType: folderMIME, Parents: []string{"parent"}},
+				"parent": {ID: "parent", MimeType: folderMIME, Parents: []string{"root"}},
+			},
+			wantID: "file-2",
+		},
+		{
+			name:   "multiple parents with one under root",
+			target: "shared-file",
+			files: map[string]File{
+				"shared-file":    {ID: "shared-file", MimeType: "video/mp4", Parents: []string{"outside-folder", "root"}},
+				"outside-folder": {ID: "outside-folder", MimeType: folderMIME},
+			},
+			wantID: "shared-file",
+		},
+		{
+			name:   "outside root",
+			target: "evil-file",
+			files: map[string]File{
+				"evil-file":  {ID: "evil-file", MimeType: "video/mp4", Parents: []string{"other-root"}},
+				"other-root": {ID: "other-root", MimeType: folderMIME},
+			},
+			wantSentinel: ErrOutsideRoot,
+		},
+		{
+			name:         "no parents",
+			target:       "orphan-file",
+			files:        map[string]File{"orphan-file": {ID: "orphan-file", MimeType: "video/mp4"}},
+			wantSentinel: ErrOutsideRoot,
+		},
+		{
+			name:   "cyclic parents",
+			target: "cycle-file",
+			files: map[string]File{
+				"cycle-file": {ID: "cycle-file", MimeType: "video/mp4", Parents: []string{"loop-a"}},
+				"loop-a":     {ID: "loop-a", MimeType: folderMIME, Parents: []string{"loop-b"}},
+				"loop-b":     {ID: "loop-b", MimeType: folderMIME, Parents: []string{"loop-a"}},
+			},
+			wantSentinel: ErrOutsideRoot,
+		},
+		{
+			name:         "folder target rejected",
+			target:       "folder-1",
+			files:        map[string]File{"folder-1": {ID: "folder-1", MimeType: folderMIME, Parents: []string{"root"}}},
+			wantSentinel: ErrInvalidTarget,
+		},
+		{
+			name:         "trashed file rejected",
+			target:       "trash-file",
+			files:        map[string]File{"trash-file": {ID: "trash-file", MimeType: "video/mp4", Trashed: true, Parents: []string{"root"}}},
+			wantSentinel: ErrInvalidTarget,
+		},
+		{
+			name:   "trashed parent rejected",
+			target: "child-in-trash",
+			files: map[string]File{
+				"child-in-trash": {ID: "child-in-trash", MimeType: "video/mp4", Parents: []string{"trashed-dir"}},
+				"trashed-dir":    {ID: "trashed-dir", MimeType: folderMIME, Trashed: true, Parents: []string{"root"}},
+			},
+			wantSentinel: ErrInvalidTarget,
+		},
+		{
+			name:   "non-folder parent rejected",
+			target: "weird-file",
+			files: map[string]File{
+				"weird-file": {ID: "weird-file", MimeType: "video/mp4", Parents: []string{"not-a-dir"}},
+				"not-a-dir":  {ID: "not-a-dir", MimeType: "text/plain", Parents: []string{"root"}},
+			},
+			wantSentinel: ErrInvalidTarget,
+		},
+		{
+			name:         "empty target rejected",
+			target:       "   ",
+			files:        map[string]File{},
+			wantSentinel: ErrInvalidTarget,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			client, cfg, _, ctx := newTestClient(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				id := filepath.Base(r.URL.Path)
+				file, ok := test.files[id]
+				if !ok {
+					return responseJSON(http.StatusNotFound, map[string]string{"error": "missing"}), nil
+				}
+				return responseJSON(http.StatusOK, file), nil
+			}))
+			cfg.DriveFolderID = "root"
+			got, err := client.ValidateFileUnderRoot(ctx, test.target)
+			if test.wantSentinel != nil {
+				if !errors.Is(err, test.wantSentinel) {
+					t.Fatalf("error = %v, want %v", err, test.wantSentinel)
+				}
+				return
+			}
+			if err != nil || got == nil || got.ID != test.wantID {
+				t.Fatalf("file=%#v err=%v", got, err)
+			}
+		})
+	}
+
+	t.Run("root itself is rejected without metadata call", func(t *testing.T) {
+		client, cfg, _, ctx := newTestClient(t, roundTripFunc(func(*http.Request) (*http.Response, error) {
+			t.Fatal("root validation should not fetch metadata")
+			return nil, nil
+		}))
+		cfg.DriveFolderID = "root"
+		if _, err := client.ValidateFileUnderRoot(ctx, "root"); !errors.Is(err, ErrInvalidTarget) {
+			t.Fatalf("error = %v, want ErrInvalidTarget", err)
+		}
+	})
+
+	t.Run("missing file surfaces 404 APIError", func(t *testing.T) {
+		client, cfg, _, ctx := newTestClient(t, roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return responseJSON(http.StatusNotFound, map[string]string{"error": "not found"}), nil
+		}))
+		cfg.DriveFolderID = "root"
+		_, err := client.ValidateFileUnderRoot(ctx, "missing-id")
+		var apiErr *APIError
+		if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusNotFound {
+			t.Fatalf("error = %v, want 404 APIError", err)
+		}
+	})
+
+	t.Run("deep hierarchy beyond max depth is rejected", func(t *testing.T) {
+		files := map[string]File{
+			"deep-file": {ID: "deep-file", MimeType: "video/mp4", Parents: []string{"dir-0"}},
+		}
+		for i := 0; i < maxRootBFSNodes+2; i++ {
+			parent := "root"
+			if i+1 < maxRootBFSNodes+2 {
+				parent = fmt.Sprintf("dir-%d", i+1)
+			}
+			files[fmt.Sprintf("dir-%d", i)] = File{
+				ID:       fmt.Sprintf("dir-%d", i),
+				MimeType: folderMIME,
+				Parents:  []string{parent},
+			}
+		}
+		client, cfg, _, ctx := newTestClient(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			file, ok := files[filepath.Base(r.URL.Path)]
+			if !ok {
+				return responseJSON(http.StatusNotFound, map[string]string{"error": "missing"}), nil
+			}
+			return responseJSON(http.StatusOK, file), nil
+		}))
+		cfg.DriveFolderID = "root"
+		if _, err := client.ValidateFileUnderRoot(ctx, "deep-file"); !errors.Is(err, ErrOutsideRoot) {
+			t.Fatalf("error = %v, want ErrOutsideRoot", err)
 		}
 	})
 }

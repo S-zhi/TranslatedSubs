@@ -2,6 +2,8 @@ package transfer
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,9 +17,11 @@ import (
 )
 
 type fakeDrive struct {
-	mu         sync.Mutex
-	parentID   string
-	properties map[string]string
+	mu            sync.Mutex
+	parentID      string
+	properties    map[string]string
+	validateFn    func(context.Context, string) (*driveclient.File, error)
+	downloadCalls int
 }
 
 func (f *fakeDrive) StartUploadSessionInFolder(_ context.Context, _ string, _ string, _ int64, parentID string, properties map[string]string) (driveclient.UploadSession, error) {
@@ -35,11 +39,21 @@ func (f *fakeDrive) UploadChunk(_ context.Context, _ string, _ *os.File, _ int64
 	return driveclient.ChunkResult{NextOffset: total, Completed: true, File: &driveclient.File{ID: "drive-file-1"}}, nil
 }
 
+func (f *fakeDrive) ValidateFileUnderRoot(ctx context.Context, fileID string) (*driveclient.File, error) {
+	if f.validateFn != nil {
+		return f.validateFn(ctx, fileID)
+	}
+	return &driveclient.File{ID: fileID, Name: "file.bin", MimeType: "application/octet-stream", Size: 1, Parents: []string{"root"}}, nil
+}
+
 func (f *fakeDrive) Metadata(_ context.Context, _ string) (*driveclient.File, error) {
 	return &driveclient.File{Name: "file.bin", MimeType: "application/octet-stream", Size: 1}, nil
 }
 
 func (f *fakeDrive) DownloadRange(_ context.Context, _ string, _ string) (*driveclient.File, *http.Response, error) {
+	f.mu.Lock()
+	f.downloadCalls++
+	f.mu.Unlock()
 	return nil, nil, os.ErrInvalid
 }
 
@@ -323,5 +337,72 @@ func TestPostPythonUploadRespectsTimeoutAndCancellation(t *testing.T) {
 
 	if err := manager.postPythonUpload(cancelCtx, "transfer-1", staging, "import-file.bin"); err == nil {
 		t.Fatal("expected error when context is cancelled, got nil")
+	}
+}
+
+func TestStartPythonImportValidatesFileUnderRootBeforeQueuing(t *testing.T) {
+	t.Parallel()
+	cfg := config.Default()
+	cfg.DataDir = t.TempDir()
+	state, err := store.Open(filepath.Join(cfg.DataDir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	drive := &fakeDrive{
+		validateFn: func(_ context.Context, fileID string) (*driveclient.File, error) {
+			if fileID == "outside-id" {
+				return nil, fmt.Errorf("%w: outside root", driveclient.ErrOutsideRoot)
+			}
+			return &driveclient.File{ID: fileID, Name: "video.mp4", MimeType: "video/mp4", Size: 10}, nil
+		},
+	}
+	manager := NewManager(&cfg, state, drive)
+
+	if _, err := manager.StartPythonImport("outside-id"); !errors.Is(err, driveclient.ErrOutsideRoot) {
+		t.Fatalf("expected ErrOutsideRoot, got %v", err)
+	}
+	if transfers := state.ListTransfers(); len(transfers) != 0 {
+		t.Fatalf("expected no transfer created on rejected import, got %d", len(transfers))
+	}
+	drive.mu.Lock()
+	downloads := drive.downloadCalls
+	drive.mu.Unlock()
+	if downloads != 0 {
+		t.Fatalf("expected 0 download calls, got %d", downloads)
+	}
+}
+
+func TestRunPythonImportRevalidatesRootBeforeDownloading(t *testing.T) {
+	t.Parallel()
+	cfg := config.Default()
+	cfg.DataDir = t.TempDir()
+	state, err := store.Open(filepath.Join(cfg.DataDir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	drive := &fakeDrive{
+		validateFn: func(_ context.Context, _ string) (*driveclient.File, error) {
+			return nil, fmt.Errorf("%w: moved outside root", driveclient.ErrOutsideRoot)
+		},
+	}
+	manager := NewManager(&cfg, state, drive)
+	tr, err := state.CreateTransfer(store.Transfer{
+		Kind:   KindPythonImport,
+		State:  StatePending,
+		FileID: "stale-id",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = manager.runPythonImport(context.Background(), tr.ID)
+	if !errors.Is(err, driveclient.ErrOutsideRoot) {
+		t.Fatalf("expected ErrOutsideRoot, got %v", err)
+	}
+	drive.mu.Lock()
+	downloads := drive.downloadCalls
+	drive.mu.Unlock()
+	if downloads != 0 {
+		t.Fatalf("expected 0 download calls when worker validation fails, got %d", downloads)
 	}
 }
