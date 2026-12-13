@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import vm from "node:vm";
 
 const windowListeners = new Map();
 const historyStack = ["/editor"];
@@ -228,6 +230,10 @@ function dispatchBeforeUnload() {
   return { event, prevented, results };
 }
 
+function dispatchWindowEvent(name, event = {}) {
+  return (windowListeners.get(name) || []).map((fn) => fn(event));
+}
+
 test("formatDocumentTitle adds unsaved bullet only when editorDirty is true", () => {
   assert.equal(formatDocumentTitle("editor", false), "字幕编辑 · TranslatedSubs");
   assert.equal(formatDocumentTitle("editor", true), "• 字幕编辑 · TranslatedSubs");
@@ -274,9 +280,21 @@ test("editor dirty guard blocks beforeunload, preserves title across view/popsta
       versions: [],
     };
   });
-  t.mock.method(Api, "saveSubtitles", async (taskId, payload) => {
+  t.mock.method(Api, "saveSubtitlesBatch", async (taskId, payload) => {
     if (failSave) throw new Error("保存接口失败");
-    return { ok: true, taskId, locale: payload.locale, path: `${payload.locale}.srt`, count: payload.entries.length };
+    const items = payload.documents.map((doc) => ({
+      ok: true,
+      taskId,
+      locale: doc.locale,
+      path: payload.version ? `${doc.locale}.${payload.version}.srt` : `${doc.locale}.srt`,
+      count: doc.entries.length,
+    }));
+    return {
+      ok: true,
+      taskId,
+      items,
+      count: items.reduce((sum, item) => sum + item.count, 0),
+    };
   });
   t.mock.method(Api, "deleteTask", async () => ({ ok: true }));
 
@@ -399,5 +417,213 @@ test("editor dirty guard blocks beforeunload, preserves title across view/popsta
     store.setEditorDirty(false);
     store.state.view = "tasks";
     store.state.tasks = [];
+  }
+});
+
+test("main.js binds store lifecycle cleanup to pagehide instead of beforeunload", async () => {
+  const source = await readFile(new URL("../js/main.js", import.meta.url), "utf8");
+  const names = [...source.matchAll(/import \{([^}]+)\} from [^;]+;/g)]
+    .flatMap((match) => match[1].split(",").map((name) => name.trim()));
+  const executable = source.replace(/import \{[^}]+\} from [^;]+;/g, "");
+
+  const registeredEvents = [];
+  const calls = [];
+  const fakeWin = {
+    addEventListener(type, fn) {
+      registeredEvents.push({ type, fn });
+    },
+    removeEventListener() {},
+  };
+  const fakeDoc = {
+    body: { dataset: {} },
+    addEventListener() {},
+    querySelector() { return null; },
+  };
+
+  const context = Object.fromEntries(names.map((name) => [name, (...args) => calls.push({ name, args })]));
+  context.isDesktop = () => false;
+  context.Api = { base: "http://localhost:8000" };
+  context.window = fakeWin;
+  context.document = fakeDoc;
+  context.CSS = { escape: (value) => value };
+  context.requestAnimationFrame = (fn) => fn();
+  context.setTimeout = () => 0;
+
+  vm.runInNewContext(executable, context);
+
+  assert.equal(
+    registeredEvents.some((entry) => entry.type === "beforeunload"),
+    false,
+    "main.js must not register beforeunload cleanup listeners that break cancelled unloads",
+  );
+  const lifecycleCall = calls.find((entry) => entry.name === "bindStoreLifecycle");
+  assert.ok(lifecycleCall, "main.js must bind store lifecycle cleanup");
+  assert.equal(lifecycleCall.args[0], fakeWin);
+});
+
+test("cancelled beforeunload preserves active task progress subscriptions while pagehide stops them", async (t) => {
+  const eventSources = [];
+  class FakeEventSource {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 1;
+      this.closeCalls = 0;
+      this.listeners = new Map();
+      this.onmessage = null;
+      this.onerror = null;
+      eventSources.push(this);
+    }
+    addEventListener(type, fn) {
+      this.listeners.set(type, fn);
+    }
+    removeEventListener(type) {
+      this.listeners.delete(type);
+    }
+    close() {
+      this.closeCalls += 1;
+      this.readyState = 2;
+    }
+    emit(event, data) {
+      const payload = { data: JSON.stringify(data) };
+      if (event === "message") {
+        this.onmessage?.(payload);
+      } else {
+        this.listeners.get(event)?.(payload);
+      }
+    }
+  }
+
+  const prevEventSource = globalThis.EventSource;
+  globalThis.EventSource = FakeEventSource;
+
+  let listTasksCalls = 0;
+  let serverTasks = [
+    { id: "t1", title: "Video One", status: "SUCCESS", targetLang: "zh-CN", burn: "hard", needSubtitle: true },
+    { id: "t_run_1", title: "Running Task 1", status: "DOWNLOADING", progress: 20, targetLang: "zh-CN", burn: "hard", needSubtitle: true },
+  ];
+
+  t.mock.method(Api, "listTasks", async () => {
+    listTasksCalls += 1;
+    return serverTasks.map((task) => ({ ...task }));
+  });
+  t.mock.method(Api, "createTask", async (payload) => ({
+    id: payload.id,
+    title: payload.title,
+    status: "PENDING",
+    progress: 0,
+    targetLang: "zh-CN",
+    burn: "hard",
+    needSubtitle: true,
+  }));
+  t.mock.method(Api, "getSubtitles", async (taskId) => ({
+    taskId,
+    title: "Video One",
+    burn: "hard",
+    hasOriginal: true,
+    hasTranslated: true,
+    original: [{ id: "o1", index: 1, start: 0, end: 2, text: "Hello" }],
+    translated: [{ id: "tr1", index: 1, start: 0, end: 2, text: "你好" }],
+    currentVersion: null,
+    versions: [],
+  }));
+  t.mock.method(Api, "deleteTask", async () => ({ ok: true }));
+
+  let unbindLifecycle = () => {};
+  try {
+    // 幂等绑定：重复调用 bindStoreLifecycle 不会重复注册 pagehide / pageshow
+    unbindLifecycle = store.bindStoreLifecycle(window);
+    unbindLifecycle = store.bindStoreLifecycle(window);
+    assert.equal((windowListeners.get("pagehide") || []).length, 1);
+    assert.equal((windowListeners.get("pageshow") || []).length, 1);
+
+    store.setView("editor");
+    initEditor();
+    await store.loadTasks();
+    await flush();
+
+    // 确认活跃任务 t_run_1 已建立 SSE 进度订阅
+    const esRun1 = eventSources.find((es) => es.url.includes("/api/tasks/t_run_1/stream"));
+    assert.ok(esRun1);
+    assert.equal(esRun1.readyState, 1);
+    assert.equal(esRun1.closeCalls, 0);
+
+    // 编辑字幕使页面进入 dirty 状态
+    const firstRow = nodes["#editorSubs"].children[0];
+    const translatedArea = firstRow.querySelector('[data-locale="translated"]');
+    translatedArea.value = "未保存的字幕编辑";
+    await translatedArea.dispatch("input");
+    assert.equal(store.state.editorDirty, true);
+
+    // 尝试刷新/关闭标签页，用户在确认框中选择「留在此页」（仅触发 beforeunload，不触发 pagehide）
+    const unload = dispatchBeforeUnload();
+    assert.equal(unload.prevented, true);
+    assert.equal(unload.event.returnValue, "");
+
+    // 活跃任务的进度订阅必须保持开启，不能被 stopAll 关闭
+    assert.equal(esRun1.readyState, 1);
+    assert.equal(esRun1.closeCalls, 0);
+
+    // 留在页面后，活跃任务继续接收进度更新和完成事件
+    esRun1.emit("message", { id: "t_run_1", status: "TRANSCRIBING", progress: 65 });
+    let tracked = store.state.tasks.find((task) => task.id === "t_run_1");
+    assert.equal(tracked.status, "TRANSCRIBING");
+    assert.equal(tracked.progress, 65);
+
+    esRun1.emit("end", { id: "t_run_1", status: "SUCCESS", progress: 100 });
+    tracked = store.state.tasks.find((task) => task.id === "t_run_1");
+    assert.equal(tracked.status, "SUCCESS");
+    assert.equal(tracked.progress, 100);
+    assert.equal(esRun1.readyState, 2);
+
+    // 再启动一个活跃任务，验证实际离页（pagehide）会正确关闭所有订阅且不再接收更新
+    await store.createTask({ id: "t_run_2", title: "Running Task 2" });
+    const esRun2 = eventSources.find((es) => es.url.includes("/api/tasks/t_run_2/stream"));
+    assert.ok(esRun2);
+    assert.equal(esRun2.readyState, 1);
+    assert.equal(esRun2.closeCalls, 0);
+
+    dispatchWindowEvent("pagehide", { persisted: false });
+    assert.equal(esRun2.readyState, 2);
+    assert.equal(esRun2.closeCalls, 1);
+
+    // 关闭后即使连接残留消息或触发 onerror 也不会再更新状态或重连
+    const countBeforeError = eventSources.length;
+    esRun2.emit("message", { id: "t_run_2", status: "DOWNLOADING", progress: 50 });
+    esRun2.onerror?.();
+    const tracked2 = store.state.tasks.find((task) => task.id === "t_run_2");
+    assert.equal(tracked2.status, "PENDING");
+    assert.equal(eventSources.length, countBeforeError);
+
+    // bfcache 场景：非 persisted 的 pageshow 不重复加载；persisted 的 pageshow 重新加载并恢复活跃订阅
+    const loadsBeforeShow = listTasksCalls;
+    dispatchWindowEvent("pageshow", { persisted: false });
+    await flush();
+    assert.equal(listTasksCalls, loadsBeforeShow);
+
+    serverTasks = [
+      { id: "t1", title: "Video One", status: "SUCCESS", targetLang: "zh-CN", burn: "hard", needSubtitle: true },
+      { id: "t_run_2", title: "Running Task 2", status: "DOWNLOADING", progress: 40, targetLang: "zh-CN", burn: "hard", needSubtitle: true },
+    ];
+    dispatchWindowEvent("pageshow", { persisted: true });
+    await flush();
+    assert.equal(listTasksCalls, loadsBeforeShow + 1);
+    const esRun2Resumed = [...eventSources].reverse().find((es) => es.url.includes("/api/tasks/t_run_2/stream"));
+    assert.ok(esRun2Resumed && esRun2Resumed !== esRun2);
+    assert.equal(esRun2Resumed.readyState, 1);
+
+    // 再次 pagehide 关闭恢复后的订阅
+    dispatchWindowEvent("pagehide", { persisted: false });
+    assert.equal(esRun2Resumed.readyState, 2);
+  } finally {
+    unbindLifecycle();
+    store.stopAll();
+    if (store.state.tasks.some((task) => task.id === "t1")) {
+      await store.deleteTask("t1");
+    }
+    store.setEditorDirty(false);
+    store.state.view = "tasks";
+    store.state.tasks = [];
+    if (prevEventSource === undefined) delete globalThis.EventSource;
+    else globalThis.EventSource = prevEventSource;
   }
 });

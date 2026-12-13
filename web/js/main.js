@@ -21,7 +21,7 @@ import { initAdvancedSettings } from "./ui-advanced-settings.js";
 import { initModelSettings } from "./ui-model-settings.js";
 import { initPluginSettings } from "./ui-plugin-settings.js";
 import { initRouter } from "./router.js";
-import { loadTasks, stopAll, setView, setFilter } from "./store.js";
+import { loadTasks, bindStoreLifecycle, setView, setFilter } from "./store.js";
 import { initDeveloperEntry } from "./developer-entry.js";
 import { initSupportedSitesView } from "./supported-sites.js";
 import { initApiConnection } from "./ui-api-connection.js";
@@ -74,7 +74,8 @@ desktop?.start();
 
 loadTasks();
 
-window.addEventListener("beforeunload", stopAll);
+// 仅在实际离页（pagehide）时关闭进度订阅，避免 beforeunload 被编辑保护取消时中断活跃任务更新。
+bindStoreLifecycle(window);
 
 // 浏览器通知点击事件：切回任务视图，确保目标行在筛选范围内并滚到可视区。
 window.addEventListener("subtrans:focus-task", (e) => {

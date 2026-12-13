@@ -173,6 +173,35 @@ export function stopAll() {
   subs.clear();
 }
 
+let unbindLifecycle = null;
+
+/* 绑定页面生命周期：仅在实际离页（pagehide）时关闭进度订阅，
+ * 避免 beforeunload 被编辑保护取消时中断活跃任务 SSE；bfcache 恢复时重新同步任务与订阅。 */
+export function bindStoreLifecycle(windowLike = typeof window !== "undefined" ? window : null) {
+  unbindLifecycle?.();
+  unbindLifecycle = null;
+  if (!windowLike || typeof windowLike.addEventListener !== "function") {
+    return () => {};
+  }
+  const onPageHide = () => {
+    stopAll();
+  };
+  const onPageShow = (event) => {
+    if (event?.persisted) {
+      void loadTasks();
+    }
+  };
+  windowLike.addEventListener("pagehide", onPageHide);
+  windowLike.addEventListener("pageshow", onPageShow);
+  const unbind = () => {
+    windowLike.removeEventListener?.("pagehide", onPageHide);
+    windowLike.removeEventListener?.("pageshow", onPageShow);
+    if (unbindLifecycle === unbind) unbindLifecycle = null;
+  };
+  unbindLifecycle = unbind;
+  return unbind;
+}
+
 /* 通知模块：仅暴露给设置面板使用，避免视图层直接动 Notification。 */
 export function notificationsApi() {
   return notifications;

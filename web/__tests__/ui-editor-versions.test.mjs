@@ -154,7 +154,7 @@ function setupEditorDom() {
 }
 
 const nodes = setupEditorDom();
-const { state } = await import("../js/store.js");
+const { state, setEditorDirty } = await import("../js/store.js");
 const { Api } = await import("../js/api.js");
 const { initEditor } = await import("../js/ui-editor.js");
 
@@ -303,7 +303,7 @@ test("editor renders version dropdown, switches versions with dirty guard, resto
     assert.equal(select.value, "");
     assert.match(nodes["#editorSub"].textContent, /原文与译文对照编辑/);
     assert.match(nodes["#toast"].querySelector("span").textContent, /已将历史版本 v1 恢复并覆盖保存为主字幕/);
-    assert.equal(globalThis.document.title, "字幕编辑");
+    assert.equal(state.editorDirty, false);
 
     // 6. 另存新版本 v3：无需刷新即合并进下拉框并保持排序
     nodes["#editorVersion"].value = "v3";
@@ -324,14 +324,15 @@ test("editor renders version dropdown, switches versions with dirty guard, resto
     const mainTrans = mainRow.querySelector('[data-locale="translated"]');
     mainTrans.value = "失败前编辑";
     await mainTrans.dispatch("input");
-    assert.equal(globalThis.document.title, "• 字幕编辑");
+    assert.equal(state.editorDirty, true);
     failNextSave = true;
     await nodes["#editorSave"].dispatch("click");
     assert.equal(saveCalls.length, 3);
-    assert.equal(globalThis.document.title, "• 字幕编辑");
+    assert.equal(state.editorDirty, true);
     assert.match(nodes["#toast"].querySelector("span").textContent, /状态冲突/);
   } finally {
     globalThis.confirm = prevConfirm;
+    setEditorDirty(false);
     state.view = "tasks";
     state.tasks = [];
   }
