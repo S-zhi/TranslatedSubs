@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import threading
 import time
 
 from src.service import drive_sync
-from src.service.drive_sync import DriveSyncManager, _BatchRepository
+from src.service.drive_sync import DriveBatch, DriveSyncError, DriveSyncManager, SyncEntry, _BatchRepository
 from src.store import TaskStore
 
 
@@ -151,6 +152,190 @@ def test_upload_processes_entries_serially_and_clears_pending(tmp_path, monkeypa
     assert [name for kind, name in fake.calls if kind == "create-upload"] == ["a.txt", "b.txt"]
     assert fake.calls.index(("create-upload", "a.txt")) < fake.calls.index(("create-upload", "b.txt"))
     manager.executor.shutdown(wait=True)
+
+
+def test_retry_recovers_cancelled_inflight_transferring_upload_and_preserves_success(tmp_path, monkeypatch):
+    store = TaskStore(tmp_path / "tasks.db")
+    record = store.create(
+        url="https://example.com/video",
+        source_lang="auto",
+        target_lang="zh-CN",
+        mode="mono",
+        burn="hard",
+        model="small",
+        engine="deepseek",
+        title="cancel retry upload",
+    )
+    store.update(record.id, status="SUCCESS", progress=100)
+    task_path = tmp_path / record.id
+    task_path.mkdir()
+    (task_path / "a.txt").write_bytes(b"a")
+    (task_path / "b.txt").write_bytes(b"bb")
+    (task_path / "c.txt").write_bytes(b"ccc")
+    monkeypatch.setattr(drive_sync, "task_dir", lambda _task_id: task_path)
+    monkeypatch.setattr(drive_sync, "UPLOAD_CHUNK_BYTES", 1)
+
+    b_chunk_started = threading.Event()
+    b_chunk_release = threading.Event()
+
+    class _CancelInFlightSidecar(_FakeSidecar):
+        def __init__(self):
+            super().__init__()
+            self.calls = []
+
+        def upload_chunk(self, upload_id, chunk, offset):
+            if upload_id == "upload-b.txt" and offset == 0:
+                b_chunk_started.set()
+                assert b_chunk_release.wait(timeout=3)
+            return super().upload_chunk(upload_id, chunk, offset)
+
+    fake = _CancelInFlightSidecar()
+    monkeypatch.setattr(drive_sync, "DriveSidecarClient", lambda: fake)
+
+    manager = DriveSyncManager(repository=_BatchRepository(tmp_path / "batches.json"))
+    try:
+        batch = manager.start_upload(
+            record.id,
+            [
+                {"name": "a.txt", "size": 1, "kind": "other", "mime": "text/plain"},
+                {"name": "b.txt", "size": 2, "kind": "other", "mime": "text/plain"},
+                {"name": "c.txt", "size": 3, "kind": "other", "mime": "text/plain"},
+            ],
+            store,
+        )
+        assert b_chunk_started.wait(timeout=3)
+        cancelled = manager.cancel(batch.id)
+        assert cancelled.state == "CANCELLED"
+        b_chunk_release.set()
+
+        deadline = time.time() + 3
+        while batch.id in manager._futures and time.time() < deadline:
+            time.sleep(0.01)
+        assert batch.id not in manager._futures
+
+        paused = manager.get(batch.id)
+        assert paused is not None
+        assert paused.state == "CANCELLED"
+        assert paused.entries[0].state == "SUCCESS"
+        assert paused.entries[1].state == "TRANSFERRING"
+        assert paused.entries[1].completed_bytes == 0
+        assert paused.entries[1].upload_id == "upload-b.txt"
+        assert paused.entries[2].state == "PENDING"
+
+        retried = manager.retry(batch.id, store)
+        assert retried.state == "PENDING"
+        assert retried.error == ""
+        assert retried.entries[0].state == "SUCCESS"
+        assert retried.entries[1].state == "PENDING"
+        assert retried.entries[1].upload_id == "upload-b.txt"
+        assert retried.entries[2].state == "PENDING"
+
+        result = _wait_for_terminal(manager, batch.id)
+        assert result.state == "SUCCESS"
+        assert result.completed_bytes == 6
+        assert [entry.state for entry in result.entries] == ["SUCCESS", "SUCCESS", "SUCCESS"]
+        assert [name for kind, name in fake.calls if kind == "create-upload"] == ["a.txt", "b.txt", "c.txt"]
+        assert [name for kind, name in fake.calls if kind == "chunk" and name == "upload-b.txt"] == [
+            "upload-b.txt",
+            "upload-b.txt",
+        ]
+    finally:
+        b_chunk_release.set()
+        manager.executor.shutdown(wait=True)
+
+
+def test_retry_resets_transferring_and_failed_entries_and_surfaces_retry_failure(tmp_path, monkeypatch):
+    store = TaskStore(tmp_path / "tasks.db")
+    record = store.create(
+        url="https://example.com/video",
+        source_lang="auto",
+        target_lang="zh-CN",
+        mode="mono",
+        burn="hard",
+        model="small",
+        engine="deepseek",
+        title="retry transferring failed",
+    )
+    store.update(record.id, status="SUCCESS", progress=100)
+    task_path = tmp_path / record.id
+    task_path.mkdir()
+    (task_path / "a.txt").write_bytes(b"a")
+    (task_path / "b.txt").write_bytes(b"bb")
+    (task_path / "c.txt").write_bytes(b"ccc")
+    monkeypatch.setattr(drive_sync, "task_dir", lambda _task_id: task_path)
+
+    class _FailOnBSidecar(_FakeSidecar):
+        def __init__(self):
+            super().__init__()
+            self.calls = []
+
+        def upload_offset(self, upload_id):
+            if upload_id == "upload-b.txt":
+                raise DriveSyncError("上传会话已失效")
+            return super().upload_offset(upload_id)
+
+    fake = _FailOnBSidecar()
+    monkeypatch.setattr(drive_sync, "DriveSidecarClient", lambda: fake)
+
+    repo = _BatchRepository(tmp_path / "batches.json")
+    repo.put(
+        DriveBatch(
+            id="drive_batch_cancelled",
+            task_id=record.id,
+            direction="UPLOAD",
+            state="CANCELLED",
+            error="用户取消",
+            entries=[
+                SyncEntry(
+                    name="a.txt",
+                    size=1,
+                    state="SUCCESS",
+                    completed_bytes=1,
+                    remote_id="drive-a",
+                    sidecar_batch_id="sidecar-batch-1",
+                    sidecar_entry_id="sidecar-entry-a.txt",
+                    upload_id="upload-a.txt",
+                ),
+                SyncEntry(
+                    name="b.txt",
+                    size=2,
+                    state="TRANSFERRING",
+                    completed_bytes=1,
+                    sidecar_batch_id="sidecar-batch-1",
+                    sidecar_entry_id="sidecar-entry-b.txt",
+                    upload_id="upload-b.txt",
+                ),
+                SyncEntry(
+                    name="c.txt",
+                    size=3,
+                    state="FAILED",
+                    error="网络抖动",
+                    sidecar_batch_id="sidecar-batch-1",
+                    sidecar_entry_id="sidecar-entry-c.txt",
+                ),
+            ],
+        )
+    )
+
+    manager = DriveSyncManager(repository=repo)
+    try:
+        retried = manager.retry("drive_batch_cancelled", store)
+        assert retried.state == "PENDING"
+        assert retried.entries[0].state == "SUCCESS"
+        assert retried.entries[1].state == "PENDING"
+        assert retried.entries[2].state == "PENDING"
+        assert retried.entries[2].error == ""
+
+        result = _wait_for_terminal(manager, "drive_batch_cancelled")
+        assert result.state == "FAILED"
+        assert result.entries[0].state == "SUCCESS"
+        assert result.entries[0].remote_id == "drive-a"
+        assert result.entries[1].state == "FAILED"
+        assert "上传会话已失效" in result.entries[1].error
+        assert result.entries[2].state == "SUCCESS"
+        assert [name for kind, name in fake.calls if kind == "create-upload"] == ["c.txt"]
+    finally:
+        manager.executor.shutdown(wait=True)
 
 
 def test_download_resumes_part_file_and_clears_each_entry(tmp_path, monkeypatch):

@@ -502,7 +502,7 @@ class DriveSyncManager:
             if not batch:
                 raise DriveSyncError("同步批次不存在")
             for entry in batch.entries:
-                if entry.state == "FAILED":
+                if entry.state != "SUCCESS":
                     entry.state = "PENDING"
                     entry.error = ""
             batch.state = "PENDING"
@@ -685,7 +685,7 @@ class DriveSyncManager:
             )
             entry = self._entry(batch_id, entry.name) or entry
         offset = client.upload_offset(entry.upload_id)
-        self._set_entry(batch_id, entry.name, completed_bytes=offset)
+        self._set_entry(batch_id, entry.name, state="TRANSFERRING", completed_bytes=offset)
         transfer_id = entry.transfer_id
         with path.open("rb") as source:
             source.seek(offset)
@@ -709,7 +709,13 @@ class DriveSyncManager:
                         continue
                     raise
                 transfer_id = new_transfer_id or transfer_id
-                self._set_entry(batch_id, entry.name, completed_bytes=offset, transfer_id=transfer_id)
+                self._set_entry(
+                    batch_id,
+                    entry.name,
+                    state="TRANSFERRING",
+                    completed_bytes=offset,
+                    transfer_id=transfer_id,
+                )
         if offset < entry.size:
             raise DriveSyncError(f"上传偏移未到文件末尾: {entry.name}")
         if not transfer_id:
