@@ -401,7 +401,57 @@
                 </div>
               </header>
 
+              <div class="editor__searchbar" id="editorSearchBar" hidden>
+                <div class="editor__searchgroup">
+                  <i class="ph ph-magnifying-glass editor__searchicon" aria-hidden="true"></i>
+                  <input class="editor__searchinput" id="editorSearchInput" type="search" placeholder="搜索原文或译文…" aria-label="搜索字幕内容" />
+                  <select class="editor__searchlocale" id="editorSearchLocale" aria-label="搜索范围">
+                    <option value="both">双语</option>
+                    <option value="original">原文</option>
+                    <option value="translated">译文</option>
+                  </select>
+                  <button class="iconbtn editor__casebtn" id="editorSearchCase" type="button" title="区分大小写" aria-label="区分大小写" aria-pressed="false">Aa</button>
+                  <span class="editor__searchcount num" id="editorSearchCount" aria-live="polite">0/0</span>
+                  <button class="iconbtn" id="editorSearchPrev" type="button" title="上一个匹配" aria-label="上一个匹配"><i class="ph ph-caret-up"></i></button>
+                  <button class="iconbtn" id="editorSearchNext" type="button" title="下一个匹配" aria-label="下一个匹配"><i class="ph ph-caret-down"></i></button>
+                </div>
+                <div class="editor__replacegroup">
+                  <input class="editor__searchinput" id="editorSearchReplace" type="text" placeholder="替换为…" aria-label="替换为" />
+                  <button class="btn btn--ghost btn--sm" id="editorReplaceOne" type="button">替换</button>
+                  <button class="btn btn--ghost btn--sm" id="editorReplaceAll" type="button">全部替换</button>
+                </div>
+              </div>
+
               <div class="editor__body">
+                <aside class="editor__player" id="editorPlayer" hidden aria-label="音画联动校对播放器">
+                  <div class="editor-player__head">
+                    <span class="editor-player__title"><i class="ph ph-film-strip" aria-hidden="true"></i><span>音画联动校对</span></span>
+                    <select class="editor-player__track" id="editorPlayerTrack" aria-label="切换试听视频轨">
+                      <option value="video">带字幕视频</option>
+                      <option value="source">源视频</option>
+                    </select>
+                  </div>
+                  <div class="editor-player__stage" id="editorPlayerStage"></div>
+                  <div class="editor-player__caption" id="editorPlayerCaption" aria-live="polite">点击字幕行号或播放按钮定位试听</div>
+                  <div class="editor-player__controls">
+                    <button class="btn btn--ghost btn--sm" id="editorPlayToggle" type="button" title="播放 / 暂停（Space）">
+                      <i class="ph ph-play" aria-hidden="true"></i><span>播放</span>
+                    </button>
+                    <button class="iconbtn" id="editorPrevLine" type="button" title="上一条字幕（[）" aria-label="上一条字幕">
+                      <i class="ph ph-skip-back" aria-hidden="true"></i>
+                    </button>
+                    <button class="iconbtn" id="editorNextLine" type="button" title="下一条字幕（]）" aria-label="下一条字幕">
+                      <i class="ph ph-skip-forward" aria-hidden="true"></i>
+                    </button>
+                    <button class="btn btn--ghost btn--sm editor-player__toggle is-active" id="editorFollowToggle" type="button" aria-pressed="true" title="播放时自动高亮并跟随字幕行（Esc 取消）">
+                      <i class="ph ph-crosshair" aria-hidden="true"></i><span>跟随</span>
+                    </button>
+                    <button class="btn btn--ghost btn--sm editor-player__toggle" id="editorLoopLine" type="button" aria-pressed="false" title="单句循环当前字幕区间">
+                      <i class="ph ph-repeat" aria-hidden="true"></i><span>单句循环</span>
+                    </button>
+                  </div>
+                  <p class="editor-player__shortcuts">快捷键：<code>Space</code> 播放/暂停 · <code>[</code> / <code>]</code> 上/下一条 · <code>Esc</code> 退出跟随/循环</p>
+                </aside>
                 <div class="editor__subs" id="editorSubs"></div>
               </div>
             </section>

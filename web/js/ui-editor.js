@@ -1,4 +1,4 @@
-/* 字幕编辑：左侧任务选择 + 原文/译文双轨对照编辑。
+/* 字幕编辑：左侧任务选择 + 音画联动试听 + 查找替换 + 虚拟列表双轨对照编辑。
  * 数据走 Api.getSubtitles / saveSubtitlesBatch / reburnSubtitles。
  */
 
@@ -7,15 +7,23 @@ import { $, el, escapeHtml } from "./utils.js";
 import { state, subscribe, setEditorDirty } from "./store.js";
 import { Api } from "./api.js";
 import { toast } from "./toast.js";
+import { createEditorPlayerController } from "./ui-editor-player.js";
+import { createEditorSearchController } from "./ui-editor-search.js";
+import { createVirtualSubList } from "./ui-editor-virtual.js";
 
 let listEl, hintEl, titleEl, subEl, actionsEl, versionSelect, versionInput, burnModeSelect;
 let subsEl;
 let addBtn, saveBtn, reburnBtn;
 let railEl, railToggle;
 
+let playerCtrl = null;
+let searchCtrl = null;
+let virtualList = null;
+
 const EDITOR_RAIL_COLLAPSED_KEY = "subtrans_editor_rail_collapsed_v1";
 
 let currentTaskId = null;
+let loadedPlayerTaskId = null;
 let currentDoc = null;        // { taskId, title, burn, hasOriginal, hasTranslated, original, translated, currentVersion, versions }
 let currentVersion = null;
 let selectedBurnMode = null;
@@ -38,6 +46,11 @@ export function handleEditorBeforeUnload(event) {
   return true;
 }
 
+let activePlayIndex = -1;
+let activeLoopIndex = -1;
+let searchMatchSet = new Set();
+let currentSearchIndex = -1;
+
 export function initEditor() {
   initSeq += 1;
   loadSeq += 1;
@@ -50,6 +63,8 @@ export function initEditor() {
   readinessPromise = null;
   savingTaskIds.clear();
   reburningTaskIds.clear();
+  virtualList?.destroy?.();
+  playerCtrl?.destroy?.();
 
   listEl = $("#editorList");
   hintEl = $("#editorHint");
@@ -67,6 +82,102 @@ export function initEditor() {
   reburnBtn = $("#editorReburn");
   clearDirty();
   syncActionControls();
+
+  activePlayIndex = -1;
+  activeLoopIndex = -1;
+  searchMatchSet = new Set();
+  currentSearchIndex = -1;
+  loadedPlayerTaskId = null;
+
+  virtualList = createVirtualSubList({
+    container: subsEl,
+    buildRow: (index) => buildRow(index, { forceHours: hasHourRange() }),
+    syncRowIndex,
+    onMountRow: (row) => {
+      row.querySelectorAll?.(".subrow__text")?.forEach((textArea) => resizeTextarea(textArea));
+    },
+    beforeUnmount: commitRowInputs,
+  });
+
+  playerCtrl = createEditorPlayerController({
+    panelEl: $("#editorPlayer"),
+    stageEl: $("#editorPlayerStage"),
+    captionEl: $("#editorPlayerCaption"),
+    playBtn: $("#editorPlayToggle"),
+    prevBtn: $("#editorPrevLine"),
+    nextBtn: $("#editorNextLine"),
+    followBtn: $("#editorFollowToggle"),
+    loopBtn: $("#editorLoopLine"),
+    trackSelect: $("#editorPlayerTrack"),
+    isActiveView: () => state.view === "editor",
+    getEntries: combinedEntries,
+    onActiveChange: (nextIndex, { follow } = {}) => {
+      const prev = activePlayIndex;
+      activePlayIndex = nextIndex;
+      if (prev >= 0 && prev !== nextIndex) {
+        const prevRow = virtualList?.getMountedRow(prev);
+        if (prevRow) applyRowHighlights(prevRow, prev);
+      }
+      if (nextIndex >= 0) {
+        if (follow) {
+          virtualList?.scrollToIndex(nextIndex, { block: "nearest" });
+        }
+        const nextRow = virtualList?.getMountedRow(nextIndex);
+        if (nextRow) applyRowHighlights(nextRow, nextIndex);
+      }
+    },
+    onLoopChange: (nextLoopIndex) => {
+      const prevLoop = activeLoopIndex;
+      activeLoopIndex = nextLoopIndex;
+      if (prevLoop >= 0 && prevLoop !== nextLoopIndex) {
+        const prevRow = virtualList?.getMountedRow(prevLoop);
+        if (prevRow) applyRowHighlights(prevRow, prevLoop);
+      }
+      if (nextLoopIndex >= 0) {
+        const nextRow = virtualList?.getMountedRow(nextLoopIndex);
+        if (nextRow) applyRowHighlights(nextRow, nextLoopIndex);
+      }
+    },
+  });
+
+  searchCtrl = createEditorSearchController({
+    barEl: $("#editorSearchBar"),
+    searchInput: $("#editorSearchInput"),
+    replaceInput: $("#editorSearchReplace"),
+    localeSelect: $("#editorSearchLocale"),
+    caseBtn: $("#editorSearchCase"),
+    countEl: $("#editorSearchCount"),
+    prevBtn: $("#editorSearchPrev"),
+    nextBtn: $("#editorSearchNext"),
+    replaceOneBtn: $("#editorReplaceOne"),
+    replaceAllBtn: $("#editorReplaceAll"),
+    getDoc: () => currentDoc,
+    onNavigate: (index) => {
+      virtualList?.scrollToIndex(index, { block: "center" });
+      const row = virtualList?.getMountedRow(index);
+      if (row) applyRowHighlights(row, index);
+    },
+    onMatchesChange: (matches, activeIndex) => {
+      searchMatchSet = new Set(matches);
+      currentSearchIndex = activeIndex;
+      refreshMountedHighlights();
+    },
+    onReplace: ({ changedIndices = [], isAll = false } = {}) => {
+      markDirty();
+      if (isAll) {
+        for (const [idx] of virtualList?.getMountedRows() || []) {
+          if (changedIndices.includes(idx)) {
+            virtualList.refreshRow(idx);
+          }
+        }
+      } else {
+        for (const idx of changedIndices) {
+          virtualList?.refreshRow(idx);
+        }
+      }
+      playerCtrl?.syncEntries();
+    },
+  });
   addBtn.addEventListener("click", () => onAdd());
   saveBtn.addEventListener("click", () => onSave());
   reburnBtn.addEventListener("click", () => onReburn());
@@ -111,10 +222,18 @@ function toggleRail() {
 function resetEditorSelection() {
   loadSeq += 1;
   currentTaskId = null;
+  loadedPlayerTaskId = null;
   currentDoc = null;
   currentVersion = null;
   selectedBurnMode = null;
+  activePlayIndex = -1;
+  activeLoopIndex = -1;
+  searchMatchSet = new Set();
+  currentSearchIndex = -1;
   renderVersionOptions([], null);
+  searchCtrl?.reset?.();
+  searchCtrl?.setVisible(false);
+  playerCtrl?.reset?.();
   clearDirty();
   syncActionControls();
 }
@@ -158,6 +277,9 @@ function renderList() {
       <div class="state__desc">先在「任务」里跑一次完整流水线，生成 original.srt / translated.srt 后再回来。</div>`;
     listEl.append(e);
     actionsEl.hidden = true;
+    searchCtrl?.setVisible(false);
+    loadedPlayerTaskId = null;
+    playerCtrl?.reset();
     renderSubsEmpty("未选择任务");
     return;
   }
@@ -196,8 +318,13 @@ function selectTask(id) {
   if (dirty && !confirm("当前修改尚未保存，切换任务会丢失。确定继续？")) return;
   loadSeq += 1;
   currentTaskId = id;
+  loadedPlayerTaskId = null;
   currentVersion = null;
   selectedBurnMode = null;
+  activePlayIndex = -1;
+  activeLoopIndex = -1;
+  searchMatchSet = new Set();
+  currentSearchIndex = -1;
   clearDirty();
   currentDoc = null; // 强制重拉
   if (versionInput) versionInput.value = "";
@@ -296,18 +423,31 @@ async function onVersionChange() {
   }
 }
 
-function renderMain() {
-  if (!currentDoc) return;
+function updateSubHeaderSummary() {
+  if (!currentDoc || !subEl) return;
   const t = state.tasks.find((x) => x.id === currentTaskId);
-  titleEl.textContent = t ? (t.title || "字幕编辑") : "字幕编辑";
   const burn = t ? (t.burn === "hard" ? "硬字幕" : "软字幕（可开关）") : "";
   subEl.textContent = currentVersion
     ? `当前查看历史版本：${currentVersion} · 清空版本号保存可恢复覆盖主字幕 · 共 ${entryCount()} 条`
     : `烧录方式：${burn} · 原文与译文对照编辑 · 共 ${entryCount()} 条`;
+}
+
+function renderMain() {
+  if (!currentDoc) return;
+  const t = state.tasks.find((x) => x.id === currentTaskId);
+  titleEl.textContent = t ? (t.title || "字幕编辑") : "字幕编辑";
+  updateSubHeaderSummary();
   renderVersionOptions(currentDoc.versions || [], currentVersion);
   syncBurnModeControl();
   syncActionControls();
   actionsEl.hidden = false;
+  searchCtrl?.setVisible(true);
+  if (t && loadedPlayerTaskId !== t.id) {
+    loadedPlayerTaskId = t.id;
+    void playerCtrl?.loadTask(t);
+  }
+  playerCtrl?.syncEntries();
+  searchCtrl?.refresh({ preserveCursor: false, navigate: false });
   renderSubs();
 }
 
@@ -337,7 +477,29 @@ function entryAt(locale, index) {
   return entriesFor(locale)[index] || null;
 }
 
+function combinedEntries() {
+  const count = entryCount();
+  const list = new Array(count);
+  for (let i = 0; i < count; i += 1) {
+    const orig = entryAt("original", i);
+    const trans = entryAt("translated", i);
+    const timing = trans || orig;
+    if (!timing) {
+      list[i] = null;
+      continue;
+    }
+    list[i] = {
+      start: timing.start,
+      end: timing.end,
+      original: orig?.text || "",
+      translated: trans?.text || "",
+    };
+  }
+  return list;
+}
+
 function renderSubsEmpty(msg) {
+  virtualList?.reset(0);
   subsEl.replaceChildren();
   const e = el("div", "state");
   e.innerHTML = `
@@ -358,15 +520,126 @@ function hasHourRange() {
 }
 
 function renderSubs() {
-  subsEl.replaceChildren();
   const count = entryCount();
   if (count === 0) {
     renderSubsEmpty("没有可编辑的字幕");
     return;
   }
-  const forceHours = hasHourRange();
-  for (let i = 0; i < count; i++) {
-    subsEl.append(buildRow(i, { forceHours }));
+  virtualList.reset(count);
+}
+
+function rowIndex(row) {
+  const idx = Number(row?.dataset?.index);
+  return Number.isInteger(idx) ? idx : -1;
+}
+
+function applyRowHighlights(row, idx) {
+  if (!row?.classList) return;
+  row.classList.toggle("is-active", idx === activePlayIndex);
+  row.classList.toggle("is-looping", idx === activeLoopIndex);
+  row.classList.toggle("is-search-match", searchMatchSet.has(idx));
+  row.classList.toggle("is-search-current", idx === currentSearchIndex);
+}
+
+function refreshMountedHighlights() {
+  if (!virtualList) return;
+  for (const [idx, row] of virtualList.getMountedRows()) {
+    applyRowHighlights(row, idx);
+  }
+}
+
+function syncRowIndex(row, newIdx) {
+  if (!row) return;
+  row.dataset.index = String(newIdx);
+  const numEl = row.querySelector?.(".subrow__num");
+  if (numEl) numEl.textContent = String(newIdx + 1);
+  const startInput = row.querySelector?.('[data-field="start"]');
+  const endInput = row.querySelector?.('[data-field="end"]');
+  startInput?.setAttribute?.("aria-label", `第 ${newIdx + 1} 条字幕开始时间`);
+  endInput?.setAttribute?.("aria-label", `第 ${newIdx + 1} 条字幕结束时间`);
+  applyRowHighlights(row, newIdx);
+}
+
+function isTimingInputEdited(input) {
+  if (!input) return false;
+  if (input.dataset?.edited === "1") return true;
+  if (input.dataset?.initialValue !== undefined && input.value !== input.dataset.initialValue) {
+    return true;
+  }
+  return false;
+}
+
+function commitTimingInputs(row, index, { forceMarkDirty = false } = {}) {
+  const startInput = row?.querySelector?.('[data-field="start"]');
+  const endInput = row?.querySelector?.('[data-field="end"]');
+  if (!startInput || !endInput) return false;
+
+  const startEdited = isTimingInputEdited(startInput);
+  const endEdited = isTimingInputEdited(endInput);
+  if (!startEdited && !endEdited) return false;
+
+  const start = parseTime(startInput.value);
+  const end = parseTime(endInput.value);
+  if (!(Number.isFinite(start) && start >= 0 && Number.isFinite(end) && end > start)) {
+    return false;
+  }
+
+  let changed = false;
+  editableLocales().forEach((locale) => {
+    const entry = entryAt(locale, index);
+    if (!entry) return;
+    let nextStart = startEdited ? start : entry.start;
+    let nextEnd = endEdited ? end : entry.end;
+    if (startEdited && !endEdited && nextEnd <= nextStart) {
+      nextEnd = end;
+    } else if (endEdited && !startEdited && nextStart >= nextEnd) {
+      nextStart = start;
+    }
+    if (entry.start !== nextStart || entry.end !== nextEnd) {
+      entriesFor(locale)[index] = { ...entry, start: nextStart, end: nextEnd };
+      changed = true;
+    }
+  });
+
+  if (startEdited && startInput.dataset) {
+    startInput.dataset.edited = "0";
+    startInput.dataset.initialValue = startInput.value;
+  }
+  if (endEdited && endInput.dataset) {
+    endInput.dataset.edited = "0";
+    endInput.dataset.initialValue = endInput.value;
+  }
+
+  if (changed || forceMarkDirty) {
+    markDirty();
+    playerCtrl?.syncEntries();
+  }
+  return changed;
+}
+
+function commitRowInputs(row, index) {
+  if (!row || !currentDoc || index < 0) return;
+  let textChanged = false;
+  const textareas = row.querySelectorAll?.(".subrow__text") || [];
+  textareas.forEach((textArea) => {
+    const locale = textArea.dataset?.locale;
+    const entry = locale ? entryAt(locale, index) : null;
+    if (entry && textArea.value !== entry.text) {
+      entriesFor(locale)[index] = { ...entry, text: textArea.value };
+      textChanged = true;
+    }
+  });
+  const timingChanged = commitTimingInputs(row, index);
+  if (textChanged && !timingChanged) {
+    markDirty();
+    playerCtrl?.syncEntries();
+  }
+}
+
+function commitAllMountedInputs() {
+  if (!virtualList) return;
+  for (const [idx, row] of virtualList.getMountedRows()) {
+    commitRowInputs(row, idx);
   }
 }
 
@@ -376,17 +649,21 @@ function buildRow(i, { forceHours = false } = {}) {
   const timing = translated || original;
   if (!timing) return el("div");
 
+  const initialStart = fmtTime(timing.start, { forceHours });
+  const initialEnd = fmtTime(timing.end, { forceHours });
+
   const row = el("div", "subrow");
   row.dataset.index = String(i);
   row.innerHTML = `
     <div class="subrow__head">
-      <span class="subrow__num num">${i + 1}</span>
+      <button class="subrow__num num" type="button" data-player-action="play" title="点击定位并试听第 ${i + 1} 条" aria-label="试听第 ${i + 1} 条字幕">${i + 1}</button>
       <div class="subrow__times">
-        <input class="subrow__time num" data-field="start" type="text" inputmode="decimal" value="${fmtTime(timing.start, { forceHours })}" aria-label="第 ${i + 1} 条字幕开始时间" />
+        <input class="subrow__time num" data-field="start" type="text" inputmode="decimal" value="${initialStart}" aria-label="第 ${i + 1} 条字幕开始时间" />
         <span class="subrow__arrow" aria-hidden="true">→</span>
-        <input class="subrow__time num" data-field="end" type="text" inputmode="decimal" value="${fmtTime(timing.end, { forceHours })}" aria-label="第 ${i + 1} 条字幕结束时间" />
+        <input class="subrow__time num" data-field="end" type="text" inputmode="decimal" value="${initialEnd}" aria-label="第 ${i + 1} 条字幕结束时间" />
       </div>
       <div class="subrow__ops">
+        <button class="iconbtn" type="button" data-player-action="loop" title="单句循环试听" aria-label="单句循环试听第 ${i + 1} 条"><i class="ph ph-repeat"></i></button>
         <button class="iconbtn" type="button" data-op="merge-next" title="与下一条合并" aria-label="将第 ${i + 1} 条字幕与下一条合并"><i class="ph ph-arrows-in-line-vertical"></i></button>
         <button class="iconbtn" type="button" data-op="split" title="从中间拆成两条" aria-label="将第 ${i + 1} 条字幕拆成两条"><i class="ph ph-scissors"></i></button>
         <button class="iconbtn iconbtn--danger" type="button" data-op="delete" title="删除该条" aria-label="删除第 ${i + 1} 条字幕"><i class="ph ph-trash"></i></button>
@@ -399,48 +676,86 @@ function buildRow(i, { forceHours = false } = {}) {
 
   const startInput = row.querySelector('[data-field="start"]');
   const endInput = row.querySelector('[data-field="end"]');
+  if (startInput?.dataset) {
+    startInput.dataset.initialValue = initialStart;
+    startInput.dataset.edited = "0";
+  }
+  if (endInput?.dataset) {
+    endInput.dataset.initialValue = initialEnd;
+    endInput.dataset.edited = "0";
+  }
   const originalText = row.querySelector('[data-locale="original"]');
   const translatedText = row.querySelector('[data-locale="translated"]');
   if (originalText) originalText.value = original?.text || "";
   if (translatedText) translatedText.value = translated?.text || "";
+
   row.querySelectorAll(".subrow__text").forEach((textArea) => {
     resizeTextarea(textArea);
+    textArea.addEventListener("compositionstart", () => {
+      textArea._isComposing = true;
+    });
+    textArea.addEventListener("compositionend", () => {
+      textArea._isComposing = false;
+      const idx = rowIndex(row);
+      const locale = textArea.dataset.locale;
+      const entry = idx >= 0 ? entryAt(locale, idx) : null;
+      if (!entry) return;
+      entriesFor(locale)[idx] = { ...entry, text: textArea.value };
+      markDirty();
+      playerCtrl?.syncEntries();
+    });
     textArea.addEventListener("input", () => {
       resizeTextarea(textArea);
+      const idx = rowIndex(row);
       const locale = textArea.dataset.locale;
-      const entry = entryAt(locale, i);
+      const entry = idx >= 0 ? entryAt(locale, idx) : null;
       if (!entry) return;
-      entriesFor(locale)[i] = { ...entry, text: textArea.value };
+      entriesFor(locale)[idx] = { ...entry, text: textArea.value };
       markDirty();
+      playerCtrl?.syncEntries();
     });
   });
 
   const updateTiming = () => {
-    const start = parseTime(startInput.value);
-    const end = parseTime(endInput.value);
-    editableLocales().forEach((locale) => {
-      const entry = entryAt(locale, i);
-      if (entry) entriesFor(locale)[i] = { ...entry, start, end };
-    });
-    markDirty();
+    const idx = rowIndex(row);
+    if (idx < 0) return;
+    commitTimingInputs(row, idx, { forceMarkDirty: true });
     if (startInput.classList.contains("is-invalid") || endInput.classList.contains("is-invalid")) {
       validateRow(row);
     }
   };
 
+  startInput.addEventListener("input", () => {
+    if (startInput.dataset) startInput.dataset.edited = "1";
+  });
+  endInput.addEventListener("input", () => {
+    if (endInput.dataset) endInput.dataset.edited = "1";
+  });
   startInput.addEventListener("change", () => {
+    if (startInput.dataset) startInput.dataset.edited = "1";
     if (!validateRow(row)) return;
     updateTiming();
   });
   endInput.addEventListener("change", () => {
+    if (endInput.dataset) endInput.dataset.edited = "1";
     if (!validateRow(row)) return;
     updateTiming();
   });
 
   row.querySelectorAll("[data-op]").forEach((btn) => {
-    btn.addEventListener("click", () => handleOp(btn.dataset.op, i));
+    btn.addEventListener("click", () => handleOp(btn.dataset.op, rowIndex(row)));
   });
 
+  row.querySelector('[data-player-action="play"]')?.addEventListener("click", () => {
+    const idx = rowIndex(row);
+    if (idx >= 0) playerCtrl?.seekToIndex(idx, { autoplay: true });
+  });
+  row.querySelector('[data-player-action="loop"]')?.addEventListener("click", () => {
+    const idx = rowIndex(row);
+    if (idx >= 0) playerCtrl?.toggleLoop(idx);
+  });
+
+  applyRowHighlights(row, i);
   return row;
 }
 
@@ -455,8 +770,12 @@ function languageField(locale, label, index, missing) {
 }
 
 function resizeTextarea(textArea) {
-  textArea.style.height = "auto";
-  textArea.style.height = `${textArea.scrollHeight}px`;
+  if (!textArea?.style) return;
+  const sh = Number(textArea.scrollHeight);
+  if (sh > 0) {
+    textArea.style.height = "auto";
+    textArea.style.height = `${textArea.scrollHeight}px`;
+  }
 }
 
 export function validateRow(row) {
@@ -478,7 +797,15 @@ function handleOp(op, idx) {
   if (op === "delete") {
     editableLocales().forEach((locale) => entriesFor(locale).splice(idx, 1));
     markDirty();
-    renderSubs();
+    const nextTotal = entryCount();
+    if (nextTotal === 0) {
+      renderSubsEmpty("没有可编辑的字幕");
+    } else {
+      virtualList.applyDelete(idx, nextTotal);
+    }
+    updateSubHeaderSummary();
+    playerCtrl?.syncEntries();
+    searchCtrl?.refresh({ preserveCursor: true, navigate: false });
     return;
   }
   if (op === "merge-next") {
@@ -498,7 +825,10 @@ function handleOp(op, idx) {
       });
     });
     markDirty();
-    renderSubs();
+    virtualList.applyMergeNext(idx, entryCount());
+    updateSubHeaderSummary();
+    playerCtrl?.syncEntries();
+    searchCtrl?.refresh({ preserveCursor: true, navigate: false });
     return;
   }
   if (op === "split") {
@@ -521,7 +851,10 @@ function handleOp(op, idx) {
       list.splice(idx, 1, left, right);
     });
     markDirty();
-    renderSubs();
+    virtualList.applySplit(idx, entryCount());
+    updateSubHeaderSummary();
+    playerCtrl?.syncEntries();
+    searchCtrl?.refresh({ preserveCursor: true, navigate: false });
     return;
   }
 }
@@ -537,9 +870,10 @@ function onAdd() {
     list.push({ id, index: list.length + 1, start, end, text: "" });
   });
   markDirty();
-  renderSubs();
-  // 滚到新行
-  subsEl.lastElementChild?.scrollIntoView({ behavior: "smooth", block: "end" });
+  virtualList.applyAdd(entryCount());
+  updateSubHeaderSummary();
+  playerCtrl?.syncEntries();
+  searchCtrl?.refresh({ preserveCursor: true, navigate: false });
 }
 
 /* ---------- 工具：dirty / 保存 / 烧录 ---------- */
@@ -633,13 +967,41 @@ async function refreshHardBurnCapability() {
   return pending;
 }
 
-function validateAllRows(errorMessage) {
-  const rows = subsEl?.querySelectorAll(".subrow") || [];
-  for (const r of rows) {
-    if (!validateRow(r)) {
-      toast(errorMessage, "ph-warning-circle");
-      return false;
+function validateUnmountedEntries(doc = currentDoc) {
+  if (!doc) return -1;
+  const locales = editableLocalesFor(doc);
+  const total = Math.max(...locales.map((locale) => (doc[locale] || []).length), 0);
+  for (let i = 0; i < total; i += 1) {
+    if (doc === currentDoc && virtualList?.getMountedRow(i)) continue;
+    for (const locale of locales) {
+      const entry = (doc[locale] || [])[i] || null;
+      if (!entry) continue;
+      if (!Number.isFinite(entry.start) || entry.start < 0 || !Number.isFinite(entry.end) || entry.end <= entry.start) {
+        return i;
+      }
     }
+  }
+  return -1;
+}
+
+function validateAllRows(errorMessage, doc = currentDoc) {
+  if (doc === currentDoc) {
+    const rows = subsEl?.querySelectorAll(".subrow") || [];
+    for (const r of rows) {
+      if (!validateRow(r)) {
+        toast(errorMessage, "ph-warning-circle");
+        return false;
+      }
+    }
+  }
+  const invalidIdx = validateUnmountedEntries(doc);
+  if (invalidIdx >= 0) {
+    if (doc === currentDoc) {
+      const row = virtualList?.scrollToIndex(invalidIdx, { block: "center" });
+      if (row) validateRow(row);
+    }
+    toast(errorMessage, "ph-warning-circle");
+    return false;
   }
   return true;
 }
@@ -674,8 +1036,8 @@ async function saveDocument({
   if (!allowDuringReburn && reburningTaskIds.has(taskId)) return false;
   const locales = editableLocalesFor(doc);
   if (locales.length === 0) return false;
-  // 提交前再做一次全表校验
-  if (validate && !validateAllRows("存在非法时间，请修正后再保存")) return false;
+  // 提交前再做一次全表校验（先校验已挂载行，再兜底未挂载数据）
+  if (validate && !validateAllRows("存在非法时间，请修正后再保存", doc)) return false;
   const version = overwrite ? null : ((versionInput?.value || "").trim() || null);
   const documents = locales.map((locale) => ({
     locale,
@@ -735,6 +1097,7 @@ async function saveDocument({
 
 export async function onSave({ overwrite = false } = {}) {
   if (!currentDoc || !currentTaskId) return false;
+  commitAllMountedInputs();
   return saveDocument({
     taskId: currentTaskId,
     doc: currentDoc,
@@ -753,7 +1116,8 @@ export async function onReburn() {
   const targetLoadSeq = loadSeq;
   if (!targetTaskId || !targetDoc) return;
   if (savingTaskIds.has(targetTaskId) || reburningTaskIds.has(targetTaskId)) return;
-  if (!validateAllRows("存在非法时间，请修正后再重新烧录")) return;
+  commitAllMountedInputs();
+  if (!validateAllRows("存在非法时间，请修正后再重新烧录", targetDoc)) return;
 
   const mode = normalizeBurnMode(
     burnModeSelect?.value ?? selectedBurnMode,
@@ -766,7 +1130,8 @@ export async function onReburn() {
     if (mode === "hard" && hardBurnSupported === null) {
       await refreshHardBurnCapability();
       if (opInitSeq !== initSeq || !isActiveDocument(targetTaskId, targetDoc, targetLoadSeq)) return;
-      if (!validateAllRows("存在非法时间，请修正后再重新烧录")) return;
+      commitAllMountedInputs();
+      if (!validateAllRows("存在非法时间，请修正后再重新烧录", targetDoc)) return;
     }
 
     const shouldSave = dirty;
