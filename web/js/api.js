@@ -449,6 +449,9 @@ const RealApi = {
     body.append("ttsEnabled", String(payload.ttsEnabled));
     body.append("ttsVoice", payload.ttsVoice || "auto");
     body.append("originalVoiceMode", payload.originalVoiceMode || "keep");
+    if (payload.subtitleStyle) {
+      body.append("subtitleStyle", payload.subtitleStyle);
+    }
     body.append("pluginInstances", JSON.stringify(payload.pluginInstances || {}));
 
     const stallTimeoutMs = positiveTimeoutMs(
@@ -1245,6 +1248,7 @@ const MockApi = (() => {
         mode: payload.mode, burn: payload.burn, model, engine: plugins.resolved.translate?.engine?.id || payload.engine,
         pluginInstances: plugins.pluginInstances,
         ttsEnabled: payload.ttsEnabled, ttsVoice: plugins.resolved.tts?.model?.voice || payload.ttsVoice,
+        subtitleStyle: payload.subtitleStyle || null,
         runtimeConfig: { whisper: { ..._readMockSettings().whisper, model } },
         status: "PENDING", progress: 0, error: null, createdAt: Date.now(), outputs: null, _sim: true,
       };
@@ -1271,6 +1275,7 @@ const MockApi = (() => {
         mode: payload.mode, burn: payload.burn, model, engine: plugins.resolved.translate?.engine?.id || payload.engine,
         pluginInstances: plugins.pluginInstances,
         ttsEnabled: payload.ttsEnabled, ttsVoice: plugins.resolved.tts?.model?.voice || payload.ttsVoice,
+        subtitleStyle: payload.subtitleStyle || null,
         runtimeConfig: { whisper: { ..._readMockSettings().whisper, model } },
         sourceType: "upload", needSubtitle: payload.needSubtitle,
         status: "PENDING", progress: 0, error: null, createdAt: Date.now(), outputs: null, _sim: true,

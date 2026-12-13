@@ -15,14 +15,21 @@
 from __future__ import annotations
 
 import logging
-import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
 from src.config import settings, ensure_task_dir, output_video_filename
-from src.core.ffmpeg_utils import has_encoder, has_subtitles_filter, probe_duration, run_ffmpeg
+from src.core.ass_utils import DEFAULT_ASS_STYLE, build_ass, write_ass_artifact
+from src.core.ffmpeg_utils import (
+    has_encoder,
+    has_subtitles_filter,
+    probe_duration,
+    probe_resolution,
+    run_ffmpeg,
+)
+from src.core.srt_utils import parse_srt
 from src.service.asset_resolver import AssetResolver, ResourceState
 
 logger = logging.getLogger(__name__)
@@ -101,15 +108,15 @@ def resolve_burn_encoder(
     return policy
 
 
-def _hard_cmd(video: Path, srt: Path, out: Path, *, encoder: str = "libx264") -> list[str]:
+def _hard_cmd(video: Path, subtitle_file: Path, out: Path, *, encoder: str = "libx264") -> list[str]:
     # subtitles 滤镜对路径里的 : ' \ 等极其敏感，转义很脆弱。
-    # 改为：把 SRT 拷贝到任务目录下的 safe 临时文件名 tmp_burn.srt，
+    # 改为：把样式化 ASS 写到任务目录下的 safe 临时文件名 tmp_burn.ass，
     # ffmpeg 以 out_dir 为 cwd，滤镜只引用 basename（纯 ASCII 无特殊字符/空格/中文），
     # 视频/输出走绝对路径（不经滤镜解析，不受影响）。
     return [
         settings.ffmpeg_bin, "-y",
         "-i", str(video.resolve()),
-        "-vf", f"subtitles={srt.name}",
+        "-vf", f"subtitles={subtitle_file.name}",
         "-c:v", encoder,
         "-c:a", "copy",           # 音频直接复制，只重编码视频
         "-progress", "pipe:1",
@@ -143,12 +150,19 @@ def burn_subtitles(
     mode: str = "hard",
     output_path: Path | str | None = None,
     cancel_check: Optional[Callable[[], None]] = None,
+    style: Optional[str] = None,
+    bilingual: Optional[bool] = None,
+    persist_ass: Optional[bool] = None,
 ) -> BurnResult:
     """把字幕烧录 / 内封到视频，默认输出任务目录的模式化成品。
 
     Args:
         mode: "hard" 硬烧录（重编码）；"soft" 软字幕（内封可开关）。
         output_path: 可选的任务目录内 MP4 路径，供宿主先生成临时成品。
+        style: 硬烧录模式下的 ASS 样式预设名称，默认 classic_bilingual。
+        bilingual: 显式指定是否为双语字幕；False 时保持单语多行顺序，不拆分为主副行。
+        persist_ass: 硬烧录成功后是否持久化任务目录下的 subtitles.ass。
+            默认在输出路径为最终成品文件名（output_hard.mp4）时持久化，临时重烧路径跳过。
 
     Raises:
         BurnError: 输入缺失、模式非法、ffmpeg 失败或产物缺失。
@@ -190,7 +204,8 @@ def burn_subtitles(
             raise
         raise BurnError("输出路径无效或超出任务目录") from exc
 
-    tmp_burn_path = out_dir / "tmp_burn.srt"
+    tmp_burn_path = out_dir / "tmp_burn.ass"
+    ass_text: Optional[str] = None
     cwd: Optional[str] = None
     selected_encoder = "libx264"
     if mode == "hard":
@@ -202,10 +217,20 @@ def burn_subtitles(
                 "请安装带 libass 的 ffmpeg（如 `brew reinstall ffmpeg`），"
                 "或改用软字幕模式（mode='soft'）。"
             )
-        shutil.copy2(srt_path, tmp_burn_path)
+        resolution = probe_resolution(video_path, settings.ffprobe_bin)
+        play_res_x, play_res_y = resolution if resolution else (1280, 720)
+        subs = parse_srt(srt_path)
+        ass_text = build_ass(
+            subs,
+            style=style or DEFAULT_ASS_STYLE,
+            play_res_x=play_res_x,
+            play_res_y=play_res_y,
+            bilingual=bilingual,
+        )
+        tmp_burn_path.write_text(ass_text, encoding="utf-8")
         selected_encoder = resolve_burn_encoder(settings.ffmpeg_bin)
         cmd = _hard_cmd(video_path, tmp_burn_path, out_path, encoder=selected_encoder)
-        cwd = str(out_dir.resolve())  # 让滤镜引用 safe basename tmp_burn.srt
+        cwd = str(out_dir.resolve())  # 让滤镜引用 safe basename tmp_burn.ass
     elif mode == "soft":
         cmd = _soft_cmd(video_path, srt_path, out_path)
 
@@ -273,6 +298,19 @@ def burn_subtitles(
 
     if not out_path.exists() or out_path.stat().st_size == 0:
         raise BurnError("ffmpeg 执行完成但未生成有效输出文件")
+
+    if cancel_check is not None:
+        cancel_check()
+    if _is_task_cancelled(task_id):
+        raise BurnError("字幕烧录已取消")
+
+    should_persist_ass = (
+        bool(persist_ass)
+        if persist_ass is not None
+        else (out_path.name == output_video_filename(mode))
+    )
+    if mode == "hard" and should_persist_ass and ass_text is not None:
+        write_ass_artifact(out_dir, ass_text)
 
     if on_progress is not None and total:
         on_progress(BurnProgress(percent=100.0, processed_seconds=total, total_seconds=total))

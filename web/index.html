@@ -198,6 +198,15 @@
                       <label class="segmented__opt"><input type="radio" name="mode" value="bilingual" /><span>双语</span></label>
                     </div>
                   </fieldset>
+                  <div class="param" id="subtitleStyleParam">
+                    <span class="param__label">字幕样式</span>
+                    <select class="select" id="subtitleStyle" name="subtitleStyle" aria-label="字幕样式">
+                      <option value="classic_bilingual" selected>经典影院双语（默认）</option>
+                      <option value="dark_box">黑底沉浸框</option>
+                      <option value="mobile_large">移动端大字</option>
+                    </select>
+                    <small id="subtitleStyleHint" class="param__hint" aria-live="polite">仅在硬烧录模式下生效；双语支持主副分层样式。</small>
+                  </div>
                   <div class="param">
                     <span class="param__label">识别模型</span>
                     <select class="select" id="model" name="model" aria-label="Whisper 模型">
@@ -393,6 +402,15 @@
                     <select class="editor__burnselect" id="editorBurnMode" aria-label="选择烧录模式">
                       <option value="hard">硬字幕</option>
                       <option value="soft">软字幕</option>
+                    </select>
+                  </label>
+                  <label class="editor__version" title="选择重新烧录时的硬字幕样式预设">
+                    <span>样式</span>
+                    <select class="editor__versionselect" id="editorSubtitleStyle" aria-label="字幕样式预设">
+                      <option value="">跟随任务设置</option>
+                      <option value="classic_bilingual">经典影院双语</option>
+                      <option value="dark_box">黑底沉浸框</option>
+                      <option value="mobile_large">移动端大字</option>
                     </select>
                   </label>
                   <button class="btn btn--reburn btn--sm" id="editorReburn" type="button" title="基于当前译文重新烧录成品">

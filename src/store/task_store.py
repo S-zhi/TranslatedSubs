@@ -86,6 +86,7 @@ class TaskRecord:
     tts_status: str = "DISABLED"
     tts_error: Optional[str] = None
     output_dubbed_video: Optional[str] = None
+    subtitle_style: Optional[str] = None
     plugin_plan_json: Optional[str] = None
     # Non-sensitive runtime routing snapshot captured at task creation.
     runtime_config_json: Optional[str] = None
@@ -120,7 +121,7 @@ def _portable_artifact_name(value: Optional[str], task_id: str) -> Optional[str]
 class TaskStore(SqliteStore):
     """任务表的增删改查。每次操作开一个短连接，交给 SQLite 处理文件锁。"""
 
-    SCHEMA_VERSION = 1
+    SCHEMA_VERSION = 2
 
     def _ensure_tasks_table(self, conn: sqlite3.Connection) -> None:
         conn.execute(
@@ -160,6 +161,7 @@ class TaskStore(SqliteStore):
                 tts_status TEXT NOT NULL DEFAULT 'DISABLED',
                 tts_error TEXT,
                 output_dubbed_video TEXT,
+                subtitle_style TEXT,
                 plugin_plan_json TEXT,
                 runtime_config_json TEXT
             )
@@ -219,6 +221,8 @@ class TaskStore(SqliteStore):
                 conn.execute(f"ALTER TABLE tasks ADD COLUMN {name} {declaration}")
         if "output_dubbed_video" not in cols:
             conn.execute("ALTER TABLE tasks ADD COLUMN output_dubbed_video TEXT")
+        if "subtitle_style" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN subtitle_style TEXT")
         if "plugin_plan_json" not in cols:
             conn.execute("ALTER TABLE tasks ADD COLUMN plugin_plan_json TEXT")
         if "runtime_config_json" not in cols:
@@ -276,6 +280,7 @@ class TaskStore(SqliteStore):
         tts_enabled: bool = False,
         tts_voice: str = "auto",
         original_voice_mode: str = "keep",
+        subtitle_style: Optional[str] = None,
         plugin_plan_json: Optional[str] = None,
         runtime_config_json: Optional[str] = None,
     ) -> TaskRecord:
@@ -297,6 +302,7 @@ class TaskStore(SqliteStore):
                 tts_enabled=tts_enabled,
                 tts_voice=tts_voice,
                 original_voice_mode=original_voice_mode,
+                subtitle_style=subtitle_style,
                 plugin_plan_json=plugin_plan_json,
                 runtime_config_json=runtime_config_json,
             )
@@ -346,6 +352,7 @@ class TaskStore(SqliteStore):
             original_voice_mode=kwargs.get("original_voice_mode", "keep"),
             runtime_config_json=kwargs.get("runtime_config_json"),
             tts_status="PENDING" if kwargs.get("tts_enabled", False) else "DISABLED",
+            subtitle_style=kwargs.get("subtitle_style"),
             plugin_plan_json=kwargs.get("plugin_plan_json"),
             status="PENDING",
             progress=0,

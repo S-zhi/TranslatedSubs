@@ -468,6 +468,8 @@ class PluginManager:
         elif isinstance(request, SubtitleRenderRequest):
             if not isinstance(request.mode, str) or request.mode not in {"hard", "soft"}:
                 raise self._error("invalid_input", manifest, "subtitle render mode is invalid")
+            if request.bilingual is not None and not isinstance(request.bilingual, bool):
+                raise self._error("invalid_input", manifest, "subtitle bilingual flag must be boolean")
         elif isinstance(request, DubMuxRequest):
             if not isinstance(request.original_voice_mode, str) or request.original_voice_mode not in {"keep", "lower", "replace"}:
                 raise self._error("invalid_input", manifest, "original voice mode is invalid")

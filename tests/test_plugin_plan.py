@@ -548,3 +548,28 @@ def test_ensure_plan_honors_whisper_device_from_runtime_snapshot(card_device):
     )
     plan = parse_plugin_plan(updated.plugin_plan_json)
     assert plan["slots"]["transcribe"]["config"]["device"] == card_device
+
+
+def test_render_subtitle_slot_carries_optional_subtitle_style():
+    default_plan = _resolve()
+    assert default_plan["slots"]["render.subtitle"]["config"] == {"mode": "hard"}
+
+    styled_plan = _resolve(subtitle_style="dark_box")
+    assert styled_plan["slots"]["render.subtitle"]["config"] == {
+        "mode": "hard",
+        "style": "dark_box",
+    }
+
+    with pytest.raises(ValueError, match="style"):
+        validate_plugin_plan(
+            {
+                "schema_version": 1,
+                "slots": {
+                    "render.subtitle": {
+                        "plugin_id": "builtin.ffmpeg_render",
+                        "implementation_version": "1",
+                        "config": {"mode": "hard", "style": 123},
+                    }
+                },
+            }
+        )

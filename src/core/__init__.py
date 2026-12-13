@@ -43,6 +43,12 @@ from .translator import (
     translate_srt,
     translate_texts,
 )
+from .ass_utils import (
+    ASS_STYLES,
+    DEFAULT_ASS_STYLE,
+    build_ass,
+    resolve_ass_style,
+)
 from .subtitle_burner import (
     BurnError,
     BurnProgress,
@@ -70,6 +76,7 @@ __all__ = [
     # ④ 翻译
     "translate_srt", "translate_texts", "TranslateResult", "TranslateProgress", "TranslateError",
     # ⑤ 烧录
+    "ASS_STYLES", "DEFAULT_ASS_STYLE", "build_ass", "resolve_ass_style",
     "burn_subtitles", "BurnResult", "BurnProgress", "BurnError",
     "separate_vocals", "VocalSeparationError", "VocalSeparationCancelledError",
 ]

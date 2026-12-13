@@ -457,3 +457,17 @@ def test_pipeline_resources_are_isolated():
     second = PipelineResources()
     assert first.video_path == Path("/first.mp4")
     assert second.video_path is None
+
+
+def test_subtitle_burning_handler_forwards_bilingual_mode_flag(tmp_path, monkeypatch):
+    mono_dir = tmp_path / "mono"
+    mono_dir.mkdir()
+    _, _, mono_mgr = _run(monkeypatch, mono_dir, _params(mode="mono", burn="hard"))
+    mono_render = [req for _, _, req, _ in mono_mgr.requests if req.purpose == "render.subtitle"][0]
+    assert mono_render.bilingual is False
+
+    bi_dir = tmp_path / "bilingual"
+    bi_dir.mkdir()
+    _, _, bi_mgr = _run(monkeypatch, bi_dir, _params(mode="bilingual", burn="hard"))
+    bi_render = [req for _, _, req, _ in bi_mgr.requests if req.purpose == "render.subtitle"][0]
+    assert bi_render.bilingual is True

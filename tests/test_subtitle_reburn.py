@@ -619,3 +619,77 @@ def test_save_and_second_reburn_rejected_while_render_is_running(task, monkeypat
         worker.join(5)
     assert not worker.is_alive()
     assert errors == []
+
+
+def test_reburn_style_precedence_explicit_persisted_and_default(task, monkeypatch):
+    store, task_id, directory = task
+    calls = []
+
+    def render(request, context):
+        calls.append({"mode": request.mode, "style": request.style})
+        request.output_video.write_bytes(MP4)
+        return SubtitleRenderResult(request.output_video)
+
+    _install(monkeypatch, render)
+    monkeypatch.setattr(subtitle_reburn, "probe_resolution", lambda p, b: (1920, 1080))
+
+    # 1. Explicit style overrides default and persists to task record
+    subtitle_reburn.reburn_task(store, task_id, mode="hard", subtitle_style="mobile_large")
+    assert calls[-1] == {"mode": "hard", "style": "mobile_large"}
+    assert store.get(task_id).subtitle_style == "mobile_large"
+    ass_file = directory / "subtitles.ass"
+    assert ass_file.is_file()
+    assert "PlayResX: 1920" in ass_file.read_text(encoding="utf-8")
+
+    # 2. Omitting subtitle_style reuses persisted task subtitle_style
+    subtitle_reburn.reburn_task(store, task_id, mode="hard")
+    assert calls[-1] == {"mode": "hard", "style": "mobile_large"}
+
+    # 3. Task with no persisted style falls back to None (core uses classic_bilingual)
+    store.update(task_id, subtitle_style=None)
+    subtitle_reburn.reburn_task(store, task_id, mode="hard")
+    assert calls[-1] == {"mode": "hard", "style": None}
+
+
+def test_hard_reburn_mono_preserves_multiline_and_soft_reburn_removes_stale_ass(task, monkeypatch):
+    store, task_id, directory = task
+    (directory / "translated.srt").write_text(
+        "1\n00:00:00,000 --> 00:00:02,000\nFirst half of sentence\nSecond half of sentence\n",
+        encoding="utf-8",
+    )
+    seen_requests = []
+
+    def render(request, context):
+        seen_requests.append((request.mode, request.bilingual))
+        request.output_video.write_bytes(MP4)
+        return SubtitleRenderResult(request.output_video)
+
+    _install(monkeypatch, render)
+    monkeypatch.setattr(subtitle_reburn, "probe_resolution", lambda p, b: (1280, 720))
+
+    # 1. Hard reburn of a mode="mono" task passes bilingual=False and keeps 2-line order in subtitles.ass
+    subtitle_reburn.reburn_task(store, task_id, mode="hard")
+    assert seen_requests[-1] == ("hard", False)
+    ass_file = directory / "subtitles.ass"
+    assert ass_file.is_file()
+    ass_text = ass_file.read_text(encoding="utf-8")
+    dialogues = [ln for ln in ass_text.splitlines() if ln.startswith("Dialogue:")]
+    assert len(dialogues) == 1
+    assert ",Primary,,0,0,0,,First half of sentence\\NSecond half of sentence" in dialogues[0]
+    assert ",Secondary," not in ass_text
+
+    # 2. Failed reburn must leave existing subtitles.ass intact
+    def fail_render(request, context):
+        raise RuntimeError("reburn boom")
+
+    _install(monkeypatch, fail_render)
+    with pytest.raises(PluginError):
+        subtitle_reburn.reburn_task(store, task_id, mode="soft")
+    assert ass_file.is_file()
+    assert ass_file.read_text(encoding="utf-8") == ass_text
+
+    # 3. Successful soft reburn removes stale subtitles.ass
+    _install(monkeypatch, render)
+    subtitle_reburn.reburn_task(store, task_id, mode="soft")
+    assert seen_requests[-1] == ("soft", False)
+    assert not ass_file.exists()

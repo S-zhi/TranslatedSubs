@@ -11,7 +11,7 @@ import { createEditorPlayerController } from "./ui-editor-player.js";
 import { createEditorSearchController } from "./ui-editor-search.js";
 import { createVirtualSubList } from "./ui-editor-virtual.js";
 
-let listEl, hintEl, titleEl, subEl, actionsEl, versionSelect, versionInput, burnModeSelect;
+let listEl, hintEl, titleEl, subEl, actionsEl, versionSelect, versionInput, burnModeSelect, styleSelect;
 let subsEl;
 let addBtn, saveBtn, reburnBtn;
 let railEl, railToggle;
@@ -36,6 +36,7 @@ let dirty = false;
 let unsubscribeStore = null;
 const savingTaskIds = new Set();
 const reburningTaskIds = new Set();
+let styleTaskId = null;
 
 export function handleEditorBeforeUnload(event) {
   if (!dirty) return false;
@@ -59,6 +60,7 @@ export function initEditor() {
   currentDoc = null;
   currentVersion = null;
   selectedBurnMode = null;
+  styleTaskId = null;
   hardBurnSupported = null;
   readinessPromise = null;
   savingTaskIds.clear();
@@ -76,6 +78,7 @@ export function initEditor() {
   versionSelect = $("#editorVersionSelect");
   versionInput = $("#editorVersion");
   burnModeSelect = $("#editorBurnMode");
+  styleSelect = $("#editorSubtitleStyle");
   subsEl = $("#editorSubs");
   addBtn = $("#editorAdd");
   saveBtn = $("#editorSave");
@@ -226,6 +229,7 @@ function resetEditorSelection() {
   currentDoc = null;
   currentVersion = null;
   selectedBurnMode = null;
+  styleTaskId = null;
   activePlayIndex = -1;
   activeLoopIndex = -1;
   searchMatchSet = new Set();
@@ -294,6 +298,7 @@ function renderList() {
     currentVersion = null;
     selectedBurnMode = null;
   }
+  syncStyleSelectForTask(currentTaskId);
 
   for (const t of candidates) {
     const item = el("button", "editem" + (t.id === currentTaskId ? " is-active" : ""));
@@ -328,9 +333,19 @@ function selectTask(id) {
   clearDirty();
   currentDoc = null; // 强制重拉
   if (versionInput) versionInput.value = "";
+  syncStyleSelectForTask(id);
   renderVersionOptions([], null);
   syncActionControls();
   renderList();
+}
+
+function syncStyleSelectForTask(taskId) {
+  if (!styleSelect || styleTaskId === taskId) return;
+  styleTaskId = taskId;
+  const task = state.tasks.find((x) => x.id === taskId);
+  const taskStyle = task?.subtitleStyle || "";
+  const hasOption = Array.from(styleSelect.options || []).some((opt) => opt.value === taskStyle);
+  styleSelect.value = hasOption ? taskStyle : "";
 }
 
 /* ---------- 数据加载 ---------- */
@@ -916,6 +931,7 @@ function syncActionControls() {
   if (saveBtn) saveBtn.disabled = isSaving || isReburning;
   if (reburnBtn) reburnBtn.disabled = isSaving || isReburning;
   if (burnModeSelect) burnModeSelect.disabled = isReburning;
+  if (styleSelect) styleSelect.disabled = isReburning;
 }
 
 function updateBurnModeControlHint() {
@@ -1137,6 +1153,7 @@ export async function onReburn() {
     const shouldSave = dirty;
     const targetVersion = currentVersion;
     const targetEditSeq = editSeq;
+    const selectedStyle = (styleSelect?.value || "").trim();
     const confirmMsg = buildReburnConfirmMessage({
       dirty: shouldSave,
       mode,
@@ -1160,7 +1177,11 @@ export async function onReburn() {
     }
 
     if (opInitSeq !== initSeq || !isEditableTask(targetTaskId)) return;
-    const res = await Api.reburnSubtitles(targetTaskId, { mode });
+    const payload = { mode };
+    if (selectedStyle) {
+      payload.subtitleStyle = selectedStyle;
+    }
+    const res = await Api.reburnSubtitles(targetTaskId, payload);
     if (opInitSeq === initSeq) {
       toast(`已重新烧录 ${res.outputPath}（${res.mode}）`, "ph-fire");
     }

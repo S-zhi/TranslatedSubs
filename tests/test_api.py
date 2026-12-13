@@ -2479,7 +2479,7 @@ def test_download_subtitle_not_found_and_invalid_params(client):
 
     cid = client.post("/api/tasks", json=_payload()).json()["id"]
     assert client.get(f"/api/tasks/{cid}/subtitle?locale=unknown").status_code == 422
-    assert client.get(f"/api/tasks/{cid}/subtitle?format=ass").status_code == 422
+    assert client.get(f"/api/tasks/{cid}/subtitle?format=ssa").status_code == 422
 
 
 def test_success_task_outputs_skip_subtitle_when_need_subtitle_false(client):
@@ -2979,3 +2979,127 @@ def test_openapi_version_falls_back_when_package_metadata_missing(monkeypatch):
     r = TestClient(fallback_app).get("/openapi.json")
     assert r.status_code == 200
     assert r.json()["info"]["version"] == "0.1.0"
+
+
+def test_task_subtitle_style_persisted_and_ass_export_downloadable(client, monkeypatch):
+    """创建任务时透传并持久化 subtitleStyle，且支持导出 .ass 字幕文件。"""
+    import json
+    from src.core.srt_utils import Subtitle, write_srt
+
+    r = client.post("/api/tasks", json=_payload(mode="bilingual", subtitleStyle="dark_box"))
+    assert r.status_code == 201
+    data = r.json()
+    assert data["subtitleStyle"] == "dark_box"
+    tid = data["id"]
+
+    rec = client._store.get(tid)
+    assert rec.subtitle_style == "dark_box"
+    plan = json.loads(rec.plugin_plan_json)
+    assert plan["slots"]["render.subtitle"]["config"]["style"] == "dark_box"
+
+    # 上传任务也支持 subtitleStyle 表单字段
+    upload_r = client.post(
+        "/api/tasks/upload",
+        data={
+            "sourceLang": "en",
+            "targetLang": "zh-CN",
+            "mode": "bilingual",
+            "burn": "hard",
+            "model": "local:tiny",
+            "engine": "deepseek",
+            "needSubtitle": "true",
+            "subtitleStyle": "mobile_large",
+        },
+        files={"file": ("clip.mp4", b"VIDEO", "video/mp4")},
+    )
+    assert upload_r.status_code == 201
+    assert upload_r.json()["subtitleStyle"] == "mobile_large"
+
+    # 准备 translated.srt 并验证 ?format=ass 动态生成与 subtitles.ass 文件直出
+    task_dir = client._tmp / tid
+    task_dir.mkdir(parents=True, exist_ok=True)
+    write_srt([Subtitle(1, 0.0, 2.0, "Hello\n你好")], task_dir / "translated.srt")
+    client._store.update(tid, status="SUCCESS", progress=100)
+
+    ass_resp = client.get(f"/api/tasks/{tid}/subtitle?format=ass")
+    assert ass_resp.status_code == 200
+    assert "[Script Info]" in ass_resp.text
+    assert ",3," in ass_resp.text  # dark_box BorderStyle=3
+    assert "Hello" in ass_resp.text
+    assert "你好" in ass_resp.text
+
+    # 任务目录存在 subtitles.ass 时可通过 /file 浏览下载且优先返回落盘文件
+    (task_dir / "subtitles.ass").write_text("[Script Info]\n; persisted ass\n", encoding="utf-8")
+    file_resp = client.get(f"/api/tasks/{tid}/file", params={"path": "subtitles.ass"})
+    assert file_resp.status_code == 200
+    assert "; persisted ass" in file_resp.text
+    ass_persisted_resp = client.get(f"/api/tasks/{tid}/subtitle?format=ass")
+    assert ass_persisted_resp.status_code == 200
+    assert "; persisted ass" in ass_persisted_resp.text
+
+    bad_fmt = client.get(f"/api/tasks/{tid}/subtitle?format=ssa")
+    assert bad_fmt.status_code == 422
+
+
+def test_download_subtitle_ass_respects_mono_mode_original_locale_and_freshness(client):
+    """?format=ass 在单语多行、原文字幕、软字幕以及旧 subtitles.ass 过期时保持正确内容。"""
+    import os
+    from src.core.srt_utils import Subtitle, write_srt
+
+    # 1. mode="mono" 含两行字幕时，?format=ass 不应拆分为双语或颠倒行序
+    mono_id = client.post("/api/tasks", json=_payload(mode="mono", burn="hard")).json()["id"]
+    client._store.update(mono_id, status="SUCCESS", progress=100)
+    mono_dir = client._tmp / mono_id
+    mono_dir.mkdir(parents=True, exist_ok=True)
+    write_srt(
+        [Subtitle(1, 0.0, 2.0, "第一行主语\n第二行谓语")],
+        mono_dir / "translated.srt",
+    )
+
+    mono_ass = client.get(f"/api/tasks/{mono_id}/subtitle?format=ass")
+    assert mono_ass.status_code == 200
+    mono_dialogues = [ln for ln in mono_ass.text.splitlines() if ln.startswith("Dialogue:")]
+    assert len(mono_dialogues) == 1
+    assert ",Primary,,0,0,0,,第一行主语\\N第二行谓语" in mono_dialogues[0]
+    assert ",Secondary," not in mono_ass.text
+
+    # 2. 双语任务存在 subtitles.ass 时：
+    #    - ?locale=original&format=ass 必须基于 original.srt 按单语生成，绝不返回 translated subtitles.ass
+    #    - translated.srt 更新时间晚于 subtitles.ass 时，必须重新生成而不是返回过期缓存
+    #    - burn="soft" 时忽略残留的 subtitles.ass
+    bi_id = client.post("/api/tasks", json=_payload(mode="bilingual", burn="hard", subtitleStyle="dark_box")).json()["id"]
+    client._store.update(bi_id, status="SUCCESS", progress=100)
+    bi_dir = client._tmp / bi_id
+    bi_dir.mkdir(parents=True, exist_ok=True)
+    srt_path = bi_dir / "translated.srt"
+    orig_path = bi_dir / "original.srt"
+    ass_path = bi_dir / "subtitles.ass"
+    write_srt([Subtitle(1, 0.0, 2.0, "Hello\n你好（新版）")], srt_path)
+    write_srt([Subtitle(1, 0.0, 2.0, "Original line 1\nOriginal line 2")], orig_path)
+    ass_path.write_text("[Script Info]\n; stale persisted ass\n", encoding="utf-8")
+
+    # 即使 subtitles.ass 存在，?locale=original&format=ass 也必须导出原文字幕（单语保序）
+    orig_ass = client.get(f"/api/tasks/{bi_id}/subtitle?locale=original&format=ass")
+    assert orig_ass.status_code == 200
+    assert f"{bi_id}.original.ass" in orig_ass.headers["content-disposition"]
+    assert "; stale persisted ass" not in orig_ass.text
+    orig_dialogues = [ln for ln in orig_ass.text.splitlines() if ln.startswith("Dialogue:")]
+    assert len(orig_dialogues) == 1
+    assert ",Primary,,0,0,0,,Original line 1\\NOriginal line 2" in orig_dialogues[0]
+
+    # 把 subtitles.ass 的 mtime 设早于 translated.srt -> 必须重新生成最新 ASS
+    srt_mtime = srt_path.stat().st_mtime
+    os.utime(ass_path, (srt_mtime - 10, srt_mtime - 10))
+    refreshed_ass = client.get(f"/api/tasks/{bi_id}/subtitle?format=ass")
+    assert refreshed_ass.status_code == 200
+    assert "; stale persisted ass" not in refreshed_ass.text
+    assert "你好（新版）" in refreshed_ass.text
+    assert ",Secondary," in refreshed_ass.text
+
+    # 将任务切为 burn="soft" 后，即使 subtitles.ass mtime 更新也不复用旧硬烧录文件
+    os.utime(ass_path, (srt_mtime + 10, srt_mtime + 10))
+    client._store.update(bi_id, burn="soft")
+    soft_ass = client.get(f"/api/tasks/{bi_id}/subtitle?format=ass")
+    assert soft_ass.status_code == 200
+    assert "; stale persisted ass" not in soft_ass.text
+    assert "你好（新版）" in soft_ass.text

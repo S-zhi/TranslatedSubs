@@ -47,7 +47,7 @@ _SLOT_CONFIG_KEYS = {
         "batch_size", "local_batch_size", "timeout_seconds", "concurrency",
     },
     "tts": {"voice", "target_lang", "bilingual", "speed", "model_id", "output_format"},
-    "render.subtitle": {"mode"},
+    "render.subtitle": {"mode", "style"},
     "render.dub_mux": {"original_voice_mode"},
 }
 
@@ -139,6 +139,9 @@ def validate_plugin_plan(value: object) -> dict[str, Any]:
             concurrency = config["concurrency"]
             if type(concurrency) is not int or not 1 <= concurrency <= 256:
                 raise ValueError("invalid translation concurrency in plugin plan")
+        if purpose == "render.subtitle" and "style" in config:
+            if config["style"] is not None and not isinstance(config["style"], str):
+                raise ValueError("invalid subtitle style in plugin plan")
         copied_slots[purpose] = {
             "plugin_id": plugin_id,
             "implementation_version": implementation_version,
@@ -262,6 +265,7 @@ def resolve_plugin_plan(
     tts_enabled: bool,
     tts_voice: str,
     original_voice_mode: str,
+    subtitle_style: str | None = None,
     settings: Any = None,
     engines: Any = None,
     plugin_defaults: Mapping[str, Any] | None = None,
@@ -379,8 +383,12 @@ def resolve_plugin_plan(
                 "concurrency": resolve_translate_concurrency(getattr(engine_record, "concurrency", 1)),
             }, resolved_plugin_defaults,
         )
+        render_subtitle_config: dict[str, Any] = {"mode": burn}
+        normalized_style = (subtitle_style or "").strip() or None
+        if normalized_style is not None:
+            render_subtitle_config["style"] = normalized_style
         slots["render.subtitle"] = _slot(
-            "render", {"mode": burn}, resolved_plugin_defaults
+            "render", render_subtitle_config, resolved_plugin_defaults
         )
 
         if tts_enabled:
@@ -464,6 +472,7 @@ def ensure_plan(
         tts_enabled=bool(record.tts_enabled),
         tts_voice=record.tts_voice,
         original_voice_mode=record.original_voice_mode,
+        subtitle_style=getattr(record, "subtitle_style", None),
         settings=settings,
         engines=plan_engines,
     )

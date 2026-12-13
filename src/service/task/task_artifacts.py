@@ -29,7 +29,7 @@ from src.service.task.task import task_error_boundary
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
 
 BROWSER_PREVIEW_EXTENSIONS = {
-    ".txt", ".srt", ".vtt", ".json", ".md", ".log", ".csv",
+    ".txt", ".srt", ".vtt", ".ass", ".json", ".md", ".log", ".csv",
     ".jpg", ".jpeg", ".png", ".gif", ".webp", ".mp4", ".webm", ".mov",
 }
 
@@ -265,12 +265,22 @@ def download_dubbed(
 
 
 SubtitleLocale = Literal["translated", "original"]
-SubtitleFormat = Literal["srt", "vtt"]
+SubtitleFormat = Literal["srt", "vtt", "ass"]
 
 _SUBTITLE_LOCALE_FILES: dict[str, str] = {
     "translated": TRANSLATED_SRT,
     "original": ORIGINAL_SRT,
 }
+
+
+def _is_fresh_persisted_ass(ass_path: Path, srt_path: Path) -> bool:
+    """确认已落盘的 subtitles.ass 为普通文件且不早于当前源 SRT。"""
+    if ass_path.is_symlink() or not ass_path.is_file():
+        return False
+    try:
+        return ass_path.stat().st_mtime_ns >= srt_path.stat().st_mtime_ns
+    except OSError:
+        return False
 
 
 def download_subtitle(
@@ -402,6 +412,48 @@ def download_subtitle_route(
         return Response(
             content=vtt_text.encode("utf-8"),
             media_type="text/vtt; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    if fmt == "ass":
+        from src.core.ass_utils import ASS_FILENAME, build_ass
+        from src.core.ffmpeg_utils import probe_resolution
+
+        rec = store.get(task_id)
+        style = getattr(rec, "subtitle_style", None) if rec else None
+        is_bilingual = (
+            False
+            if locale == "original"
+            else (getattr(rec, "mode", None) == "bilingual")
+        )
+        ass_path = compat.task_dir(task_id) / ASS_FILENAME
+        if (
+            locale == "translated"
+            and getattr(rec, "burn", None) == "hard"
+            and _is_fresh_persisted_ass(ass_path, path)
+        ):
+            return FileResponse(
+                ass_path,
+                media_type="text/plain; charset=utf-8",
+                filename=filename,
+            )
+
+        _, source_path, _ = AssetResolver.resolve_source(task_id)
+        resolution = (
+            probe_resolution(source_path, compat.settings.ffprobe_bin)
+            if source_path is not None
+            else None
+        )
+        res_x, res_y = resolution if resolution else (1280, 720)
+        ass_text = build_ass(
+            parse_srt(path),
+            style=style,
+            play_res_x=res_x,
+            play_res_y=res_y,
+            bilingual=is_bilingual,
+        )
+        return Response(
+            content=ass_text.encode("utf-8"),
+            media_type="text/plain; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
     return FileResponse(path, media_type="application/x-subrip", filename=filename)

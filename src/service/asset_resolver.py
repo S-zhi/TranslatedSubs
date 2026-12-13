@@ -464,20 +464,21 @@ class AssetResolver:
             return
 
         step_artifacts_map = {
-            "BURNING": [*OUTPUT_VIDEO_NAMES, "output_dubbed.mp4", "dubbed.wav", "dubbed_mix.wav"],
+            "BURNING": [*OUTPUT_VIDEO_NAMES, "subtitles.ass", "output_dubbed.mp4", "dubbed.wav", "dubbed_mix.wav"],
             "SYNTHESIZING": ["tts_source.wav", "dubbed.wav", "dubbed_mix.wav", "output_dubbed.mp4"],
             "DUBBING": ["tts_source.wav", "background.wav", "background.meta.json", "vocal_stem.wav", "dubbed_mix.wav", "output_dubbed.mp4"],
-            "TRANSLATING": [TRANSLATED_SRT, *OUTPUT_VIDEO_NAMES],
-            "TRANSCRIBING": [ORIGINAL_SRT, TRANSLATED_SRT, *OUTPUT_VIDEO_NAMES],
-            "EXTRACTING": [AUDIO_FILENAME, "audio.meta.json", "vocal.wav", "vocal.meta.json", ORIGINAL_SRT, TRANSLATED_SRT, *OUTPUT_VIDEO_NAMES],
-            "DOWNLOADING": [AUDIO_FILENAME, "audio.meta.json", "vocal.wav", "vocal.meta.json", ORIGINAL_SRT, TRANSLATED_SRT, *OUTPUT_VIDEO_NAMES],
+            "TRANSLATING": [TRANSLATED_SRT, *OUTPUT_VIDEO_NAMES, "subtitles.ass"],
+            "TRANSCRIBING": [ORIGINAL_SRT, TRANSLATED_SRT, *OUTPUT_VIDEO_NAMES, "subtitles.ass"],
+            "EXTRACTING": [AUDIO_FILENAME, "audio.meta.json", "vocal.wav", "vocal.meta.json", ORIGINAL_SRT, TRANSLATED_SRT, *OUTPUT_VIDEO_NAMES, "subtitles.ass"],
+            "DOWNLOADING": [AUDIO_FILENAME, "audio.meta.json", "vocal.wav", "vocal.meta.json", ORIGINAL_SRT, TRANSLATED_SRT, *OUTPUT_VIDEO_NAMES, "subtitles.ass"],
         }
 
         to_remove_names = set(step_artifacts_map.get(current_step, [
-            AUDIO_FILENAME, ORIGINAL_SRT, TRANSLATED_SRT, *OUTPUT_VIDEO_NAMES
+            AUDIO_FILENAME, ORIGINAL_SRT, TRANSLATED_SRT, *OUTPUT_VIDEO_NAMES, "subtitles.ass"
         ]))
 
         to_remove_names.add("tmp_burn.srt")
+        to_remove_names.add("tmp_burn.ass")
         to_remove_names.add(".vocal.wav.tmp")
 
         for name in to_remove_names:

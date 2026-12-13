@@ -59,11 +59,12 @@ class FFmpegRenderSession(BuiltinSessionBase):
             or self._context.purpose != request.purpose
         ):
             raise self._error("invalid_input", "render request identity does not match invocation")
-        expected_config = (
-            {"mode": request.mode}
-            if valid_subtitle
-            else {"original_voice_mode": request.original_voice_mode}
-        )
+        if valid_subtitle:
+            expected_config: dict[str, object] = {"mode": request.mode}
+            if request.style is not None or "style" in self._config:
+                expected_config["style"] = request.style
+        else:
+            expected_config = {"original_voice_mode": request.original_voice_mode}
         if self._config != expected_config:
             raise self._error(
                 "invalid_input", "render request differs from its frozen configuration"
@@ -115,17 +116,26 @@ class FFmpegRenderSession(BuiltinSessionBase):
         self._check_cancelled()
         try:
             if isinstance(request, SubtitleRenderRequest):
-                burn_kwargs = {
+                burn_kwargs: dict[str, object] = {
                     "on_progress": lambda progress: self._report(progress.percent),
                     "mode": request.mode,
                     "output_path": request.output_video,
                 }
                 burn_params = inspect.signature(subtitle_burner.burn_subtitles).parameters
-                if "cancel_check" in burn_params or any(
+                has_var_kw = any(
                     param.kind is inspect.Parameter.VAR_KEYWORD
                     for param in burn_params.values()
-                ):
+                )
+                if "cancel_check" in burn_params or has_var_kw:
                     burn_kwargs["cancel_check"] = self._check_cancelled
+                if request.style is not None:
+                    burn_kwargs["style"] = request.style
+                if request.bilingual is not None and ("bilingual" in burn_params or has_var_kw):
+                    burn_kwargs["bilingual"] = request.bilingual
+                if "persist_ass" in burn_params or has_var_kw:
+                    burn_kwargs["persist_ass"] = (
+                        request.output_video.name == output_video_filename(request.mode)
+                    )
                 result = subtitle_burner.burn_subtitles(
                     request.source_video,
                     request.translated_srt,

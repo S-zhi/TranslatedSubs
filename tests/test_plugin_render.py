@@ -237,9 +237,96 @@ def test_subtitle_hard_burn_cancellation_prevents_libx264_fallback(tmp_path, mon
     monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "resolve_burn_encoder", lambda _bin: "h264_videotoolbox")
     monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "ensure_task_dir", lambda _tid: tmp_path)
     monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "probe_duration", lambda *_args: 10.0)
+    monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "probe_resolution", lambda *_args: (1280, 720))
     monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "run_ffmpeg", fake_run_ffmpeg)
 
     with pytest.raises(PluginCancelled):
         session.run(_video_request(tmp_path, video, srt, mode="hard"))
     assert calls == ["h264_videotoolbox"]
-    assert not (tmp_path / "tmp_burn.srt").exists()
+    assert not (tmp_path / "tmp_burn.ass").exists()
+    assert not (tmp_path / "subtitles.ass").exists()
+
+
+def test_ffmpeg_render_session_persists_ass_for_normal_hard_render_and_respects_bilingual(
+    tmp_path, monkeypatch
+):
+    video = tmp_path / "source.mp4"
+    srt = tmp_path / "translated.srt"
+    video.write_bytes(b"video")
+    srt.write_text("1\n00:00:00,000 --> 00:00:02,000\nFirst line\nSecond line\n", encoding="utf-8")
+
+    context = FakeContext(task_id="task_pipeline_hard", task_dir=tmp_path, purpose="render.subtitle")
+    session = subtitle_ffmpeg.factory.create_session(
+        {"mode": "hard", "style": "dark_box"},
+        context,
+    )
+
+    def fake_run_ffmpeg(cmd, on_tick=None, **kwargs):
+        Path(cmd[-1]).write_bytes(b"\x00\x00\x00\x18ftypisom")
+
+    monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "has_subtitles_filter", lambda _bin: True)
+    monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "resolve_burn_encoder", lambda _bin: "libx264")
+    monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "ensure_task_dir", lambda _tid: tmp_path)
+    monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "probe_duration", lambda *_args: 10.0)
+    monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "probe_resolution", lambda *_args: (1920, 1080))
+    monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "run_ffmpeg", fake_run_ffmpeg)
+
+    request = SubtitleRenderRequest(
+        stage="render",
+        operation="subtitle",
+        purpose="render.subtitle",
+        source_video=video,
+        translated_srt=srt,
+        output_video=tmp_path / "output_hard.mp4",
+        mode="hard",
+        style="dark_box",
+        bilingual=False,
+    )
+    result = session.run(request)
+    assert result == SubtitleRenderResult(video_path=(tmp_path / "output_hard.mp4").resolve())
+
+    ass_file = tmp_path / "subtitles.ass"
+    assert ass_file.is_file()
+    ass_text = ass_file.read_text(encoding="utf-8")
+    assert "PlayResX: 1920" in ass_text
+    assert ",3," in ass_text
+    dialogues = [ln for ln in ass_text.splitlines() if ln.startswith("Dialogue:")]
+    assert len(dialogues) == 1
+    assert ",Primary,,0,0,0,,First line\\NSecond line" in dialogues[0]
+
+
+def test_ffmpeg_render_session_temporary_reburn_preserves_existing_ass(tmp_path, monkeypatch):
+    video = tmp_path / "source.mp4"
+    srt = tmp_path / "translated.srt"
+    video.write_bytes(b"video")
+    srt.write_text("1\n00:00:00,000 --> 00:00:02,000\nHello\n你好\n", encoding="utf-8")
+    ass_file = tmp_path / "subtitles.ass"
+    ass_file.write_text("; existing persisted ass\n", encoding="utf-8")
+
+    context = FakeContext(task_id="task_reburn_tmp", task_dir=tmp_path, purpose="render.subtitle")
+    session = subtitle_ffmpeg.factory.create_session({"mode": "hard"}, context)
+    temp_out = tmp_path / (".reburn-" + "e" * 32 + ".mp4")
+
+    def fake_run_ffmpeg(cmd, on_tick=None, **kwargs):
+        Path(cmd[-1]).write_bytes(b"\x00\x00\x00\x18ftypisom")
+
+    monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "has_subtitles_filter", lambda _bin: True)
+    monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "resolve_burn_encoder", lambda _bin: "libx264")
+    monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "ensure_task_dir", lambda _tid: tmp_path)
+    monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "probe_duration", lambda *_args: 10.0)
+    monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "probe_resolution", lambda *_args: (1280, 720))
+    monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "run_ffmpeg", fake_run_ffmpeg)
+
+    request = SubtitleRenderRequest(
+        stage="render",
+        operation="subtitle",
+        purpose="render.subtitle",
+        source_video=video,
+        translated_srt=srt,
+        output_video=temp_out,
+        mode="hard",
+        bilingual=True,
+    )
+    result = session.run(request)
+    assert result == SubtitleRenderResult(video_path=temp_out.resolve())
+    assert ass_file.read_text(encoding="utf-8") == "; existing persisted ass\n"

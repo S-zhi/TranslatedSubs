@@ -700,7 +700,17 @@ export const LOCALIZED_TEXT = {
     "译文字幕（SRT）": "Translated subtitles (SRT)",
     "译文字幕（VTT）": "Translated subtitles (VTT)",
     "原文字幕（SRT）": "Original subtitles (SRT)",
-    "原文字幕（VTT）": "Original subtitles (VTT)"
+    "原文字幕（VTT）": "Original subtitles (VTT)",
+    "字幕样式": "Subtitle style",
+    "经典影院双语（默认）": "Classic cinema bilingual (default)",
+    "经典影院双语": "Classic cinema bilingual",
+    "黑底沉浸框": "Dark immersive box",
+    "移动端大字": "Mobile large",
+    "仅在硬烧录模式下生效；双语支持主副分层样式。": "Applies in hard-burn mode only; bilingual subtitles use primary/secondary layered styling.",
+    "选择重新烧录时的硬字幕样式预设": "Choose hard-subtitle style preset for re-burning",
+    "样式": "Style",
+    "字幕样式预设": "Subtitle style preset",
+    "跟随任务设置": "Follow task setting"
   },
   "hi": {
     "创作工作台": "रचनात्मक कार्यक्षेत्र",
@@ -1402,7 +1412,17 @@ export const LOCALIZED_TEXT = {
     "译文字幕（SRT）": "अनुवादित उपशीर्षक (SRT)",
     "译文字幕（VTT）": "अनुवादित उपशीर्षक (VTT)",
     "原文字幕（SRT）": "मूल उपशीर्षक (SRT)",
-    "原文字幕（VTT）": "मूल उपशीर्षक (VTT)"
+    "原文字幕（VTT）": "मूल उपशीर्षक (VTT)",
+    "字幕样式": "उपशीर्षक शैली",
+    "经典影院双语（默认）": "क्लासिक सिनेमा द्विभाषी (डिफ़ॉल्ट)",
+    "经典影院双语": "क्लासिक सिनेमा द्विभाषी",
+    "黑底沉浸框": "डार्क इमर्सिव बॉक्स",
+    "移动端大字": "मोबाइल बड़ा फ़ॉन्ट",
+    "仅在硬烧录模式下生效；双语支持主副分层样式。": "केवल हार्ड-बर्न मोड में लागू होता है; द्विभाषी उपशीर्षक प्राथमिक/द्वितीयक स्तरित शैली का उपयोग करते हैं।",
+    "选择重新烧录时的硬字幕样式预设": "पुनः बर्न करने के लिए हार्ड-उपशीर्षक शैली प्रीसेट चुनें",
+    "样式": "शैली",
+    "字幕样式预设": "उपशीर्षक शैली प्रीसेट",
+    "跟随任务设置": "कार्य सेटिंग का पालन करें"
   },
   "es": {
     "创作工作台": "Espacio creativo",
@@ -2104,7 +2124,17 @@ export const LOCALIZED_TEXT = {
     "译文字幕（SRT）": "Subtítulos traducidos (SRT)",
     "译文字幕（VTT）": "Subtítulos traducidos (VTT)",
     "原文字幕（SRT）": "Subtítulos originales (SRT)",
-    "原文字幕（VTT）": "Subtítulos originales (VTT)"
+    "原文字幕（VTT）": "Subtítulos originales (VTT)",
+    "字幕样式": "Estilo de subtítulos",
+    "经典影院双语（默认）": "Cine clásico bilingüe (predeterminado)",
+    "经典影院双语": "Cine clásico bilingüe",
+    "黑底沉浸框": "Caja oscura inmersiva",
+    "移动端大字": "Móvil grande",
+    "仅在硬烧录模式下生效；双语支持主副分层样式。": "Solo se aplica en modo quemado duro; los subtítulos bilingües usan estilo jerárquico primario/secundario.",
+    "选择重新烧录时的硬字幕样式预设": "Elegir el ajuste de estilo para volver a quemar",
+    "样式": "Estilo",
+    "字幕样式预设": "Ajuste de estilo de subtítulos",
+    "跟随任务设置": "Seguir ajuste de la tarea"
   },
   "ar": {
     "创作工作台": "مساحة الإبداع",
@@ -2806,7 +2836,17 @@ export const LOCALIZED_TEXT = {
     "译文字幕（SRT）": "ترجمات مترجمة (SRT)",
     "译文字幕（VTT）": "ترجمات مترجمة (VTT)",
     "原文字幕（SRT）": "ترجمات أصلية (SRT)",
-    "原文字幕（VTT）": "ترجمات أصلية (VTT)"
+    "原文字幕（VTT）": "ترجمات أصلية (VTT)",
+    "字幕样式": "نمط الترجمة",
+    "经典影院双语（默认）": "سينمائي كلاسيكي ثنائي اللغة (افتراضي)",
+    "经典影院双语": "سينمائي كلاسيكي ثنائي اللغة",
+    "黑底沉浸框": "صندوق داكن غامر",
+    "移动端大字": "خط كبير للجوال",
+    "仅在硬烧录模式下生效；双语支持主副分层样式。": "يسري فقط في وضع الدمج الدائم؛ تدعم الترجمة ثنائية اللغة تنسيقًا متدرجًا للسطر الرئيسي والفرعي.",
+    "选择重新烧录时的硬字幕样式预设": "اختر نمط الترجمة المدمجة عند إعادة الحرق",
+    "样式": "النمط",
+    "字幕样式预设": "إعداد نمط الترجمة",
+    "跟随任务设置": "اتباع إعداد المهمة"
   },
   "fr": {
     "创作工作台": "Espace de création",
@@ -3508,7 +3548,17 @@ export const LOCALIZED_TEXT = {
     "译文字幕（SRT）": "Sous-titres traduits (SRT)",
     "译文字幕（VTT）": "Sous-titres traduits (VTT)",
     "原文字幕（SRT）": "Sous-titres originaux (SRT)",
-    "原文字幕（VTT）": "Sous-titres originaux (VTT)"
+    "原文字幕（VTT）": "Sous-titres originaux (VTT)",
+    "字幕样式": "Style des sous-titres",
+    "经典影院双语（默认）": "Cinéma classique bilingue (par défaut)",
+    "经典影院双语": "Cinéma classique bilingue",
+    "黑底沉浸框": "Boîte sombre immersive",
+    "移动端大字": "Mobile grand format",
+    "仅在硬烧录模式下生效；双语支持主副分层样式。": "Actif uniquement en gravure dure ; les sous-titres bilingues utilisent un style hiérarchisé principal/secondaire.",
+    "选择重新烧录时的硬字幕样式预设": "Choisir le préréglage de style pour re-graver",
+    "样式": "Style",
+    "字幕样式预设": "Préréglage de style des sous-titres",
+    "跟随任务设置": "Suivre le réglage de la tâche"
   },
   "pt": {
     "创作工作台": "Espaço de criação",
@@ -4210,7 +4260,17 @@ export const LOCALIZED_TEXT = {
     "译文字幕（SRT）": "Legendas traduzidas (SRT)",
     "译文字幕（VTT）": "Legendas traduzidas (VTT)",
     "原文字幕（SRT）": "Legendas originais (SRT)",
-    "原文字幕（VTT）": "Legendas originais (VTT)"
+    "原文字幕（VTT）": "Legendas originais (VTT)",
+    "字幕样式": "Estilo da legenda",
+    "经典影院双语（默认）": "Cinema clássico bilíngue (padrão)",
+    "经典影院双语": "Cinema clássico bilíngue",
+    "黑底沉浸框": "Caixa escura imersiva",
+    "移动端大字": "Móvel grande",
+    "仅在硬烧录模式下生效；双语支持主副分层样式。": "Aplicado apenas no modo de gravação fixa; legendas bilíngues usam estilo em camadas principal/secundário.",
+    "选择重新烧录时的硬字幕样式预设": "Escolha a predefinição de estilo para regravar",
+    "样式": "Estilo",
+    "字幕样式预设": "Predefinição de estilo de legenda",
+    "跟随任务设置": "Seguir configuração da tarefa"
   },
   "ru": {
     "创作工作台": "Творческая студия",
@@ -4912,7 +4972,17 @@ export const LOCALIZED_TEXT = {
     "译文字幕（SRT）": "Переведенные субтитры (SRT)",
     "译文字幕（VTT）": "Переведенные субтитры (VTT)",
     "原文字幕（SRT）": "Оригинальные субтитры (SRT)",
-    "原文字幕（VTT）": "Оригинальные субтитры (VTT)"
+    "原文字幕（VTT）": "Оригинальные субтитры (VTT)",
+    "字幕样式": "Стиль субтитров",
+    "经典影院双语（默认）": "Классический кинотеатр (двуязычный, по умолчанию)",
+    "经典影院双语": "Классический кинотеатр (двуязычный)",
+    "黑底沉浸框": "Тёмная подложка",
+    "移动端大字": "Крупный для мобильных",
+    "仅在硬烧录模式下生效；双语支持主副分层样式。": "Применяется только при жёстком вшивании; двуязычные субтитры используют иерархический стиль.",
+    "选择重新烧录时的硬字幕样式预设": "Выберите пресет стиля для повторного прожига",
+    "样式": "Стиль",
+    "字幕样式预设": "Пресет стиля субтитров",
+    "跟随任务设置": "Как в настройках задачи"
   }
 };
 export const LOCALIZED_TEMPLATES = {

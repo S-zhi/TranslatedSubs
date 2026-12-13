@@ -20,6 +20,7 @@ from types import MappingProxyType
 from typing import Callable, Optional
 
 from src.config import settings, task_dir
+from src.core.ass_utils import remove_ass_artifact
 from src.plugin_system import (
     AudioExtractRequest,
     AudioExtractResult,
@@ -105,6 +106,7 @@ class PipelineParams:
     tts_model: Optional[str] = None
     tts_provider: str = "kokoro"
     original_voice_mode: str = "keep"
+    subtitle_style: Optional[str] = None
 
 
 @dataclass
@@ -712,11 +714,14 @@ class SubtitleBurningHandler(PipelineHandler):
             if legacy:
                 legacy_output.replace(output)
         slot = context._slot("render.subtitle")
+        slot_style = slot.get("config", {}).get("style") if isinstance(slot, dict) else None
         request = SubtitleRenderRequest(
             stage="render", operation="subtitle", purpose="render.subtitle",
             source_video=context.resources.video_path,
             translated_srt=context.resources.translated_srt_path,
             output_video=output, mode=params.burn,
+            style=slot_style,
+            bilingual=params.mode == "bilingual",
         )
         result = context.invoke(
             "render.subtitle", request, stage="render", operation="subtitle",
@@ -728,6 +733,8 @@ class SubtitleBurningHandler(PipelineHandler):
             },
             legacy_compatible=context.legacy_cache and output.is_file(),
         )
+        if params.burn == "soft":
+            remove_ass_artifact(context.directory)
         context.resources.output_video_path = result.video_path if result else output
         context.emit("BURNING", 94 if params.tts_enabled else 100)
 

@@ -777,6 +777,33 @@ def test_reburn_400_on_burn_error(client, tmp_path, monkeypatch):
     assert "测试失败" in r.json()["detail"]
 
 
+def test_reburn_accepts_subtitle_style_override_and_rejects_non_string(client, tmp_path, monkeypatch):
+    """请求体中的 subtitleStyle 透传到 burn_subtitles 并落库，非字符串返回 400。"""
+    called = {}
+
+    def fake_burn(video, srt, task_id, on_progress=None, *, mode="hard", output_path=None, style=None):
+        called["mode"] = mode
+        called["style"] = style
+        from src.core.subtitle_burner import BurnResult
+        out = Path(output_path)
+        out.write_bytes(b"\x00\x00\x00\x18ftypisom")
+        return BurnResult(output_path=out, mode=mode, filesize=out.stat().st_size)
+
+    monkeypatch.setattr("src.core.subtitle_burner.burn_subtitles", fake_burn)
+    (tmp_path / client._tid / "source.mp4").write_bytes(b"OLD")
+
+    bad = client.post(f"/api/tasks/{client._tid}/subtitles/burn", json={"subtitleStyle": 123})
+    assert bad.status_code == 400
+
+    r = client.post(
+        f"/api/tasks/{client._tid}/subtitles/burn",
+        json={"mode": "hard", "subtitleStyle": "dark_box"},
+    )
+    assert r.status_code == 200
+    assert called == {"mode": "hard", "style": "dark_box"}
+    assert client._store.get(client._tid).subtitle_style == "dark_box"
+
+
 def test_write_locks_leak_cleanup(client, monkeypatch):
     """测试创建任务并保存字幕后触发锁生成，然后删除任务或清理任务，验证 _write_locks 是否成功回收。"""
     from src.handler.subtitle_editor import _write_locks, _lock_for
@@ -885,3 +912,110 @@ def test_write_locks_capacity_pruning(monkeypatch):
 
     for k in list(_write_locks.keys()):
         release_lock(k)
+
+
+def test_save_subtitles_and_batch_invalidate_persisted_ass_export(client, tmp_path, monkeypatch):
+    """硬重烧落盘 subtitles.ass 后，覆盖保存译文（单轨或批量）必须清除旧 ASS，且版本保存/失败保存不误删。"""
+    tid = client._tid
+    task_dir = tmp_path / tid
+    (task_dir / "source.mp4").write_bytes(b"OLD")
+
+    def fake_burn(video, srt, task_id, on_progress=None, *, mode="hard", output_path=None, style=None, **kw):
+        from src.core.subtitle_burner import BurnResult
+        out = Path(output_path)
+        out.write_bytes(b"\x00\x00\x00\x18ftypisom")
+        return BurnResult(output_path=out, mode=mode, filesize=out.stat().st_size)
+
+    monkeypatch.setattr("src.core.subtitle_burner.burn_subtitles", fake_burn)
+    monkeypatch.setattr("src.service.subtitle_reburn.probe_resolution", lambda p, b: (1280, 720))
+    monkeypatch.setattr("src.handler.tasks.task_dir", lambda target_tid: tmp_path / target_tid)
+
+    # 1. 硬重烧生成 subtitles.ass
+    reburn_resp = client.post(
+        f"/api/tasks/{tid}/subtitles/burn",
+        json={"mode": "hard", "subtitleStyle": "dark_box"},
+    )
+    assert reburn_resp.status_code == 200
+    ass_path = task_dir / "subtitles.ass"
+    assert ass_path.is_file()
+    initial_ass = ass_path.read_text(encoding="utf-8")
+    assert client.get(f"/api/tasks/{tid}/file", params={"path": "subtitles.ass"}).status_code == 200
+
+    # 2. 保存命名版本不覆盖 translated.srt，不删除 subtitles.ass
+    ver_resp = client.put(
+        f"/api/tasks/{tid}/subtitles",
+        json={
+            "locale": "translated",
+            "version": "v2",
+            "entries": [{"index": 1, "start": 0.0, "end": 1.5, "text": "版本二译文"}],
+        },
+    )
+    assert ver_resp.status_code == 200
+    assert ass_path.is_file()
+    assert ass_path.read_text(encoding="utf-8") == initial_ass
+
+    # 3. 仅覆盖 original.srt 不删除 subtitles.ass
+    orig_resp = client.put(
+        f"/api/tasks/{tid}/subtitles",
+        json={
+            "locale": "original",
+            "entries": [{"index": 1, "start": 0.0, "end": 1.5, "text": "Updated original"}],
+        },
+    )
+    assert orig_resp.status_code == 200
+    assert ass_path.is_file()
+
+    # 3.5 保存校验失败时不删除 subtitles.ass
+    bad_save = client.put(
+        f"/api/tasks/{tid}/subtitles",
+        json={
+            "locale": "translated",
+            "entries": [{"index": 1, "start": 3.0, "end": 1.0, "text": "非法逆序时间"}],
+        },
+    )
+    assert bad_save.status_code == 422
+    assert ass_path.is_file()
+    assert ass_path.read_text(encoding="utf-8") == initial_ass
+
+    # 4. 覆盖保存 translated.srt（单轨 PUT）必须清除旧 subtitles.ass，且 ?format=ass 返回新内容
+    save_resp = client.put(
+        f"/api/tasks/{tid}/subtitles",
+        json={
+            "locale": "translated",
+            "entries": [{"index": 1, "start": 1.0, "end": 3.25, "text": "单轨修改后的译文"}],
+        },
+    )
+    assert save_resp.status_code == 200
+    assert not ass_path.exists()
+    assert client.get(f"/api/tasks/{tid}/file", params={"path": "subtitles.ass"}).status_code == 404
+    ass_after_single = client.get(f"/api/tasks/{tid}/subtitle?format=ass")
+    assert ass_after_single.status_code == 200
+    assert "单轨修改后的译文" in ass_after_single.text
+    assert "0:00:01.00,0:00:03.25" in ass_after_single.text
+
+    # 5. 再次硬重烧落盘后，通过 PUT /subtitles/batch 批量保存双轨同样清除旧 subtitles.ass
+    assert client.post(f"/api/tasks/{tid}/subtitles/burn", json={"mode": "hard"}).status_code == 200
+    assert ass_path.is_file()
+
+    batch_resp = client.put(
+        f"/api/tasks/{tid}/subtitles/batch",
+        json={
+            "documents": [
+                {
+                    "locale": "original",
+                    "entries": [{"index": 1, "start": 2.0, "end": 4.5, "text": "Batch original"}],
+                },
+                {
+                    "locale": "translated",
+                    "entries": [{"index": 1, "start": 2.0, "end": 4.5, "text": "批量修改后的译文"}],
+                },
+            ]
+        },
+    )
+    assert batch_resp.status_code == 200
+    assert not ass_path.exists()
+    ass_after_batch = client.get(f"/api/tasks/{tid}/subtitle?format=ass")
+    assert ass_after_batch.status_code == 200
+    assert "批量修改后的译文" in ass_after_batch.text
+    assert "0:00:02.00,0:00:04.50" in ass_after_batch.text
+    assert "单轨修改后的译文" not in ass_after_batch.text
