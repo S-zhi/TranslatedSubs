@@ -131,6 +131,7 @@ class SubtitleRenderRequest(PluginRequest):
     output_video: Path
     mode: Literal["hard", "soft"]
     style: str | None = None
+    bilingual: bool | None = None
 
 
 @dataclass(frozen=True)

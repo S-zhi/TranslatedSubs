@@ -122,13 +122,20 @@ class FFmpegRenderSession(BuiltinSessionBase):
                     "output_path": request.output_video,
                 }
                 burn_params = inspect.signature(subtitle_burner.burn_subtitles).parameters
-                if "cancel_check" in burn_params or any(
+                has_var_kw = any(
                     param.kind is inspect.Parameter.VAR_KEYWORD
                     for param in burn_params.values()
-                ):
+                )
+                if "cancel_check" in burn_params or has_var_kw:
                     burn_kwargs["cancel_check"] = self._check_cancelled
                 if request.style is not None:
                     burn_kwargs["style"] = request.style
+                if request.bilingual is not None and ("bilingual" in burn_params or has_var_kw):
+                    burn_kwargs["bilingual"] = request.bilingual
+                if "persist_ass" in burn_params or has_var_kw:
+                    burn_kwargs["persist_ass"] = (
+                        request.output_video.name == output_video_filename(request.mode)
+                    )
                 result = subtitle_burner.burn_subtitles(
                     request.source_video,
                     request.translated_srt,

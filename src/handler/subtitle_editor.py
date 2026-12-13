@@ -25,6 +25,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from src.config import ORIGINAL_SRT, OUTPUT_VIDEO_NAMES, TRANSLATED_SRT, task_dir
+from src.core.ass_utils import remove_ass_artifact
 from src.core.srt_utils import Subtitle, parse_srt, read_srt_content, write_srt
 from src.handler.deps import get_store, require_api_token
 from src.plugin_system import PluginCancelled, PluginError
@@ -428,6 +429,9 @@ def _save_subtitle_documents(
                 if restore_operation(store, previous, token) is None:
                     raise HTTPException(status_code=409, detail="字幕保存时任务状态已改变")
                 publication.discard_backups()
+                if version is None and any(locale == "translated" for locale, _, _, _ in targets):
+                    if remove_ass_artifact(d):
+                        _sync_directory(d)
             except BaseException:
                 if publication is not None:
                     publication.restore()

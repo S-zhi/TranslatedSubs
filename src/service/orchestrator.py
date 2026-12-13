@@ -20,6 +20,7 @@ from types import MappingProxyType
 from typing import Callable, Optional
 
 from src.config import settings, task_dir
+from src.core.ass_utils import remove_ass_artifact
 from src.plugin_system import (
     AudioExtractRequest,
     AudioExtractResult,
@@ -720,6 +721,7 @@ class SubtitleBurningHandler(PipelineHandler):
             translated_srt=context.resources.translated_srt_path,
             output_video=output, mode=params.burn,
             style=slot_style,
+            bilingual=params.mode == "bilingual",
         )
         result = context.invoke(
             "render.subtitle", request, stage="render", operation="subtitle",
@@ -731,6 +733,8 @@ class SubtitleBurningHandler(PipelineHandler):
             },
             legacy_compatible=context.legacy_cache and output.is_file(),
         )
+        if params.burn == "soft":
+            remove_ass_artifact(context.directory)
         context.resources.output_video_path = result.video_path if result else output
         context.emit("BURNING", 94 if params.tts_enabled else 100)
 

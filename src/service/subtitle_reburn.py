@@ -13,7 +13,7 @@ from pathlib import Path
 
 from src.config import output_video_filename, settings, task_dir
 from src.config.config import settings_scope
-from src.core.ass_utils import build_ass
+from src.core.ass_utils import build_ass, remove_ass_artifact, write_ass_artifact
 from src.core.ffmpeg_utils import probe_resolution
 from src.core.srt_utils import parse_srt
 from src.plugin_system import PluginCancelled, PluginError, SubtitleRenderRequest
@@ -86,7 +86,7 @@ def _render_slot(record: TaskRecord, mode: str, subtitle_style: str | None = Non
     effective_style = (
         requested_style
         if requested_style is not None
-        else (config.get("style") or getattr(record, "subtitle_style", None))
+        else (getattr(record, "subtitle_style", None) or config.get("style"))
     )
     if effective_style is not None:
         config["style"] = effective_style
@@ -380,22 +380,36 @@ def _persist_ass_artifact(
     subtitle: Path,
     style: str | None,
     business: dict,
+    *,
+    bilingual: bool | None = None,
 ) -> None:
-    """Persist subtitles.ass in the task directory after hard reburn commits."""
-    ass_path = directory / "subtitles.ass"
-    if ass_path.is_symlink():
-        return
+    """Persist subtitles.ass atomically after hard reburn commits; remove stale file on failure."""
     try:
         subs = parse_srt(subtitle)
         if not subs:
+            if remove_ass_artifact(directory):
+                _sync_directory(directory)
             return
         ffprobe_bin = str(business.get("ffprobe_bin") or settings.ffprobe_bin)
         resolution = probe_resolution(video, ffprobe_bin)
         res_x, res_y = resolution if resolution else (1280, 720)
-        ass_text = build_ass(subs, style=style, play_res_x=res_x, play_res_y=res_y)
-        ass_path.write_text(ass_text, encoding="utf-8")
+        ass_text = build_ass(
+            subs,
+            style=style,
+            play_res_x=res_x,
+            play_res_y=res_y,
+            bilingual=bilingual,
+        )
+        written = write_ass_artifact(directory, ass_text)
+        if written is not None:
+            _sync_directory(directory)
     except Exception:
         logger.debug("生成字幕导出文件 subtitles.ass 跳过或失败", exc_info=True)
+        if remove_ass_artifact(directory):
+            try:
+                _sync_directory(directory)
+            except OSError:
+                pass
 
 
 def reburn_task(
@@ -432,6 +446,7 @@ def reburn_task(
             selected_mode = previous.burn if mode is None else mode
             if selected_mode not in ("hard", "soft"):
                 raise SubtitleOperationError("非法的 burn 模式", status_code=400)
+            is_bilingual = getattr(previous, "mode", None) == "bilingual"
             slot = _render_slot(previous, selected_mode, subtitle_style=subtitle_style)
             selected_style = slot["config"].get("style")
             business = _business_snapshot(previous)
@@ -444,6 +459,7 @@ def reburn_task(
                 stage="render", operation="subtitle", purpose="render.subtitle",
                 source_video=video.absolute(), translated_srt=subtitle.absolute(),
                 output_video=temporary, mode=selected_mode, style=selected_style,
+                bilingual=is_bilingual,
             )
             with settings_scope(business):
                 get_plugin_manager().run(
@@ -491,7 +507,17 @@ def reburn_task(
                 raise PluginCancelled("字幕重新烧录提交时任务状态已改变")
             publication.discard_backups()
             if selected_mode == "hard":
-                _persist_ass_artifact(directory, video, subtitle, selected_style, business)
+                _persist_ass_artifact(
+                    directory,
+                    video,
+                    subtitle,
+                    selected_style,
+                    business,
+                    bilingual=is_bilingual,
+                )
+            else:
+                if remove_ass_artifact(directory):
+                    _sync_directory(directory)
             return output
         except BaseException:
             if publication is not None:

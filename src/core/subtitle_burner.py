@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from src.config import settings, ensure_task_dir, output_video_filename
-from src.core.ass_utils import DEFAULT_ASS_STYLE, build_ass
+from src.core.ass_utils import DEFAULT_ASS_STYLE, build_ass, write_ass_artifact
 from src.core.ffmpeg_utils import (
     has_encoder,
     has_subtitles_filter,
@@ -151,6 +151,8 @@ def burn_subtitles(
     output_path: Path | str | None = None,
     cancel_check: Optional[Callable[[], None]] = None,
     style: Optional[str] = None,
+    bilingual: Optional[bool] = None,
+    persist_ass: Optional[bool] = None,
 ) -> BurnResult:
     """把字幕烧录 / 内封到视频，默认输出任务目录的模式化成品。
 
@@ -158,6 +160,9 @@ def burn_subtitles(
         mode: "hard" 硬烧录（重编码）；"soft" 软字幕（内封可开关）。
         output_path: 可选的任务目录内 MP4 路径，供宿主先生成临时成品。
         style: 硬烧录模式下的 ASS 样式预设名称，默认 classic_bilingual。
+        bilingual: 显式指定是否为双语字幕；False 时保持单语多行顺序，不拆分为主副行。
+        persist_ass: 硬烧录成功后是否持久化任务目录下的 subtitles.ass。
+            默认在输出路径为最终成品文件名（output_hard.mp4）时持久化，临时重烧路径跳过。
 
     Raises:
         BurnError: 输入缺失、模式非法、ffmpeg 失败或产物缺失。
@@ -220,6 +225,7 @@ def burn_subtitles(
             style=style or DEFAULT_ASS_STYLE,
             play_res_x=play_res_x,
             play_res_y=play_res_y,
+            bilingual=bilingual,
         )
         tmp_burn_path.write_text(ass_text, encoding="utf-8")
         selected_encoder = resolve_burn_encoder(settings.ffmpeg_bin)
@@ -293,10 +299,18 @@ def burn_subtitles(
     if not out_path.exists() or out_path.stat().st_size == 0:
         raise BurnError("ffmpeg 执行完成但未生成有效输出文件")
 
-    if mode == "hard" and output_path is None and ass_text is not None:
-        ass_export = out_dir / "subtitles.ass"
-        if not ass_export.is_symlink():
-            ass_export.write_text(ass_text, encoding="utf-8")
+    if cancel_check is not None:
+        cancel_check()
+    if _is_task_cancelled(task_id):
+        raise BurnError("字幕烧录已取消")
+
+    should_persist_ass = (
+        bool(persist_ass)
+        if persist_ass is not None
+        else (out_path.name == output_video_filename(mode))
+    )
+    if mode == "hard" and should_persist_ass and ass_text is not None:
+        write_ass_artifact(out_dir, ass_text)
 
     if on_progress is not None and total:
         on_progress(BurnProgress(percent=100.0, processed_seconds=total, total_seconds=total))

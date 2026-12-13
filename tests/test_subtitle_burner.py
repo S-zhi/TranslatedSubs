@@ -447,3 +447,74 @@ def test_burn_hard_bilingual_ass_real(tmp_path, monkeypatch):
     assert "PlayResY: 120" in ass_text
     assert "Hello \\{ASS\\} \\\\ test" in ass_text
     assert "你好世界" in ass_text
+
+
+def test_hard_burn_mono_mode_preserves_two_line_cue_order(tmp_path, monkeypatch):
+    video = tmp_path / "source.mp4"
+    video.write_bytes(b"fakevideo")
+    srt = tmp_path / "translated.srt"
+    write_srt([Subtitle(1, 0.0, 2.0, "Top line first\nBottom line second")], srt)
+    out_dir = tmp_path / "out"
+    seen_tmp_ass = []
+
+    def fake_run(cmd, on_tick=None, **kw):
+        seen_tmp_ass.append((out_dir / "tmp_burn.ass").read_text(encoding="utf-8"))
+        Path(cmd[-1]).write_bytes(b"out")
+
+    monkeypatch.setattr(sb, "has_subtitles_filter", lambda _b: True)
+    monkeypatch.setattr(sb, "resolve_burn_encoder", lambda _b: "libx264")
+    monkeypatch.setattr(sb, "ensure_task_dir", _ensure(out_dir))
+    monkeypatch.setattr(sb, "probe_duration", lambda p, b: 10.0)
+    monkeypatch.setattr(sb, "probe_resolution", lambda p, b: (1280, 720))
+    monkeypatch.setattr(sb, "run_ffmpeg", fake_run)
+
+    burn_subtitles(video, srt, "task_mono", mode="hard", bilingual=False)
+    assert len(seen_tmp_ass) == 1
+    for content in (seen_tmp_ass[0], (out_dir / "subtitles.ass").read_text(encoding="utf-8")):
+        dialogues = [ln for ln in content.splitlines() if ln.startswith("Dialogue:")]
+        assert len(dialogues) == 1
+        assert ",Primary,,0,0,0,,Top line first\\NBottom line second" in dialogues[0]
+        assert ",Secondary," not in content
+
+
+def test_hard_burn_persists_ass_for_canonical_output_and_protects_temporary_reburn(
+    inputs, tmp_path, monkeypatch
+):
+    video, srt = inputs
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+
+    def fake_run(cmd, on_tick=None, **kw):
+        Path(cmd[-1]).write_bytes(b"out")
+
+    monkeypatch.setattr(sb, "has_subtitles_filter", lambda _b: True)
+    monkeypatch.setattr(sb, "resolve_burn_encoder", lambda _b: "libx264")
+    monkeypatch.setattr(sb, "ensure_task_dir", _ensure(out_dir))
+    monkeypatch.setattr(sb, "probe_duration", lambda p, b: 10.0)
+    monkeypatch.setattr(sb, "probe_resolution", lambda p, b: (1920, 1080))
+    monkeypatch.setattr(sb, "run_ffmpeg", fake_run)
+
+    # Normal pipeline passes explicit canonical output_path -> persists subtitles.ass
+    canonical = out_dir / "output_hard.mp4"
+    burn_subtitles(video, srt, "task_persist", mode="hard", output_path=canonical, style="dark_box")
+    ass_path = out_dir / "subtitles.ass"
+    assert ass_path.is_file()
+    initial_ass = ass_path.read_text(encoding="utf-8")
+    assert "PlayResX: 1920" in initial_ass
+
+    # Temporary reburn output_path must not touch persisted subtitles.ass
+    ass_path.write_text("; previous published ass\n", encoding="utf-8")
+    temporary = out_dir / (".reburn-" + "b" * 32 + ".mp4")
+    burn_subtitles(video, srt, "task_persist", mode="hard", output_path=temporary, style="mobile_large")
+    assert ass_path.read_text(encoding="utf-8") == "; previous published ass\n"
+
+    # Explicit persist_ass=False also skips overwriting persisted subtitles.ass
+    burn_subtitles(
+        video,
+        srt,
+        "task_persist",
+        mode="hard",
+        output_path=canonical,
+        persist_ass=False,
+    )
+    assert ass_path.read_text(encoding="utf-8") == "; previous published ass\n"

@@ -6,12 +6,16 @@
 from __future__ import annotations
 
 import logging
+import os
+import tempfile
+from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from src.core.srt_utils import Subtitle
 
 logger = logging.getLogger(__name__)
 
+ASS_FILENAME = "subtitles.ass"
 DEFAULT_ASS_STYLE = "classic_bilingual"
 DEFAULT_PLAY_RES_X = 1280
 DEFAULT_PLAY_RES_Y = 720
@@ -129,16 +133,40 @@ def _escape_ass(text: str) -> str:
     return escaped.replace("\n", "\\N")
 
 
-def _split_bilingual_lines(text: str) -> tuple[str, str | None]:
+def _is_bilingual_mode(
+    *,
+    bilingual: bool | None = None,
+    mode: str | None = None,
+) -> bool:
+    """解析字幕语言模式：显式单语模式禁止拆分双行，未指定时默认兼容双语渲染。"""
+    if mode is not None:
+        normalized = str(mode).strip().lower()
+        if normalized == "mono":
+            mode_flag = False
+        elif normalized == "bilingual":
+            mode_flag = True
+        else:
+            logger.warning("未知字幕语言模式 %r，按单语模式处理", mode)
+            mode_flag = False
+        if bilingual is not None and bool(bilingual) != mode_flag:
+            raise ValueError(f"bilingual={bilingual!r} 与 mode={mode!r} 冲突")
+        return mode_flag
+    if bilingual is not None:
+        return bool(bilingual)
+    return True
+
+
+def _split_bilingual_lines(text: str, *, bilingual: bool = True) -> tuple[str, str | None]:
     """拆分「原文\\n译文」双语文本为 (主行译文, 副行原文)。
 
-    当只有 1 行或 3 行及以上非空文本时，全部按主行渲染以容忍人工编辑后的多行字幕。
+    当 `bilingual=False`（单语模式）或非双行文本时，保持原有自上而下的换行顺序，
+    全部按单一 Primary 事件渲染，避免反转单语多行句子的阅读顺序。
     """
     normalized = str(text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     if not normalized:
         return "", None
     lines = [line.strip() for line in normalized.splitlines() if line.strip()]
-    if len(lines) == 2:
+    if bilingual and len(lines) == 2:
         original_line, translated_line = lines
         return translated_line, original_line
     return "\n".join(lines), None
@@ -172,8 +200,11 @@ def build_ass(
     play_res_x: int = DEFAULT_PLAY_RES_X,
     play_res_y: int = DEFAULT_PLAY_RES_Y,
     margin: int | None = None,
+    bilingual: bool | None = None,
+    mode: str | None = None,
 ) -> str:
     """将字幕列表生成为完整的 ASS 文本。"""
+    is_bilingual = _is_bilingual_mode(bilingual=bilingual, mode=mode)
     res_x = int(play_res_x) if play_res_x and int(play_res_x) > 0 else DEFAULT_PLAY_RES_X
     res_y = int(play_res_y) if play_res_y and int(play_res_y) > 0 else DEFAULT_PLAY_RES_Y
     base_dim = min(res_x, res_y)
@@ -234,7 +265,10 @@ def build_ass(
         end_s = max(start_s + 0.01, float(sub.end))
         start_ts = format_ass_timestamp(start_s)
         end_ts = format_ass_timestamp(end_s)
-        primary_text, secondary_text = _split_bilingual_lines(sub.text)
+        primary_text, secondary_text = _split_bilingual_lines(
+            sub.text,
+            bilingual=is_bilingual,
+        )
         if not primary_text:
             continue
         if secondary_text is not None:
@@ -250,3 +284,39 @@ def build_ass(
             )
 
     return "\n".join([*header, *events]) + "\n"
+
+
+def write_ass_artifact(directory: Path, ass_text: str) -> Path | None:
+    """将 ASS 导出文件原子写入任务目录的 subtitles.ass，拒绝符号链接或目录目标。"""
+    root = Path(directory).resolve()
+    ass_path = root / ASS_FILENAME
+    if ass_path.is_symlink() or (ass_path.exists() and not ass_path.is_file()):
+        return None
+    fd, tmp_name = tempfile.mkstemp(prefix=".subtitles-", suffix=".ass.tmp", dir=root)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(ass_text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if ass_path.is_symlink() or (ass_path.exists() and not ass_path.is_file()):
+            return None
+        os.replace(tmp_path, ass_path)
+        return ass_path
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+def remove_ass_artifact(directory: Path) -> bool:
+    """安全删除任务目录下已失效的 subtitles.ass（忽略符号链接与非普通文件）。"""
+    root = Path(directory).resolve()
+    ass_path = root / ASS_FILENAME
+    if ass_path.is_symlink() or not ass_path.is_file():
+        return False
+    try:
+        if ass_path.resolve().parent != root:
+            return False
+        ass_path.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False

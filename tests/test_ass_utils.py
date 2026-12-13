@@ -89,3 +89,50 @@ def test_build_ass_presets_and_unknown_style_fallback(caplog):
         unknown = build_ass([Subtitle(1, 0.0, 1.0, "a\nb")], style="nonexistent_preset")
     assert unknown == classic
     assert any("nonexistent_preset" in rec.message for rec in caplog.records)
+
+
+def test_build_ass_preserves_multiline_order_for_mono_mode():
+    import pytest
+
+    cue = Subtitle(1, 1.0, 3.5, "First sentence half.\nSecond sentence half.")
+
+    for kwargs in ({"mode": "mono"}, {"bilingual": False}):
+        ass = build_ass([cue], **kwargs)
+        dialogues = [ln for ln in ass.splitlines() if ln.startswith("Dialogue:")]
+        assert len(dialogues) == 1
+        assert dialogues[0].startswith("Dialogue: 1,0:00:01.00,0:00:03.50,Primary,,0,0,0,,")
+        assert dialogues[0].endswith(",First sentence half.\\NSecond sentence half.")
+        assert ",Secondary," not in ass
+
+    for kwargs in ({"mode": "bilingual"}, {"bilingual": True}):
+        ass = build_ass([cue], **kwargs)
+        dialogues = [ln for ln in ass.splitlines() if ln.startswith("Dialogue:")]
+        assert len(dialogues) == 2
+        assert ",Secondary," in dialogues[0]
+        assert dialogues[0].endswith(",First sentence half.")
+        assert ",Primary," in dialogues[1]
+        assert dialogues[1].endswith(",Second sentence half.")
+
+    with pytest.raises(ValueError, match="冲突"):
+        build_ass([cue], bilingual=False, mode="bilingual")
+
+
+def test_write_and_remove_ass_artifact_handles_regular_and_symlink_targets(tmp_path):
+    from src.core.ass_utils import remove_ass_artifact, write_ass_artifact
+
+    written = write_ass_artifact(tmp_path, "[Script Info]\n; fresh\n")
+    assert written == (tmp_path / "subtitles.ass").resolve()
+    assert written.read_text(encoding="utf-8") == "[Script Info]\n; fresh\n"
+    assert not list(tmp_path.glob(".subtitles-*.tmp"))
+
+    assert remove_ass_artifact(tmp_path) is True
+    assert not (tmp_path / "subtitles.ass").exists()
+    assert remove_ass_artifact(tmp_path) is False
+
+    # Symlink target must be ignored by both write and remove
+    outside = tmp_path / "target.txt"
+    outside.write_text("keep-me", encoding="utf-8")
+    (tmp_path / "subtitles.ass").symlink_to(outside)
+    assert write_ass_artifact(tmp_path, "overwrite") is None
+    assert remove_ass_artifact(tmp_path) is False
+    assert outside.read_text(encoding="utf-8") == "keep-me"

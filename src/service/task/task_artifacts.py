@@ -273,6 +273,16 @@ _SUBTITLE_LOCALE_FILES: dict[str, str] = {
 }
 
 
+def _is_fresh_persisted_ass(ass_path: Path, srt_path: Path) -> bool:
+    """确认已落盘的 subtitles.ass 为普通文件且不早于当前源 SRT。"""
+    if ass_path.is_symlink() or not ass_path.is_file():
+        return False
+    try:
+        return ass_path.stat().st_mtime_ns >= srt_path.stat().st_mtime_ns
+    except OSError:
+        return False
+
+
 def download_subtitle(
     *,
     task_id: str,
@@ -405,18 +415,28 @@ def download_subtitle_route(
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
     if fmt == "ass":
-        ass_path = compat.task_dir(task_id) / "subtitles.ass"
-        if locale == "translated" and ass_path.is_file() and not ass_path.is_symlink():
+        from src.core.ass_utils import ASS_FILENAME, build_ass
+        from src.core.ffmpeg_utils import probe_resolution
+
+        rec = store.get(task_id)
+        style = getattr(rec, "subtitle_style", None) if rec else None
+        is_bilingual = (
+            False
+            if locale == "original"
+            else (getattr(rec, "mode", None) == "bilingual")
+        )
+        ass_path = compat.task_dir(task_id) / ASS_FILENAME
+        if (
+            locale == "translated"
+            and getattr(rec, "burn", None) == "hard"
+            and _is_fresh_persisted_ass(ass_path, path)
+        ):
             return FileResponse(
                 ass_path,
                 media_type="text/plain; charset=utf-8",
                 filename=filename,
             )
-        from src.core.ass_utils import build_ass
-        from src.core.ffmpeg_utils import probe_resolution
 
-        rec = store.get(task_id)
-        style = getattr(rec, "subtitle_style", None) if rec else None
         _, source_path, _ = AssetResolver.resolve_source(task_id)
         resolution = (
             probe_resolution(source_path, compat.settings.ffprobe_bin)
@@ -429,6 +449,7 @@ def download_subtitle_route(
             style=style,
             play_res_x=res_x,
             play_res_y=res_y,
+            bilingual=is_bilingual,
         )
         return Response(
             content=ass_text.encode("utf-8"),
