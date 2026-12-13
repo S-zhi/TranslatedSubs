@@ -2,7 +2,9 @@ import asyncio
 
 import pytest
 
-from src.mcp_server.tools import SubtitleMcpTools
+from mcp.server import MCPServer
+
+from src.mcp_server.tools import SubtitleMcpTools, register_tools
 from src.store import DEFAULT_TRANSLATION_ENGINE_ID
 
 
@@ -337,3 +339,38 @@ def test_artifacts_subtitle_task_preserves_burn_filename_and_unknown_fallback(bu
             "download_url": "http://business.test/api/tasks/task_sub/custom",
         },
     ]
+
+
+def test_registered_start_pipeline_uses_local_tiny_default_when_model_omitted():
+    server = MCPServer(name="Test MCP")
+    api = FakeBusinessApi()
+    register_tools(server, api)
+
+    _run(server.call_tool("start_subtitle_pipeline", {"url": "https://example.test/video"}))
+
+    assert api.created_payload == {
+        "url": "https://example.test/video",
+        "sourceLang": "en",
+        "targetLang": "zh-CN",
+        "mode": "mono",
+        "burn": "hard",
+        "model": "local:tiny",
+        "engine": DEFAULT_TRANSLATION_ENGINE_ID,
+        "needSubtitle": True,
+    }
+
+
+def test_registered_start_pipeline_preserves_explicit_model():
+    server = MCPServer(name="Test MCP")
+    api = FakeBusinessApi()
+    register_tools(server, api)
+
+    _run(
+        server.call_tool(
+            "start_subtitle_pipeline",
+            {"url": "https://example.test/video", "model": "local:small"},
+        )
+    )
+
+    assert api.created_payload is not None
+    assert api.created_payload["model"] == "local:small"

@@ -37,6 +37,8 @@ def test_tool_schema_contains_parameter_descriptions_and_constraints():
     assert start_schema["properties"]["target_lang"]["default"] == "zh-CN"
     assert start_schema["properties"]["mode"]["enum"] == ["mono", "bilingual"]
     assert start_schema["properties"]["burn"]["enum"] == ["hard", "soft"]
+    assert start_schema["properties"]["model"]["default"] == "local:tiny"
+    assert "local:tiny" in start_schema["properties"]["model"]["description"]
     assert start_schema["properties"]["need_subtitle"]["description"]
     assert tools["list_tasks"].input_schema["properties"]["limit"]["minimum"] == 1
     assert tools["list_tasks"].input_schema["properties"]["limit"]["maximum"] == 200

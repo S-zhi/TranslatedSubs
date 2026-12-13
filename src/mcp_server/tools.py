@@ -369,8 +369,8 @@ def register_tools(server: Any, api: BusinessApiClient | None = None) -> Subtitl
         ] = "hard",
         model: Annotated[
             str,
-            Field(description="语音识别模型名称，默认 small。"),
-        ] = "small",
+            Field(description="语音识别模型名称，默认 local:tiny。"),
+        ] = "local:tiny",
         need_subtitle: Annotated[
             bool,
             Field(description="是否执行语音识别和翻译；false 时只执行下载相关能力。"),
