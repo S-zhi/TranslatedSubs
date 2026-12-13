@@ -562,3 +562,43 @@ def test_generate_timeline_audio_wraps_missing_and_unreadable_srt_as_tts_error(
             valid, valid, tmp_path / "out4.wav",
             target_lang="zh-CN", voice="zf_001",
         )
+
+
+def test_tts_load_subtitles_skips_blank_zero_and_invalid_timelines(tmp_path, monkeypatch):
+    srt_path = tmp_path / "mixed.srt"
+    srt_path.write_text(
+        "1\n --> \nblank\n\n"
+        "2\n00:00:00,500 -->   \nmissing end\n\n"
+        "3\n00:00:00,000 --> 00:00:00,000\nzero\n\n"
+        "4\nA --> B\ntext arrow\n\n"
+        "5\n00:00:01,000 --> 00:00:02,500\nValid line\n",
+        encoding="utf-8",
+    )
+    subs = tts._load_subtitles(srt_path, "译文字幕")
+    assert [(sub.start, sub.end, sub.text) for sub in subs] == [(1.0, 2.5, "Valid line")]
+
+    seen = []
+
+    class FakePipeline:
+        def __call__(self, text, **kwargs):
+            seen.append(text)
+            yield SimpleNamespace(audio=np.full(2400, 0.1, dtype=np.float32))
+
+    monkeypatch.setattr(tts, "_pipeline", lambda language: FakePipeline())
+    output = tmp_path / "mixed.wav"
+    tts.generate_timeline_audio(
+        srt_path, srt_path, output, target_lang="en", voice="af_heart", duration=3.0,
+    )
+    assert seen == ["Valid line"]
+
+    all_invalid = tmp_path / "all_invalid.srt"
+    all_invalid.write_text(
+        "1\n --> \nblank\n\n"
+        "2\n00:00:00,000 --> 00:00:00,000\nzero\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(tts.TTSError, match="译文字幕中没有可配音的文本"):
+        tts.generate_timeline_audio(
+            all_invalid, all_invalid, tmp_path / "empty.wav",
+            target_lang="en", voice="af_heart",
+        )
