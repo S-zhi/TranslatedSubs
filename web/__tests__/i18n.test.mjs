@@ -70,6 +70,7 @@ test("queue and storage status, diagnostic hints, and templates localize in ever
     "配音失败",
     "配音中",
     "下载配音视频",
+    "示例模式：配音视频下载占位",
     "请在本地模型设置中下载并检查 Whisper 模型",
     "检查设置页中的模型密钥或已保存的翻译引擎配置",
     "需要 API Token",

@@ -90,6 +90,7 @@ export function initPreview() {
   stageEl = $("#previewStage");
   listEl = $("#previewList");
   lastStageId = undefined;
+  selectedTrack = "subtitled";
   currentStage = null;
   subscribe(renderPreview);
   if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
@@ -107,10 +108,18 @@ function renderPreview() {
   renderList(completed);
 
   const sel = completed.find((t) => t.id === state.previewId) || completed[0] || null;
-  const selKey = sel ? `${sel.id}:${sel.ttsStatus || ""}:${sel.resourceStatus || ""}` : null;
+  const selKey = sel ? `${sel.id}:${sel.resourceStatus || ""}` : null;
   if (selKey !== lastStageId) {
     renderStage(sel);
     lastStageId = selKey;
+  } else if (sel && currentStage && currentStage.kind === "task") {
+    if (selectedTrack === "dubbed" && sel.ttsStatus !== "SUCCESS") {
+      renderStage(sel);
+    } else if (currentStage.locale !== getLocale()) {
+      updateStageLocale(sel);
+    } else {
+      syncStageDubbedTrack(sel);
+    }
   } else if (currentStage && currentStage.locale !== getLocale()) {
     updateStageLocale(sel);
   }
@@ -175,6 +184,18 @@ function updateStageLocale(sel) {
   }
   currentStage.locale = getLocale();
   applyStageCopy(currentStage);
+}
+
+function syncStageDubbedTrack(sel) {
+  if (!stageEl || !currentStage || currentStage.kind !== "task") return;
+  if (!stageEl.contains(currentStage.stage)) {
+    renderStage(sel);
+    return;
+  }
+  currentStage.task = sel;
+  const dubbedState = dubbedTrackState(sel);
+  currentStage.dubbedTrack.disabled = dubbedState.disabled;
+  currentStage.dubbedTrack.title = dubbedState.title;
 }
 
 function setButtonLabel(button, iconClass, label, title = label) {
@@ -297,12 +318,10 @@ function renderStage(sel) {
   const subtitledTrack = stageTrack("subtitled", track === "subtitled");
   const dubbedTrack = stageTrack("dubbed", track === "dubbed");
   tracks.append(sourceTrack, subtitledTrack, dubbedTrack);
-
   const langTag = stageTag("");
   const modeTag = stageTag("");
   const burnTag = stageTag("");
   tags.append(tracks, langTag, modeTag, burnTag);
-
   const actions = el("div", "stage__actions");
   const folder = el("button", "btn btn--ghost btn--sm");
   folder.type = "button";

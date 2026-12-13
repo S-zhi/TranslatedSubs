@@ -268,6 +268,8 @@ def sse_payload(rec: Any, *, to_out: Callable[[Any], Any]) -> str:
         "errorCode": rec.error_code,
         "resourceStatus": out.resourceStatus,
         "outputs": out.outputs,
+        "ttsStatus": getattr(out, "ttsStatus", getattr(rec, "tts_status", "DISABLED")),
+        "ttsError": getattr(out, "ttsError", getattr(rec, "tts_error", None)),
     }
     return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
 
@@ -282,7 +284,7 @@ def progress_events(
 ) -> Iterable[str]:
     """生成任务 SSE 事件，包含心跳、终态和超时重连事件。"""
 
-    last: tuple[str, int, str | None] | None = None
+    last: tuple[Any, ...] | None = None
     start_time = time.time()
     last_sent = time.time()
     timeout_sec = max(1, settings.stream_timeout_sec)
@@ -292,7 +294,13 @@ def progress_events(
             yield 'data: {"error":"任务不存在"}\n\n'
             return
 
-        snapshot = (rec.status, rec.progress, rec.current_step)
+        snapshot = (
+            rec.status,
+            rec.progress,
+            rec.current_step,
+            getattr(rec, "tts_status", None),
+            getattr(rec, "tts_error", None),
+        )
         now = time.time()
         if snapshot != last:
             if rec.status in TERMINAL:
