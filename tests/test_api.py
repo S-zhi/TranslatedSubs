@@ -98,6 +98,44 @@ def test_create_task(client):
     assert data["ttsStatus"] == "DISABLED"
 
 
+def test_saving_local_whisper_without_card_allows_task_creation(client, monkeypatch):
+    from src.handler import model_settings as settings_routes
+
+    monkeypatch.setattr(settings_routes.model_manager, "is_ready", lambda name: name == "base")
+    monkeypatch.setattr(settings_routes.model_manager, "list_models", lambda: [
+        {"name": "base", "status": "READY"},
+    ])
+    saved = client.put("/api/settings/models", json={
+        "whisper": {"provider": "local", "model": "local:base", "enabled": True},
+    })
+    assert saved.status_code == 200, saved.text
+    created = client.post("/api/tasks", json=_payload(model="local:base"))
+    assert created.status_code == 201, created.text
+    assert created.json()["status"] == "PENDING"
+
+
+def test_create_task_persists_webhook_url(client):
+    response = client.post("/api/tasks", json=_payload(
+        webhookUrl="https://hooks.example/translatedsubs",
+    ))
+    assert response.status_code == 201
+    record = client._store.get(response.json()["id"])
+    assert record.webhook_url == "https://hooks.example/translatedsubs"
+
+    snake = client.post("/api/tasks", json=_payload(
+        url="https://example.com/other",
+        webhook_url="https://hooks.example/snake",
+    ))
+    assert snake.status_code == 201
+    assert client._store.get(snake.json()["id"]).webhook_url == "https://hooks.example/snake"
+
+    rejected = client.post("/api/tasks", json=_payload(
+        url="https://example.com/bad-hook",
+        webhookUrl="ftp://hooks.example/nope",
+    ))
+    assert rejected.status_code == 422
+
+
 def test_create_task_persists_tts_options(client):
     response = client.post("/api/tasks", json=_payload(
         ttsEnabled=True, ttsVoice="zm_010", originalVoiceMode="lower",

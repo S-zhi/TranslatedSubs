@@ -310,6 +310,7 @@ def test_burn_hard_real(tmp_path, monkeypatch):
 
 def test_resolve_burn_encoder_platform_policies(monkeypatch):
     monkeypatch.setattr(sb, "has_encoder", lambda _bin, name: name in {"h264_videotoolbox", "h264_nvenc"})
+    monkeypatch.setattr(sb, "cuda_driver_available", lambda: True)
     assert sb.resolve_burn_encoder("ffmpeg", "auto", platform="darwin") == "h264_videotoolbox"
     assert sb.resolve_burn_encoder("ffmpeg", "auto", platform="linux") == "h264_nvenc"
     assert sb.resolve_burn_encoder("ffmpeg", "auto", platform="win32") == "h264_nvenc"
@@ -319,6 +320,14 @@ def test_resolve_burn_encoder_platform_policies(monkeypatch):
     monkeypatch.setattr(sb, "has_encoder", lambda _bin, _name: False)
     assert sb.resolve_burn_encoder("ffmpeg", "auto", platform="darwin") == "libx264"
     assert sb.resolve_burn_encoder("ffmpeg", "auto", platform="linux") == "libx264"
+
+
+def test_auto_burn_encoder_falls_back_to_libx264_without_cuda_driver(monkeypatch):
+    monkeypatch.setattr(sb, "has_encoder", lambda _bin, name: name == "h264_nvenc")
+    monkeypatch.setattr(sb, "cuda_driver_available", lambda: False)
+    assert sb.detect_hardware_burn_encoders("ffmpeg", platform="linux") == []
+    assert sb.resolve_burn_encoder("ffmpeg", "auto", platform="linux") == "libx264"
+    assert sb.resolve_burn_encoder("ffmpeg", "auto", platform="win32") == "libx264"
 
 
 def test_hard_burn_falls_back_to_libx264_when_hw_encoder_fails(inputs, tmp_path, monkeypatch):

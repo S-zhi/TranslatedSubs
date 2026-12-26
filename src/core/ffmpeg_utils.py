@@ -5,10 +5,12 @@
 
 from __future__ import annotations
 
+import ctypes
 import logging
 import re
 import shutil
 import subprocess
+import sys
 import threading
 from collections import deque
 from pathlib import Path
@@ -73,6 +75,7 @@ def probe_resolution(path: Path | str, ffprobe_bin: str = "ffprobe") -> Optional
 
 _subtitles_filter_cache: dict[tuple[object, ...], bool] = {}
 _encoders_cache: dict[tuple[object, ...], frozenset[str]] = {}
+_cuda_driver_available: Optional[bool] = None
 _ENCODER_LINE_RE = re.compile(r"^\s*[VAS][.A-Z]{5}\s+(\S+)")
 
 
@@ -151,6 +154,35 @@ def has_encoder(ffmpeg_bin: str = "ffmpeg", encoder_name: str = "") -> bool:
     if not name:
         return False
     return name in list_encoders(ffmpeg_bin)
+
+
+def cuda_driver_available() -> bool:
+    """Return True when the NVIDIA CUDA driver library can be loaded.
+
+    FFmpeg builds often advertise ``h264_nvenc`` even on CPU-only machines.
+    Loading ``libcuda.so.1`` / ``nvcuda.dll`` is a cheap usability check that
+    avoids selecting NVENC when the driver is absent.
+    """
+    global _cuda_driver_available
+    if _cuda_driver_available is not None:
+        return _cuda_driver_available
+    candidates: tuple[str, ...]
+    if sys.platform == "win32":
+        candidates = ("nvcuda.dll",)
+    elif sys.platform.startswith("linux"):
+        candidates = ("libcuda.so.1", "libcuda.so")
+    else:
+        _cuda_driver_available = False
+        return False
+    for name in candidates:
+        try:
+            ctypes.CDLL(name)
+        except OSError:
+            continue
+        _cuda_driver_available = True
+        return True
+    _cuda_driver_available = False
+    return False
 
 
 def run_ffmpeg(
