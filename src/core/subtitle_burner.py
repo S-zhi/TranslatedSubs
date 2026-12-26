@@ -23,6 +23,7 @@ from typing import Callable, Optional
 from src.config import settings, ensure_task_dir, output_video_filename
 from src.core.ass_utils import DEFAULT_ASS_STYLE, build_ass, write_ass_artifact
 from src.core.ffmpeg_utils import (
+    cuda_driver_available,
     has_encoder,
     has_subtitles_filter,
     probe_duration,
@@ -75,6 +76,23 @@ def platform_hardware_burn_candidates(platform: Optional[str] = None) -> tuple[s
     return ("h264_nvenc",)
 
 
+def hardware_encoder_usable(
+    ffmpeg_bin: str,
+    encoder: str,
+    *,
+    platform: Optional[str] = None,
+) -> bool:
+    """Return True when ffmpeg advertises *encoder* and the matching device works."""
+    if not has_encoder(ffmpeg_bin, encoder):
+        return False
+    if encoder.endswith("_nvenc"):
+        plat = platform or sys.platform
+        if plat == "darwin":
+            return False
+        return cuda_driver_available()
+    return True
+
+
 def detect_hardware_burn_encoders(
     ffmpeg_bin: str = "ffmpeg",
     *,
@@ -84,7 +102,7 @@ def detect_hardware_burn_encoders(
     return [
         candidate
         for candidate in platform_hardware_burn_candidates(platform)
-        if has_encoder(ffmpeg_bin, candidate)
+        if hardware_encoder_usable(ffmpeg_bin, candidate, platform=platform)
     ]
 
 
@@ -100,7 +118,7 @@ def resolve_burn_encoder(
     ).strip()
     if not policy or policy.lower() == "auto":
         for candidate in platform_hardware_burn_candidates(platform):
-            if has_encoder(ffmpeg_bin, candidate):
+            if hardware_encoder_usable(ffmpeg_bin, candidate, platform=platform):
                 return candidate
         return "libx264"
     if policy.lower() == "cpu":

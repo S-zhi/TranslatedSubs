@@ -474,6 +474,7 @@ def create_url_task(
         subtitle_style=subtitle_style,
         plugin_plan_json=prep.plugin_plan_json,
         runtime_config_json=prep.runtime_config_json,
+        webhook_url=getattr(body, "webhookUrl", None),
     )
 
 

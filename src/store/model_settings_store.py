@@ -47,6 +47,60 @@ def _strip_public_readonly(value: Any) -> Any:
     return value
 
 
+def _ensure_whisper_current_card(config: dict[str, Any]) -> dict[str, Any]:
+    """Keep managed Whisper settings selectable after a save.
+
+    ``PUT /api/settings/models`` may enable runtime management with only
+    ``provider`` / ``model``. Without a current card, later task creation
+    fails with ``MODEL_NOT_SELECTED``. Create or select a card so the
+    server is immediately ready to accept subtitle tasks.
+    """
+    models = [item for item in (config.get("models") or []) if isinstance(item, dict)]
+    current = next((item for item in models if item.get("isCurrent")), None)
+    if current is not None:
+        config["models"] = models
+        return config
+    target_model = str(config.get("model") or "").strip()
+    selected = next(
+        (
+            item for item in models
+            if str(item.get("model") or "").strip() == target_model
+        ),
+        None,
+    )
+    if selected is None and models:
+        selected = next((item for item in models if item.get("enabled", True)), models[0])
+    if selected is None:
+        selected = {
+            "id": "whisper-" + uuid.uuid4().hex[:10],
+            "name": target_model or "whisper",
+            "provider": str(config.get("provider") or "local"),
+            "model": target_model or "local:small",
+            "enabled": bool(config.get("enabled", True)),
+            "language": config.get("language", "auto"),
+            "device": config.get("device", "cpu"),
+            "threads": config.get("threads", 4),
+            "wordTimestamps": bool(config.get("wordTimestamps", True)),
+            "isCurrent": True,
+        }
+        models = [selected]
+    else:
+        selected_id = selected.get("id")
+        for item in models:
+            item["isCurrent"] = item.get("id") == selected_id
+        selected["isCurrent"] = True
+        if target_model:
+            selected["model"] = target_model
+        if config.get("provider"):
+            selected["provider"] = config["provider"]
+    config["models"] = models
+    if selected.get("model"):
+        config["model"] = selected["model"]
+    if selected.get("provider"):
+        config["provider"] = selected["provider"]
+    return config
+
+
 def _default_for(kind: str) -> dict[str, Any]:
     value = copy.deepcopy(DEFAULTS[kind])
     value["_runtimeManaged"] = False
@@ -146,6 +200,8 @@ class ModelSettingsStore:
                 if "enabled" in patch:
                     active["enabled"] = patch["enabled"]
                 merged["enabled"] = active.get("enabled", merged.get("enabled", True))
+            if kind == "whisper":
+                merged = _ensure_whisper_current_card(merged)
             submitted_key = patch.get("apiKey")
             if submitted_key:
                 selected_card = next(

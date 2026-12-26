@@ -100,11 +100,19 @@ BUSINESS_DEFAULTS: dict[str, Any] = {
     "local_ct2_inter_threads": 1,
     "local_ct2_intra_threads": 4,
     "retention_days": 30,
+    "webhook_url": "",
+    "webhook_secret": "",
+    "webhook_signature_header": "X-TranslatedSubs-Signature",
+    "webhook_timeout_sec": 10,
+    "webhook_max_retries": 3,
     "lang_names": DEFAULT_LANG_NAMES,
     "target_languages": ["zh-CN", "zh-TW", "en", "ja", "ko", "es", "fr", "de", "ru", "it", "pt", "vi", "th", "ar", "id", "hi", "nl", "pl", "tr", "sv", "uk", "cs", "da", "fi", "el", "he", "hu", "no", "ro", "sk", "af", "ca", "bg", "hr", "ms", "fa", "ta", "sw"],
 }
 
-SECRET_KEYS = frozenset({"api_token", "transcriber_api_key", "cobalt_api_key", "cookies_file", "download_proxy"})
+SECRET_KEYS = frozenset({
+    "api_token", "transcriber_api_key", "cobalt_api_key", "cookies_file",
+    "download_proxy", "webhook_secret",
+})
 
 BUSINESS_MINIMUMS = {
     "pipeline_workers": 1, "download_workers": 1,
@@ -117,6 +125,7 @@ BUSINESS_MINIMUMS = {
     "local_translate_batch_size": 1, "translate_timeout": 1,
     "drive_timeout": 1, "drive_transfer_timeout": 1,
     "local_ct2_inter_threads": 1, "local_ct2_intra_threads": 1,
+    "webhook_timeout_sec": 1, "webhook_max_retries": 0,
 }
 
 BUSINESS_ENUMS = {
@@ -198,6 +207,17 @@ def validate_business_value(key: str, value: Any, *, allow_reset: bool = False) 
         raise ValueError("retention_days must be nonnegative or null")
     if key == "burn_encoder" and not _ENCODER_NAME_RE.fullmatch(value):
         raise ValueError("unsupported value for business setting: burn_encoder")
+    if key == "webhook_url" and value:
+        from urllib.parse import urlsplit
+        parsed = urlsplit(value)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("unsupported value for business setting: webhook_url")
+    if key == "webhook_signature_header" and not _ENCODER_NAME_RE.fullmatch(value.replace("_", "-")):
+        raise ValueError("unsupported value for business setting: webhook_signature_header")
+    if key == "webhook_timeout_sec" and value > 120:
+        raise ValueError("business setting is outside allowed range: webhook_timeout_sec")
+    if key == "webhook_max_retries" and value > 10:
+        raise ValueError("business setting is outside allowed range: webhook_max_retries")
     allowed = BUSINESS_ENUMS.get(key)
     if allowed is not None and value not in allowed:
         raise ValueError(f"unsupported value for business setting: {key}")

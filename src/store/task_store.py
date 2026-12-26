@@ -90,6 +90,7 @@ class TaskRecord:
     plugin_plan_json: Optional[str] = None
     # Non-sensitive runtime routing snapshot captured at task creation.
     runtime_config_json: Optional[str] = None
+    webhook_url: Optional[str] = None
 
     def to_dict(self) -> dict:
         # The plugin plan is internal execution data, never part of API payloads.
@@ -121,7 +122,7 @@ def _portable_artifact_name(value: Optional[str], task_id: str) -> Optional[str]
 class TaskStore(SqliteStore):
     """任务表的增删改查。每次操作开一个短连接，交给 SQLite 处理文件锁。"""
 
-    SCHEMA_VERSION = 2
+    SCHEMA_VERSION = 3
 
     def _ensure_tasks_table(self, conn: sqlite3.Connection) -> None:
         conn.execute(
@@ -163,7 +164,8 @@ class TaskStore(SqliteStore):
                 output_dubbed_video TEXT,
                 subtitle_style TEXT,
                 plugin_plan_json TEXT,
-                runtime_config_json TEXT
+                runtime_config_json TEXT,
+                webhook_url TEXT
             )
             """
         )
@@ -227,6 +229,8 @@ class TaskStore(SqliteStore):
             conn.execute("ALTER TABLE tasks ADD COLUMN plugin_plan_json TEXT")
         if "runtime_config_json" not in cols:
             conn.execute("ALTER TABLE tasks ADD COLUMN runtime_config_json TEXT")
+        if "webhook_url" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN webhook_url TEXT")
         # Older versions persisted absolute output paths. Keep only the
         # task-local name so the database survives volume and OS changes.
         for row in conn.execute(
@@ -283,6 +287,7 @@ class TaskStore(SqliteStore):
         subtitle_style: Optional[str] = None,
         plugin_plan_json: Optional[str] = None,
         runtime_config_json: Optional[str] = None,
+        webhook_url: Optional[str] = None,
     ) -> TaskRecord:
         with self._connect() as conn:
             return self._insert(
@@ -305,6 +310,7 @@ class TaskStore(SqliteStore):
                 subtitle_style=subtitle_style,
                 plugin_plan_json=plugin_plan_json,
                 runtime_config_json=runtime_config_json,
+                webhook_url=webhook_url,
             )
 
     def create_if_no_recent_active(
@@ -354,6 +360,7 @@ class TaskStore(SqliteStore):
             tts_status="PENDING" if kwargs.get("tts_enabled", False) else "DISABLED",
             subtitle_style=kwargs.get("subtitle_style"),
             plugin_plan_json=kwargs.get("plugin_plan_json"),
+            webhook_url=kwargs.get("webhook_url"),
             status="PENDING",
             progress=0,
             created_at=now,
@@ -479,6 +486,7 @@ class TaskStore(SqliteStore):
         assignments = ", ".join(f"{key} = ?" for key in allowed)
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            previous_row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
             result = conn.execute(
                 f"UPDATE tasks SET {assignments} WHERE id = ? AND status = 'BURNING' "
                 "AND current_step = ? AND is_cancelling = 0",
@@ -487,7 +495,10 @@ class TaskStore(SqliteStore):
             if result.rowcount != 1:
                 return None
             row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-        return _row_to_record(row) if row else None
+        previous = _row_to_record(previous_row) if previous_row else None
+        record = _row_to_record(row) if row else None
+        _notify_terminal_transition(previous, record, store=self)
+        return record
 
     def update_if_status(
         self, task_id: str, expected_statuses: tuple[str, ...], **fields
@@ -501,6 +512,7 @@ class TaskStore(SqliteStore):
         statuses = ", ".join("?" for _ in expected_statuses)
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            previous_row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
             result = conn.execute(
                 f"UPDATE tasks SET {assignments} WHERE id = ? AND status IN ({statuses}) "
                 "AND is_cancelling = 0",
@@ -509,7 +521,10 @@ class TaskStore(SqliteStore):
             if result.rowcount != 1:
                 return None
             row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-        return _row_to_record(row) if row else None
+        previous = _row_to_record(previous_row) if previous_row else None
+        record = _row_to_record(row) if row else None
+        _notify_terminal_transition(previous, record, store=self)
+        return record
 
     def delete_if_status(self, task_id: str, expected_statuses: tuple[str, ...]) -> bool:
         """Delete only a terminal record that has not been claimed meanwhile."""
@@ -532,16 +547,31 @@ class TaskStore(SqliteStore):
         assignments = ", ".join(f"{k} = ?" for k in allowed)
         values = list(allowed.values()) + [task_id]
         with self._connect() as conn:
+            previous_row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
             cur = conn.execute(f"UPDATE tasks SET {assignments} WHERE id = ?", values)
             if cur.rowcount == 0:
                 return None
-        return self.get(task_id)
+            row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        previous = _row_to_record(previous_row) if previous_row else None
+        record = _row_to_record(row) if row else None
+        _notify_terminal_transition(previous, record, store=self)
+        return record
 
     # ---------- 删 ----------
     def delete(self, task_id: str) -> bool:
         with self._connect() as conn:
             cur = conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
             return cur.rowcount > 0
+
+
+def _notify_terminal_transition(previous: TaskRecord | None, current: TaskRecord | None, *, store: "TaskStore") -> None:
+    """Best-effort webhook scheduling; store writes must never fail because of it."""
+    try:
+        from src.service.task_webhook import notify_task_terminal
+
+        notify_task_terminal(previous, current, store=store)
+    except Exception:
+        pass
 
 
 def _row_to_record(row: sqlite3.Row) -> TaskRecord:

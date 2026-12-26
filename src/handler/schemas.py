@@ -7,8 +7,9 @@
 from __future__ import annotations
 
 from typing import Any, Literal, Optional
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AliasChoices, BaseModel, Field, model_validator
 
 from src.store import (
     DEFAULT_TRANSLATION_ENGINE_ID,
@@ -44,6 +45,8 @@ def _probe_record_to_out(rec: ProbeRecord) -> "ProbeRecordOut":
 class TaskCreate(BaseModel):
     """POST /api/tasks 的请求体。"""
 
+    model_config = {"populate_by_name": True}
+
     url: str
     sourceLang: str = Field(default="en", min_length=1)
     targetLang: str = Field(default="zh-CN", min_length=1)
@@ -59,6 +62,11 @@ class TaskCreate(BaseModel):
     originalVoiceMode: Literal["keep", "lower", "replace"] = "keep"
     subtitleStyle: Optional[str] = Field(default=None, max_length=64)
     pluginInstances: Optional[dict[str, str]] = None
+    webhookUrl: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("webhookUrl", "webhook_url"),
+        max_length=2048,
+    )
 
     @model_validator(mode="after")
     def validate_tts_options(self):
@@ -73,6 +81,18 @@ class TaskCreate(BaseModel):
             raise ValueError(
                 "仅音频画质（audio_only）不支持字幕烧录或配音封装，请关闭字幕或选择包含视频轨的画质"
             )
+        return self
+
+    @model_validator(mode="after")
+    def validate_webhook_url(self):
+        value = (self.webhookUrl or "").strip()
+        if not value:
+            self.webhookUrl = None
+            return self
+        parsed = urlsplit(value)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("webhookUrl 必须是 http 或 https 地址")
+        self.webhookUrl = value
         return self
 
 

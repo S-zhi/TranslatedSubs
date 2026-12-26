@@ -686,3 +686,21 @@ def test_build_readiness_exposes_hardware_acceleration_capabilities(monkeypatch,
     assert no_hard["capabilities"]["hard_burn"] is False
     assert no_hard["capabilities"]["hard_burn_encoder"] is None
     assert no_hard["capabilities"]["hard_burn_hardware_encoders"] == []
+
+
+def test_readiness_reports_libx264_when_nvenc_driver_is_missing(monkeypatch, tmp_path):
+    from src.core import subtitle_burner as sb
+
+    current = _settings(tmp_path)
+    current.local_whisper_device = "cpu"
+    current.burn_encoder = "auto"
+    monkeypatch.setattr(runtime_check, "settings", current)
+    _ready(monkeypatch)
+    monkeypatch.setattr(sb, "has_encoder", lambda _bin, name: name == "h264_nvenc")
+    monkeypatch.setattr(sb, "cuda_driver_available", lambda: False)
+    monkeypatch.setattr(runtime_check, "detect_hardware_burn_encoders", sb.detect_hardware_burn_encoders)
+    monkeypatch.setattr(runtime_check, "resolve_burn_encoder", sb.resolve_burn_encoder)
+
+    result = runtime_check.build_readiness()
+    assert result["capabilities"]["hard_burn_hardware_encoders"] == []
+    assert result["capabilities"]["hard_burn_encoder"] == "libx264"

@@ -206,6 +206,7 @@ The independent [product website](./site/README.md) can create short-lived workb
 - **Web workbench**: Queue jobs, follow progress, preview video, edit subtitles, and download results in a browser.
 - **Localized interface**: Switch between Simplified Chinese, English, Hindi, Spanish, Arabic, French, Portuguese, and Russian from the sidebar. The choice is saved in the browser; on first visit, the browser language is used unless the deployment has set a default. Set the default with `UI_LOCALE` in `web/config.js`.
 - **MCP integration**: Let Codex, Claude Desktop, and other AI clients create and track jobs from natural language.
+- **Grok Bot edition**: Submit a video URL fire-and-forget, run the local zero-LLM-cost pipeline, and receive a signed webhook when the task finishes. See the [Grok Bot guide](./docs/GROK_BOT.md).
 - **Google Drive extension**: Upload, download, and organize task files when results need to move through a shared file workflow.
 - **Replaceable transcription backends**: Choose local faster-whisper or a compatible HTTP service for different cost, speed, and privacy needs.
 - **插件实例**：在 `/settings?tab=plugins` 管理七类流水线阶段的实例、默认项与模型/引擎绑定；任务高级选项可指定实例，创建时预检并固定执行计划。八个内置实现包含可选 cobalt 下载与探测，初始下载默认仍为 yt-dlp；cobalt 不提供完整格式列表，回退默认关闭。详见[插件实例指南](./docs/plugin-instances.md)与 [cobalt 下载指南](./docs/cobalt-download.md)。
@@ -244,6 +245,7 @@ Most detailed guides below are in Chinese; the transcriber protocol is in Englis
 - [Linux deployment](./docs/quick-start-linux.md)
 - [MCP Server](./docs/mcp-server.md)
 - [MCP Agent guide](./docs/mcp-agent-guide.md)
+- [Grok Bot edition](./docs/GROK_BOT.md)
 - [Transcriber service protocol (English)](./docs/transcriber-service.md)
 - [插件实例与任务选择](./docs/plugin-instances.md)
 - [cobalt 下载、自托管与回退](./docs/cobalt-download.md)

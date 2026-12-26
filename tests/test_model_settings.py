@@ -360,3 +360,30 @@ def test_enabled_whisper_rejects_empty_cards_atomically_but_disabled_keeps_cards
         assert saved["enabled"] is False
         assert len(saved["models"]) == 1
         assert saved["models"][0]["isCurrent"] is True
+
+
+def test_put_local_whisper_without_models_creates_current_card(tmp_path, monkeypatch):
+    from src.handler import model_settings as routes
+    from src.service.model_runtime import active_model_card
+
+    monkeypatch.setattr(routes, "settings", type("S", (), {
+        "db_path": tmp_path / "models.db", "deepseek_api_key": "",
+    })())
+    monkeypatch.setattr(routes.model_manager, "is_ready", lambda name: name == "base")
+    monkeypatch.setattr(routes.model_manager, "list_models", lambda: [
+        {"name": "base", "status": "READY"},
+    ])
+    store = _store()
+    assert store.get("whisper")["models"] == []
+    saved = routes.update_model_settings(routes.SettingsPayload({
+        "whisper": {"provider": "local", "model": "local:base", "enabled": True},
+    }))
+    whisper = saved["whisper"]
+    assert whisper["runtimeManaged"] is True
+    assert whisper["model"] == "local:base"
+    current = [card for card in whisper["models"] if card.get("isCurrent")]
+    assert len(current) == 1
+    assert current[0]["model"] == "local:base"
+    card = active_model_card(store, "whisper")
+    assert card is not None
+    assert card["model"] == "local:base"

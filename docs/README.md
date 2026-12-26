@@ -8,6 +8,7 @@
 - [Linux 部署](./quick-start-linux.md)：Ubuntu/Debian 一键安装、systemd、反向代理、更新和排障。
 - [MCP Server](./mcp-server.md)：启动 MCP、stdio/Streamable HTTP 配置和工具列表。
 - [MCP Agent 指南](./mcp-agent-guide.md)：调用顺序、任务状态、错误码和安全约束。
+- [Grok Bot 特供版](./GROK_BOT.md)：fire-and-forget 提交、签名终态 webhook，以及本地零 LLM 成本流水线。
 - [转写服务协议](./transcriber-service.md)：本地 faster-whisper 和 HTTP 转写后端。
 - [配音指南](./tts.md)：Kokoro 可选依赖、`espeak-ng` 和模型准备。
 - [Google Drive sidecar](../drive-service/README.md)：OAuth、任务级同步和 sidecar API。
