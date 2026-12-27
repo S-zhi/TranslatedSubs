@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowCounterClockwiseIcon, PlayIcon } from '@phosphor-icons/react';
 import SplitText from './SplitText.jsx';
+import promoVideo from '../../../docs/assets/translatedsubs-promo.mp4';
+import promoPoster from '../../../docs/assets/translatedsubs-promo.webp';
 import './VideoSection.css';
-const VIDEO = {
-  src: `${import.meta.env.BASE_URL}media/promo-placeholder.mp4`,
-  poster: `${import.meta.env.BASE_URL}media/promo-placeholder.jpg`,
-};
 
 export default function VideoSection({ reducedMotion, onPlaybackChange }) {
   const videoRef = useRef(null);
@@ -83,14 +81,14 @@ export default function VideoSection({ reducedMotion, onPlaybackChange }) {
             <video
               id="promo-video"
               ref={videoRef}
-              src={VIDEO.src}
-              poster={VIDEO.poster}
-              width="960"
-              height="540"
+              src={promoVideo}
+              poster={promoPoster}
+              width="1280"
+              height="720"
               preload="none"
               playsInline
               controls={playback !== 'idle' && playback !== 'error'}
-              aria-label="产品宣传片占位视频：风中摇曳的花朵，无对白"
+              aria-label="TranslatedSubs 产品宣传片"
               aria-describedby="film-caption"
               onPlay={() => setPlayback('loading')}
               onPlaying={() => setPlayback('playing')}
@@ -112,7 +110,7 @@ export default function VideoSection({ reducedMotion, onPlaybackChange }) {
                 className="film__play"
                 type="button"
                 onClick={startPlayback}
-                aria-label={playback === 'ended' ? '重新播放占位视频' : '播放宣传片占位视频'}
+                aria-label={playback === 'ended' ? '重新播放 TranslatedSubs 产品宣传片' : '播放 TranslatedSubs 产品宣传片'}
                 aria-controls="promo-video"
               >
                 <span className="film__play-icon">
@@ -135,8 +133,8 @@ export default function VideoSection({ reducedMotion, onPlaybackChange }) {
             )}
           </div>
           <figcaption className="film__caption" id="film-caption">
-            <span>宣传视频</span>
-            <span>当前为占位素材，正式宣传片即将替换。</span>
+            <span>TranslatedSubs 产品宣传片</span>
+            <span>00:40 · 720p</span>
           </figcaption>
         </figure>
       </div>

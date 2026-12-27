@@ -1,6 +1,6 @@
 # TranslatedSubs 产品宣传页
 
-当前已实现产品首屏、宣传视频、核心优势、开始使用双栏入口、多列页脚与站内知识库。固定的共享背景随滚动从 GhostFibers 淡化到 Particles，粒子连续延伸到第三屏；开始使用区域平滑收束到页脚底色。视频区使用明确标注的占位视频；标题使用 SplitText 逐字动画。React + Vite 页面独立于 `web/` 中的业务工作台，不需要启动 Python API、Redis 或媒体处理服务。
+当前已实现产品首屏、宣传视频、核心优势、开始使用双栏入口、多列页脚与站内知识库。首页第二屏展示 40 秒的 TranslatedSubs 产品宣传片。固定的共享背景随滚动从 GhostFibers 淡化到 Particles，粒子连续延伸到第三屏，开始使用区域平滑收束到页脚底色。标题使用 SplitText 逐字动画。React + Vite 页面独立于 `web/` 中的业务工作台，不需要启动 Python API、Redis 或媒体处理服务。
 
 ## 本地开发
 
@@ -62,7 +62,7 @@ npm --prefix site run preview
 - `src/styles.css`：首屏布局、主题变量、响应式样式和文字入场效果。
 - `src/components/HeroPreview.jsx` / `.css`：首屏右侧双语字幕动画示意，使用现有 GSAP 循环展示四组原文和译文，波形起伏、时间轴播放头、片段填充与处理步骤同步变化。离屏、标签页隐藏和宣传视频播放时暂停；系统减少动态效果时显示静态首句。手机端堆叠到文案下方。
 - `src/components/GhostFibers.jsx` / `.css`：用户指定的 React Bits 光纤组件。
-- `src/components/VideoSection.jsx` / `.css`：第二屏标题、占位播放器、播放状态、滚动离屏暂停与加载失败重试。
+- `src/components/VideoSection.jsx` / `.css`：第二屏标题、宣传片播放器、播放状态、滚动离屏暂停与加载失败重试。
 - `src/components/Particles.jsx` / `.css`：第二、第三屏共用的粒子背景，按独立模块延迟加载。
 - `src/components/BackgroundStage.jsx` / `.css`：固定背景与滚动叠化，仅在光纤、混合、粒子模式边界切换 React 状态；逐帧透明度由 GSAP 控制。
 - `src/components/SplitText.jsx`：用户指定的 React Bits 逐字标题，使用 GSAP / `@gsap/react`。
@@ -73,7 +73,7 @@ npm --prefix site run preview
 - `src/hooks/use-cloud-trial.js`、`src/lib/cloud-trial-{api,controller}.js`：同源 API、状态恢复、重复点击去重、GET-only 异常恢复与轮询清理。私有 VM 启动脚本位于 `../src/instabox_launcher/bootstrap.sh`，不再打包进网页。
 - `src/components/SiteFooter.jsx` / `.css`：品牌、多列导航、GitHub 和返回顶部。
 - `src/content/site-links.js`：卡片与页脚使用的真实仓库及文档链接，集中维护。
-- `public/media/`：本地占位视频、封面与 [素材来源说明](public/media/README.md)。
+- `public/media/`：知识库练习视频、工作台截图与[素材来源说明](public/media/README.md)。
 - `public/brand.svg`：复用仓库 `docs/assets/eye-subtitles-logo.svg`。
 
 主题跟随系统设置，可手动切换。首屏标题上方标注“TranslatedSubs视频字幕工作台”，底部信息条展示 YouTube、TikTok、X / Twitter、本地视频标识，以及导入、转写、翻译、校对、导出的处理流程。背景支持鼠标聚焦和点击光脉冲；视频播放时自动暂停并关闭背景交互。系统开启“减少动态效果”时保持静态画面。手机屏幕减少粒子数量和渲染分辨率。无 WebGL2 时仍显示文案、按钮与静态底色。
@@ -82,7 +82,9 @@ npm --prefix site run preview
 
 控制服务也可通过 `SUBTRANS_LAUNCHER_MODE=fixed` 和 `SUBTRANS_LAUNCHER_MACHINE_ID` 复用预先配置的云端工作台。此模式的 GET 只读机器、端口和健康状态；用户点击“启动云端工作台”后才会调用机器启动接口，并在健康检查通过后显示与机器 ID 匹配的无令牌链接。所有访客使用同一工作台及现有数据，固定模式不创建或删除机器。配置见 [部署文档](../docs/instabox-quick-start.md#1-准备维护方配置)。
 
-正式宣传片尚未制作，目前使用 5 秒 MDN CC0 花朵视频占位。替换时修改 `VideoSection.jsx` 顶部的 `VIDEO` 源和封面，同步更新可访问名称、字幕与占位说明。开始使用区提供 GitHub 自行部署与现有公开联系渠道；页脚只列出真实存在的文档和社区入口。没有虚构销售承诺、联系方式、社交账号或条款页面。[常见问题](src/content/wiki/faq.md)在知识库中维护。
+[宣传视频](http://127.0.0.1:5173/#film)使用仓库内的 [MP4](../docs/assets/translatedsubs-promo.mp4) 和[封面](../docs/assets/translatedsubs-promo.webp)。开发和构建时请保留仓库的 `docs/assets/` 目录。Vite 会将两份素材打包到 `site/dist/assets/`，部署时只需发布 `site/dist/`。更换宣传片时，请同步核对播放器的时长、分辨率和无障碍说明。含对白的版本还应提供字幕。
+
+开始使用区提供 GitHub 自行部署与现有公开联系渠道；页脚只列出真实存在的文档和社区入口。没有虚构销售承诺、联系方式、社交账号或条款页面。[常见问题](src/content/wiki/faq.md)在知识库中维护。
 
 ## 验证
 

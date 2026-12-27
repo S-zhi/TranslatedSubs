@@ -1,14 +1,6 @@
 # 宣传页媒体来源
 
-- `promo-placeholder.mp4`：来自 MDN 的 CC0 花朵示例视频，5.055 秒，960 × 540，H.264 / AAC，约 1.1 MB。
-- 原始地址：https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4
-- 使用示例及来源：https://developer.mozilla.org/en-US/docs/Web/HTML/Element/video
-- `promo-placeholder.jpg`：从上述视频 0.8 秒处提取的封面。
-- 下载日期：2026-10-18。
-
-该视频用于验证播放器布局与交互，不是 TranslatedSubs 的产品演示。页面已明确标注为占位素材。素材随站点分发，运行时不请求第三方媒体服务。
-
-替换正式宣传片时，更新这两个文件（或修改 `src/components/VideoSection.jsx` 中的 `VIDEO`），同步更新视频的可访问名称、字幕轨道与占位说明。正式片包含对白时，应提供字幕文件。
+首页的 TranslatedSubs 产品宣传片长 40 秒，分辨率为 1280 × 720，使用 H.264 视频和 AAC 音频。`VideoSection.jsx` 从仓库的 `docs/assets/` 导入 `translatedsubs-promo.mp4` 和 `translatedsubs-promo.webp`。两份文件随站点构建发布，播放时无需访问第三方媒体服务。
 
 ## 核心优势图片
 
@@ -18,7 +10,7 @@
 
 ## 知识库跟练素材
 
-`learn/` 中的文件由站点直接分发。首页宣传片和知识库练习使用不同的剪辑。
+`learn/` 中的练习素材由站点直接分发。花朵画面来自 [MDN 的 CC0 示例视频](https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4)，下载于 2026-10-18，见 [MDN 视频示例](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/video)。
 
 - `flower.mp4` 使用上方 MDN CC0 花朵画面，放慢到 12.5 秒并加入用 Sound 合成的原创英文旁白，共三句，无配乐。用于演示本机 Whisper Tiny 和本地 CPU 英译中。
 - `flower-draft.mp4` 与 `flower-draft.srt` 保留机器初稿。工作台曾将 bud 识别为 bird。人工校对后，分别用经典影院双语、黑底沉浸框、移动端大字重新烧录成 `flower-final.mp4`、`flower-dark.mp4`、`flower-large.mp4`。这些视频为工作台产物的网页压缩版，`poster-*.webp` 取自同一时间点。
