@@ -108,6 +108,22 @@ test('the raw, proofread and single-language subtitles match the teaching exampl
   assert.match(read('translated.ass'), /Secondary,.*bud\.[\s\S]+Primary,.*小花苞/);
 });
 
+test('Grok Bot quick start offers a single self-contained setup message before webhook details', () => {
+  const [guide] = searchArticles(articles, 'Grok Bot');
+  assert.equal(guide.href, '#wiki/grok-bot');
+  assert.equal(guide.group, '快速入门');
+  const blocks = [...guide.sections[0].body.matchAll(/^```prompt\n([\s\S]+?)\n```$/gm)];
+  assert.equal(blocks.length, 1);
+  const prompt = blocks[0][1];
+  assert.ok(prompt.includes('https://github.com/S-zhi/TranslatedSubs'));
+  assert.ok(prompt.includes('site/public/' + clipSource('source').slice(2)));
+  for (const path of ['docs/local-quick-start.md', 'docs/GROK_BOT.md']) {
+    assert.ok(prompt.includes(path) && existsSync(new URL('../../' + path, import.meta.url)), path);
+  }
+  assert.match(prompt, /技能[\s\S]*视频链接[\s\S]*MP4 和 SRT/);
+  assert.ok(sources['./webhook.md'].includes('](#wiki/grok-bot)'));
+});
+
 test('readers can find all integration lessons by feature name', () => {
   for (const [name, slug] of [['HTTP API', 'api'], ['插件 二次开发', 'plugins'], ['Webhook', 'webhook'],
     ['MCP', 'mcp'], ['Drive', 'drive'], ['资源清理', 'storage']]) {

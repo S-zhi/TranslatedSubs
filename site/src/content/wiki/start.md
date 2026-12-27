@@ -46,6 +46,7 @@
 
 ## 换一段素材再做一次
 
+- 想让 Grok Bot 代做字幕，复制[首次部署指令](#wiki/grok-bot)，试跑通过后只发视频链接。
 - 想处理网络视频，跟着 [YouTube 动物园短片](#wiki/import)做下载测试，把两段长字幕拆成六段。
 - 想保留背景声并加入中文人声，按[配音与音频增强](#wiki/voice)检查模型和音轨。处理整个文件夹可走 [Google Drive](#wiki/drive)。
 - 想把字幕接入自己的产品，用同一份原片跑 [HTTP API](#wiki/api)，或让 [MCP 客户端](#wiki/mcp)读回第一条字幕。要接入自己的翻译器或接收完成通知，继续看[插件开发](#wiki/plugins)和 [Webhook](#wiki/webhook)。

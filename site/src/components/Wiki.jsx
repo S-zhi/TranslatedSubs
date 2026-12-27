@@ -5,7 +5,7 @@ import {
   CheckIcon, CopyIcon, DesktopIcon, DownloadSimpleIcon, FileVideoIcon, GithubLogoIcon,
   CloudArrowUpIcon, CodeIcon, HardDrivesIcon, PuzzlePieceIcon, WebhooksLogoIcon,
   InfoIcon, ListBulletsIcon, ListIcon, MagnifyingGlassIcon, MicrophoneStageIcon,
-  PencilLineIcon, PlugsIcon, QuestionIcon, RocketLaunchIcon, SubtitlesIcon,
+  PencilLineIcon, PlugsIcon, QuestionIcon, RobotIcon, RocketLaunchIcon, SubtitlesIcon,
   TranslateIcon, XIcon,
 } from '@phosphor-icons/react';
 import { REPOSITORY_URL } from '../content/site-links.js';
@@ -21,9 +21,12 @@ const icons = {
   voice: MicrophoneStageIcon, mcp: PlugsIcon, faq: QuestionIcon,
   storage: HardDrivesIcon, drive: CloudArrowUpIcon, api: CodeIcon,
   plugins: PuzzlePieceIcon, webhook: WebhooksLogoIcon,
+  'grok-bot': RobotIcon,
 };
 
 function CodeBlock({ children }) {
+  const isPrompt = children?.props?.className?.split(' ').includes('language-prompt');
+  const copyLabel = isPrompt ? '复制整段' : '复制代码';
   const pre = useRef(null);
   const [feedback, setFeedback] = useState('');
   useEffect(() => {
@@ -42,11 +45,11 @@ function CodeBlock({ children }) {
   }
 
   return (
-    <div className="wiki-code">
+    <div className={isPrompt ? 'wiki-code wiki-prompt' : 'wiki-code'}>
       <pre ref={pre} tabIndex={0}>{children}</pre>
-      <button type="button" onClick={copy} aria-label="复制代码" title="复制代码">
+      <button type="button" onClick={copy} aria-label={copyLabel} title={copyLabel}>
         {feedback === '已复制' ? <CheckIcon /> : <CopyIcon />}
-        <span role="status">{feedback}</span>
+        <span role="status">{feedback || (isPrompt ? copyLabel : '')}</span>
       </button>
     </div>
   );
