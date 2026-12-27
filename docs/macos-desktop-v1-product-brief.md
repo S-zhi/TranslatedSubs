@@ -135,7 +135,7 @@ YouTube 下载以用户网络能访问目标视频为前提。无法访问时，
 
 | 方面 | 已有基础与已核实事实 | 首版还需解决 | 证据 |
 | --- | --- | --- | --- |
-| 媒体处理 | 已有下载、转写、翻译、字幕封装及 Web 工作台流程 | 验证它们在干净 Mac 的完整运行链路，而不只验证开发机 | [README：字幕流程](../README.md#from-video-to-subtitles)、[任务编排](../src/service/orchestrator.py) |
+| 媒体处理 | 已有下载、转写、翻译、字幕封装及 Web 工作台流程 | 验证它们在干净 Mac 的完整运行链路，而不只验证开发机 | [README：字幕流程](./zh/README.md#从视频到字幕)、[任务编排](../src/service/orchestrator.py) |
 | Python 与本地翻译依赖 | 项目要求 Python 3.10–3.12，本地翻译属于可选依赖组 | 打包或自动管理所需运行环境，用户不能手动安装 | [依赖声明](../pyproject.toml) |
 | 配置服务 | `get_config_provider()` 默认连接 Redis | 桌面应用必须自行解决配置存储与服务生命周期；是否继续使用 Redis 待工程选型 | [配置提供器](../src/config/config_repository.py) |
 | FFmpeg | 视频流合并与硬字幕封装需要 FFmpeg；硬字幕需要 libass | 确保发行环境包含可用能力与正确字体渲染，用户无需另装 | [下载实现](../src/core/downloader.py)、[本地环境说明](./local-quick-start.md) |

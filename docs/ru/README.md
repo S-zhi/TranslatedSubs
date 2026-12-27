@@ -1,4 +1,4 @@
-[English](../../README.md) | [简体中文](../zh/README.md) | [हिन्दी](../hi/README.md) | [Español](../es/README.md) | [Français](../fr/README.md) | [Português](../pt/README.md) | Русский
+[简体中文](../../README.md) | [English](../en/README.md) | [हिन्दी](../hi/README.md) | [Español](../es/README.md) | [Français](../fr/README.md) | [Português](../pt/README.md) | Русский
 
 <div align="center">
   <img src="../assets/eye-subtitles-logo.svg" width="88" alt="Логотип TranslatedSubs" />
