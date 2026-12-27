@@ -1,6 +1,6 @@
 // Order here defines both the sidebar and the previous / next links.
 export const wikiGroups = [
-  { title: '快速入门', slugs: ['start', 'install', 'models'] },
+  { title: '快速入门', slugs: ['start', 'install', 'models', 'grok-bot'] },
   { title: '制作字幕', slugs: ['import', 'style', 'edit', 'export'] },
   { title: '配音与批处理', slugs: ['voice', 'storage', 'drive'] },
   { title: '接入与二次开发', slugs: ['api', 'mcp', 'plugins', 'webhook'] },

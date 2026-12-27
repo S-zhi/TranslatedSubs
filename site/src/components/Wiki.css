@@ -205,6 +205,11 @@
 .wiki-code button:hover { background: #363046; }
 .wiki-code button span { font-size: 12px; }
 .wiki-code button span:not(:empty) { margin-left: 5px; }
+.wiki-prompt pre { margin: 0; padding: 54px 18px 18px; }
+.wiki-prompt pre code { font: inherit; }
+.wiki-prompt button { background: #38314c; color: #fff; }
+.wiki-prompt button:hover { background: #4a4063; }
+.wiki-prompt button span { font-size: 14px; }
 .wiki-pages { display: flex; justify-content: space-between; gap: 20px; margin-top: 48px; border-top: 1px solid var(--border); padding-top: 25px; }
 .wiki-pages a { font-size: 15px; color: var(--text); font-weight: 600; }
 .wiki-pages small { font-size: 13px; gap: 6px; color: var(--muted); font-weight: 450; }

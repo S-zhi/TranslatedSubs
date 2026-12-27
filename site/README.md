@@ -36,6 +36,7 @@ npm --prefix site run preview
 
 第一课的 61.5 秒演示可按时间跳转，另有八步图解、英文练习片、机器初稿与校对成片。[样式课](http://127.0.0.1:5173/#wiki/style)提供同一校对稿的三次真实烧录结果。[HTTP API](http://127.0.0.1:5173/#wiki/api)、[MCP](http://127.0.0.1:5173/#wiki/mcp)、[插件](http://127.0.0.1:5173/#wiki/plugins)和 [Webhook](http://127.0.0.1:5173/#wiki/webhook)覆盖接入与二次开发。Google Drive、配音等可选流程在对应教程里列出依赖。
 
+- [Grok Bot 快速接入](http://127.0.0.1:5173/#wiki/grok-bot)提供首次部署指令。用 `prompt` 标记的 Markdown 代码块会显示「复制整段」，指令应包含项目地址和试跑步骤，不需要用户替换占位符。
 - 教程放在 `src/content/wiki/<slug>.md`，第一行是一级标题，导语下用二级标题划分步骤。将文件名加入 `src/lib/wiki.js` 的 `wikiGroups`，分组顺序同时决定上一篇和下一篇。图标可在 `src/components/Wiki.jsx` 的 `icons` 中选择。
 - 用 `#wiki/<slug>` 引用教程，末尾可加从 1 开始的章节序号。例如 `#wiki/faq/2` 定位 YouTube 下载报错。调整章节顺序时同步检查指向该节的链接。配图使用 `./media/` 下的站内资源。
 - [练习素材及来源](public/media/README.md)随站点打包。将新图的原始尺寸登记在 `src/content/lesson-media.js`，防止懒加载时标题移位。视频封面、演示章节和分步图解也在这里维护。更新字幕时同步检查播放、下载及示例代码中的文件名和时间。
