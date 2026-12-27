@@ -232,6 +232,8 @@ def mocked_build(monkeypatch, tmp_path, mode, notary_status="Accepted"):
             return json.dumps({"status": notary_status})
         if values[:2] == ["hdiutil", "create"]:
             Path(values[-1]).write_bytes(b"DMG before stapling")
+        if values[:2] == ["hdiutil", "convert"]:
+            Path(values[values.index("-o") + 1]).write_bytes(Path(values[2]).read_bytes())
         if values[:3] == ["xcrun", "stapler", "staple"] and values[-1].endswith(".dmg"):
             Path(values[-1]).write_bytes(b"DMG with ticket")
         return ""
@@ -762,7 +764,45 @@ def test_dmg_uses_lzma_compression_and_verifies(monkeypatch, tmp_path):
     args, commands = mocked_build(monkeypatch, tmp_path, "dev")
     packaging.build(args)
     create = next(cmd for cmd in commands if cmd[:2] == ["hdiutil", "create"])
-    assert create[create.index("-format") + 1] == "ULMO"
-    assert any(cmd[:2] == ["hdiutil", "verify"] for cmd in commands)
+    convert = next(cmd for cmd in commands if cmd[:2] == ["hdiutil", "convert"])
+    verify = next(cmd for cmd in commands if cmd[:2] == ["hdiutil", "verify"])
+    assert create[create.index("-format") + 1] == "UDZO"
+    assert convert[2] == create[-1]
+    assert convert[convert.index("-format") + 1] == "ULMO"
+    assert verify[2] == convert[convert.index("-o") + 1]
+    assert commands.index(create) < commands.index(convert) < commands.index(verify)
+    assert not Path(create[-1]).exists()
+    dmg = next(args.output.glob("*.dmg"))
+    assert dmg.read_bytes() == b"DMG before stapling"
+    assert dmg.with_suffix(".sha256").read_text() == f"{packaging.sha256(dmg)}  {dmg.name}\n"
     info = plistlib.loads((args.output / "TranslateSub.app/Contents/Info.plist").read_bytes())
     assert info["LSMinimumSystemVersion"] == "14.0"
+
+
+def test_dmg_conversion_precedes_release_signing(monkeypatch, tmp_path):
+    args, commands = mocked_build(monkeypatch, tmp_path, "release")
+    dmg = packaging.build(args)
+    convert_index = next(i for i, cmd in enumerate(commands) if cmd[:2] == ["hdiutil", "convert"])
+    sign_index = next(i for i, cmd in enumerate(commands)
+                      if cmd[0] == "codesign" and cmd[-1].endswith(".dmg"))
+    verify_index = next(i for i, cmd in enumerate(commands) if cmd[:2] == ["hdiutil", "verify"])
+    assert convert_index < sign_index < verify_index
+    assert dmg.read_bytes() == b"DMG with ticket"
+    assert dmg.with_suffix(".sha256").read_text() == f"{packaging.sha256(dmg)}  {dmg.name}\n"
+
+
+def test_dmg_conversion_failure_publishes_nothing(monkeypatch, tmp_path):
+    args, commands = mocked_build(monkeypatch, tmp_path, "release")
+    run = packaging.run
+
+    def fail_conversion(*values, **kwargs):
+        if values[:2] == ("hdiutil", "convert"):
+            raise ValueError("conversion failed")
+        return run(*values, **kwargs)
+
+    monkeypatch.setattr(packaging, "run", fail_conversion)
+    with pytest.raises(ValueError, match="conversion failed"):
+        packaging.build(args)
+    assert not list(args.output.iterdir())
+    assert not any(cmd[:2] == ["hdiutil", "verify"] for cmd in commands)
+    assert not any(cmd[0] == "codesign" and cmd[-1].endswith(".dmg") for cmd in commands)

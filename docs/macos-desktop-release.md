@@ -4,7 +4,9 @@
 
 [自动补丁发布](../.github/workflows/auto-release.yml)满足发版条件并通过测试后，在同一提交上调用 [macOS 构建](../.github/workflows/macos-desktop.yml)。Apple Silicon 构建使用固定哈希的媒体工具和字体，按 `vX.Y.Z` 标签设置应用版本，仅做 ad-hoc 签名。该路径无需 Apple 凭据，不提交公证，也不生成应用内更新清单。
 
-构建时会排除 PyTorch 的 C++ 头文件、CMake 配置和 `protoc` 编译器，保留首次转换模型需要的运行库。DMG 使用 `hdiutil` 的 ULMO（LZMA）压缩。构建完成后会挂载镜像，验证复制后的应用和字幕工具。Ubuntu 发布任务核对版本、文件名和 SHA-256，将镜像与对应校验文件命名为 `TranslateSub-macos-arm64.dmg` 和 `TranslateSub-macos-arm64.sha256`，与 Linux 的 `install.sh` 一起交给 GitHub Release。发布前构建或校验失败会阻止本次发布。
+构建时会排除 PyTorch 的 C++ 头文件、CMake 配置和 `protoc` 编译器，保留首次转换模型需要的运行库。脚本先用 `hdiutil create` 创建临时 UDZO 镜像，再用 `hdiutil convert` 输出 ULMO（LZMA）镜像，减少文件中的空闲空间。转换发生在 DMG 签名和公证之前。构建完成后会挂载最终镜像，验证复制后的应用和字幕工具。
+
+Ubuntu 发布任务核对版本、文件名和 SHA-256，将镜像与对应校验文件命名为 `TranslateSub-macos-arm64.dmg` 和 `TranslateSub-macos-arm64.sha256`，与 Linux 的 `install.sh` 一起交给 GitHub Release。发布前构建或校验失败会阻止本次发布。
 
 公开仓库发布后，独立的 `verify-download` 任务会匿名下载本次标签下的 DMG 和校验文件，用发布前记录的 SHA-256 核对两者，并把下载链接、体积和校验值写入任务摘要。若这一步失败，Release 已经创建。请检查[对应版本的附件](https://github.com/S-zhi/TranslatedSubs/releases)，修复下载问题后只重跑失败的验证任务，避免重复发版。
 

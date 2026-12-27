@@ -384,8 +384,11 @@ def build(args: argparse.Namespace) -> Path:
         (volume / "Applications").symlink_to("/Applications")
         basename = f'{metadata["app-name"]}-{metadata["version"]}-macos-arm64-{args.mode}'
         dmg = staging / f"{basename}.dmg"
+        intermediate = staging / "layout.dmg"
         run("hdiutil", "create", "-volname", metadata["app-name"], "-srcfolder", volume,
-            "-format", "ULMO", "-ov", dmg)
+            "-format", "UDZO", "-ov", intermediate)
+        # Convert the compact layout to avoid unused space in directly created ULMO images.
+        run("hdiutil", "convert", intermediate, "-format", "ULMO", "-o", dmg)
         if args.mode == "release":
             run("codesign", "--force", "--sign", args.identity, "--timestamp", dmg)
             notarize(dmg, args.notary_profile)
