@@ -1,6 +1,6 @@
 # TranslatedSubs 文档
 
-根目录 [README（英文）](../README.md) 包含产品概览、快速启动、基本使用和关键配置；[中文版 README](./zh/README.md) 提供相同内容。更详细的说明请按使用场景阅读以下文档：
+[中文首页](../README.md)展示产品能力、样片和宣传视频。[使用指南](./zh/README.md)介绍安装、字幕制作和 API 调用。另有[英文版](./en/README.md)。
 
 - [产品宣传页开发](../site/README.md)：独立 React 宣传页、连续背景、视频与核心优势、本地预览及静态构建。
 - [InstaBox 一键云端试用（可选，仅官网部署）](./instabox-quick-start.md)：用维护方账号自动创建独立工作台，控制服务配置、同源转发、鉴权与到期回收。宣传页默认开启试用入口，自托管用 `npm --prefix site run build:no-trial` 关闭；控制服务需 `install.sh --with-cloud-trial` 显式安装。
@@ -13,7 +13,5 @@
 - [配音指南](./tts.md)：Kokoro 可选依赖、`espeak-ng` 和模型准备。
 - [Google Drive sidecar](../drive-service/README.md)：OAuth、任务级同步和 sidecar API。
 - [机器引导配置模板](../config.example.json)：Redis 地址、数据路径、HTTP 与 MCP 监听默认值。
-
-已交付能力的定位和适用场景见[中文版 README](./zh/README.md)的“能力概览”。
 
 后续规划见 [macOS 桌面首版产品约定与交付计划](./macos-desktop-v1-product-brief.md)：记录已确认的零配置使用流程、验收标准、三天交付顺序与发行条件；其中目标不代表已交付能力。
