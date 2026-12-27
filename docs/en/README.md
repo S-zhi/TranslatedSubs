@@ -68,9 +68,7 @@ You can also [submit timed cues via the API](../zh/README.md#提交自己的字�
 
 ## Product video
 
-[![Watch the TranslatedSubs product video](../assets/translatedsubs-promo.webp)](../assets/translatedsubs-promo.mp4?raw=true)
-
-[▶ Watch the 40-second video](../assets/translatedsubs-promo.mp4?raw=true) · MP4 · 720p
+https://github.com/user-attachments/assets/82191676-d7cf-45a3-b30a-22bf60ba1179
 
 ## Quick start
 
