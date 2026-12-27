@@ -73,3 +73,25 @@ def test_prepare_inventories_and_reject_symlinks(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "run", extract_link)
     with pytest.raises(ValueError, match="Symlinks"):
         assets.prepare(tmp_path / "unsafe")
+
+
+def test_obtain_retries_tls_errors_with_bounded_timeouts(tmp_path, monkeypatch):
+    import hashlib
+
+    destination = tmp_path / "download"
+    expected = hashlib.sha256(b"asset").hexdigest()
+    commands = []
+
+    def download(command, check):
+        assert check
+        commands.append(command)
+        destination.write_bytes(b"asset")
+
+    monkeypatch.setattr(subprocess, "run", download)
+    assets.obtain("https://example.org/file", expected, tmp_path / "missing", destination)
+    command, = commands
+    assert "--retry-all-errors" in command
+    for option, value in (("--retry", "3"), ("--connect-timeout", "20"),
+                          ("--max-time", "300"), ("--retry-max-time", "600"),
+                          ("--proto", "=https"), ("--proto-redir", "=https")):
+        assert command[command.index(option) + 1] == value

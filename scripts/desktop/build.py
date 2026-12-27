@@ -385,7 +385,7 @@ def build(args: argparse.Namespace) -> Path:
         basename = f'{metadata["app-name"]}-{metadata["version"]}-macos-arm64-{args.mode}'
         dmg = staging / f"{basename}.dmg"
         run("hdiutil", "create", "-volname", metadata["app-name"], "-srcfolder", volume,
-            "-format", "UDZO", "-ov", dmg)
+            "-format", "ULMO", "-ov", dmg)
         if args.mode == "release":
             run("codesign", "--force", "--sign", args.identity, "--timestamp", dmg)
             notarize(dmg, args.notary_profile)

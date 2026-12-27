@@ -36,7 +36,8 @@ def obtain(url: str, expected: str, cached: Path, destination: Path) -> None:
         shutil.copyfile(cached, destination)
     else:
         subprocess.run(
-            ["/usr/bin/curl", "-fLsS", "--retry", "3", "--proto", "=https",
+            ["/usr/bin/curl", "-fLsS", "--retry", "3", "--retry-all-errors",
+             "--connect-timeout", "20", "--max-time", "300", "--retry-max-time", "600", "--proto", "=https",
              "--proto-redir", "=https", "-o", str(destination), url],
             check=True,
         )

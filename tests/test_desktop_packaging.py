@@ -733,3 +733,36 @@ def test_audit_rejects_webkit_in_native_executable(tmp_path, monkeypatch):
     monkeypatch.setattr(packaging, "run", command)
     with pytest.raises(ValueError, match="WebKit"):
         packaging.audit_macho(app)
+
+
+def test_torch_packaging_excludes_only_development_files():
+    import ast
+
+    spec = (ROOT / "desktop/packaging/backend.spec").read_text()
+    tree = ast.parse(spec)
+    function = next(node for node in tree.body
+                    if isinstance(node, ast.FunctionDef) and node.name == "keep_torch_runtime")
+    namespace = {"Path": Path}
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "backend.spec", "exec"), namespace)
+    keep = namespace["keep_torch_runtime"]
+
+    for path in ("torch/include/ATen/Functions.h", "torch/share/cmake/Torch/TorchConfig.cmake",
+                 "torch/bin/protoc", "torch/bin/protoc-3.21.12.0"):
+        assert not keep((path, "", "DATA"))
+    for path in ("torch/bin/torch_shm_manager", "torch/include/module.py",
+                 "torch/include/libexample.dylib", "torch/share/cmake/LICENSE",
+                 "torch/lib/libtorch_cpu.dylib", "torch/distributed/module.py",
+                 "torch/testing/_internal/module.py", "torch/bin/protoc.py"):
+        assert keep((path, "", "DATA"))
+    assert "analysis.datas = [entry for entry in analysis.datas if keep_torch_runtime(entry)]" in spec
+    assert "analysis.binaries = [entry for entry in analysis.binaries if keep_torch_runtime(entry)]" in spec
+
+
+def test_dmg_uses_lzma_compression_and_verifies(monkeypatch, tmp_path):
+    args, commands = mocked_build(monkeypatch, tmp_path, "dev")
+    packaging.build(args)
+    create = next(cmd for cmd in commands if cmd[:2] == ["hdiutil", "create"])
+    assert create[create.index("-format") + 1] == "ULMO"
+    assert any(cmd[:2] == ["hdiutil", "verify"] for cmd in commands)
+    info = plistlib.loads((args.output / "TranslateSub.app/Contents/Info.plist").read_bytes())
+    assert info["LSMinimumSystemVersion"] == "14.0"
