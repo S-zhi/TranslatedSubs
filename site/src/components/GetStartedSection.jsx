@@ -1,6 +1,6 @@
-import { ArrowUpRightIcon, CheckIcon } from '@phosphor-icons/react';
-import { CONTACT_URL, REPOSITORY_URL } from '../content/site-links.js';
-import { CLOUD_TRIAL_ENABLED } from '../lib/build-flags.js';
+import { ArrowRightIcon, ArrowUpRightIcon, CheckIcon, CloudSlashIcon } from '@phosphor-icons/react';
+import { CONTACT_URL, GUIDE_URL, REPOSITORY_URL } from '../content/site-links.js';
+import { CLOUD_TRIAL_ENABLED, CLOUD_TRIAL_PAUSED } from '../lib/build-flags.js';
 import CloudQuickStart from './CloudQuickStart.jsx';
 import './GetStartedSection.css';
 
@@ -13,6 +13,19 @@ export default function GetStartedSection({ trial, onStartTrial }) {
           <p>{CLOUD_TRIAL_ENABLED ? '先在云端体验，再选择自己的部署方式。' : '自行部署，或和我们聊聊你的使用场景。'}</p>
         </header>
 
+        {CLOUD_TRIAL_PAUSED && (
+          <aside className="cloud-notice" id="cloud-start" aria-labelledby="cloud-notice-title">
+            <CloudSlashIcon className="cloud-notice__icon" size={30} weight="duotone" aria-hidden="true" />
+            <h3 id="cloud-notice-title">免费云服务暂停提供</h3>
+            <p>
+              由于 InterBox 即将下线，我们目前无法提供免费云服务。<br className="desktop-break" />
+              如果今后条件允许，我们会尽力恢复这项服务。
+            </p>
+            <a className="cloud-notice__guide" href={GUIDE_URL}>
+              查看本地部署指南 <ArrowRightIcon size={16} aria-hidden="true" />
+            </a>
+          </aside>
+        )}
         {CLOUD_TRIAL_ENABLED && <CloudQuickStart trial={trial} onStart={onStartTrial} />}
 
         <div className="get-started__options">

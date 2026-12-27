@@ -1,7 +1,7 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react';
 import {
   ArrowRightIcon,
-  ArrowUpRightIcon,
+  BookOpenTextIcon,
   FileVideoIcon,
   GithubLogoIcon,
   MoonIcon,
@@ -18,7 +18,10 @@ import GetStartedSection from './components/GetStartedSection.jsx';
 import { CloudTrialProvider, TrialAction, GetStartedSectionWithTrial } from './components/CloudTrialSlot.jsx';
 import SiteFooter from './components/SiteFooter.jsx';
 import { GUIDE_URL as GUIDE, REPOSITORY_URL as REPOSITORY } from './content/site-links.js';
-import { CLOUD_TRIAL_ENABLED } from './lib/build-flags.js';
+import { CLOUD_TRIAL_ENABLED, CLOUD_TRIAL_PAUSED } from './lib/build-flags.js';
+import { wikiHref } from './lib/wiki.js';
+
+const Wiki = lazy(() => import('./components/Wiki.jsx'));
 
 // 静态导入配合构建期常量，让关闭构建移除试用 JS 及其 API 客户端。
 const TrialScope = CLOUD_TRIAL_ENABLED ? CloudTrialProvider : Fragment;
@@ -43,12 +46,50 @@ export default function App() {
   const compact = useMediaQuery('(max-width: 767px)');
   const [themeOverride, setThemeOverride] = useState(null);
   const [videoPlaying, setVideoPlaying] = useState(false);
+  const [hash, setHash] = useState(() => window.location.hash);
   const dark = themeOverride === null ? systemDark : themeOverride === 'dark';
+
+  useEffect(() => {
+    const onHashChange = () => setHash(window.location.hash);
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  // Returning from the Wiki mounts the landing page after the browser's anchor lookup.
+  useLayoutEffect(() => {
+    if (hash === '#overview') window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [hash]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0c0a12' : '#f7f6fa');
   }, [dark]);
+
+  const brand = (
+    <a className="brand" href="#overview" aria-label="TranslatedSubs 首页">
+      <img src={`${import.meta.env.BASE_URL}brand.svg`} width="34" height="34" alt="" />
+      <span>Translated<span className="brand__ending">Subs</span></span>
+    </a>
+  );
+  const themeToggle = (
+    <button
+      className="icon-button theme-toggle"
+      type="button"
+      onClick={() => setThemeOverride(dark ? 'light' : 'dark')}
+      aria-label={dark ? '切换浅色主题' : '切换深色主题'}
+      title={dark ? '切换浅色主题' : '切换深色主题'}
+    >
+      {dark ? <SunIcon size={19} aria-hidden="true" /> : <MoonIcon size={19} aria-hidden="true" />}
+    </button>
+  );
+
+  if (hash === '#wiki' || hash.startsWith('#wiki/')) {
+    return (
+      <Suspense fallback={<p role="status">正在打开知识库…</p>}>
+        <Wiki hash={hash} brand={brand} themeToggle={themeToggle} />
+      </Suspense>
+    );
+  }
 
   const content = (
     <div className="product-page">
@@ -57,29 +98,18 @@ export default function App() {
       <div className="landing" id="overview">
         <a className="skip-link" href="#main">跳到主要内容</a>
         <header className="site-header">
-          <a className="brand" href="#overview" aria-label="TranslatedSubs 首页">
-            <img src={`${import.meta.env.BASE_URL}brand.svg`} width="34" height="34" alt="" />
-            <span>Translated<span className="brand__ending">Subs</span></span>
-          </a>
+          {brand}
 
           <nav className="site-nav" aria-label="主导航">
             <a className="site-nav__current" href="#overview">产品总览</a>
             <a href="#film">宣传视频</a>
             <a href="#advantages">核心优势</a>
-            <a href={GUIDE} target="_blank" rel="noreferrer">
-              使用文档 <ArrowUpRightIcon size={14} aria-hidden="true" />
+            <a href={wikiHref()} className="site-nav__wiki">
+              <BookOpenTextIcon size={17} aria-hidden="true" /> 知识库
             </a>
           </nav>
 
-          <button
-            className="icon-button theme-toggle"
-            type="button"
-            onClick={() => setThemeOverride(dark ? 'light' : 'dark')}
-            aria-label={dark ? '切换浅色主题' : '切换深色主题'}
-            title={dark ? '切换浅色主题' : '切换深色主题'}
-          >
-            {dark ? <SunIcon size={19} aria-hidden="true" /> : <MoonIcon size={19} aria-hidden="true" />}
-          </button>
+          {themeToggle}
         </header>
 
         <main className="hero" id="main" tabIndex={-1} aria-label="产品介绍">
@@ -97,15 +127,15 @@ export default function App() {
               {CLOUD_TRIAL_ENABLED ? (
                 <TrialAction reducedMotion={reducedMotion} />
               ) : (
-                <a className="button button--primary" href={GUIDE} target="_blank" rel="noreferrer">
-                  开始使用 <ArrowRightIcon size={19} weight="bold" aria-hidden="true" />
+                <a className="button button--primary" href={GUIDE}>
+                  {CLOUD_TRIAL_PAUSED ? '本地部署指南' : '开始使用'} <ArrowRightIcon size={19} weight="bold" aria-hidden="true" />
                 </a>
               )}
               <a className="button button--secondary" href={REPOSITORY} target="_blank" rel="noreferrer">
                 <GithubLogoIcon size={20} weight="bold" aria-hidden="true" /> GitHub
               </a>
             </div>
-            {CLOUD_TRIAL_ENABLED && (
+            {(CLOUD_TRIAL_ENABLED || CLOUD_TRIAL_PAUSED) && (
               <a
                 className="hero__cloud-guide"
                 href="#cloud-start"
@@ -117,7 +147,9 @@ export default function App() {
                   });
                 }}
               >
-                无需账号或终端命令 · 查看试用状态
+                {CLOUD_TRIAL_PAUSED ? (
+                  <>免费云服务已暂停<span>查看说明 <ArrowRightIcon size={13} aria-hidden="true" /></span></>
+                ) : '无需账号或终端命令 · 查看试用状态'}
               </a>
             )}
           </div>

@@ -459,6 +459,29 @@ def test_pipeline_resources_are_isolated():
     assert second.video_path is None
 
 
+@pytest.mark.parametrize(
+    ("burn", "style"),
+    [("hard", "classic_bilingual"), ("soft", "dark_box"), ("hard", None)],
+)
+def test_pipeline_uses_subtitle_style_from_frozen_plan(monkeypatch, tmp_path, burn, style):
+    params = _params(burn=burn)
+    plan = _plan(params)
+    if style is not None:
+        plan["slots"]["render.subtitle"]["config"]["style"] = style
+    manager = FakeManager()
+    monkeypatch.setattr(orchestrator, "task_dir", lambda task_id: tmp_path)
+    monkeypatch.setattr("src.service.asset_resolver.task_dir", lambda task_id: tmp_path)
+
+    run_pipeline(
+        params, lambda event: None, plugin_manager=manager, plugin_plan=plan,
+        credential_resolver=lambda ref: "secret",
+    )
+
+    _, _, request, config = manager.requests[-1]
+    assert request.purpose == "render.subtitle"
+    assert request.style == config.get("style") == style
+
+
 def test_subtitle_burning_handler_forwards_bilingual_mode_flag(tmp_path, monkeypatch):
     mono_dir = tmp_path / "mono"
     mono_dir.mkdir()

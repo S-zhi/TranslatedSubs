@@ -1,0 +1,162 @@
+.lesson {
+  margin-top: 20px;
+  font-size: 14px;
+  line-height: 1.7;
+}
+.lesson-choices, .lesson-downloads, .lesson-downloads a,
+.lesson-steps, .lesson button, .wiki-lightbox > div:first-child {
+  display: flex;
+  align-items: center;
+}
+.lesson button, .wiki-image, .wiki-lightbox button {
+  border: 0;
+  color: inherit;
+  background: none;
+  padding: 0;
+}
+.lesson-choices {
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  margin-bottom: 12px;
+}
+.lesson-choices button {
+  flex: 1;
+  border-radius: 8px;
+  justify-content: center;
+  gap: 6px;
+  line-height: 1.35;
+  min-height: 38px;
+  font-weight: 580;
+  color: var(--muted);
+}
+.lesson-choices button:hover { background: var(--hover); color: var(--text); }
+.lesson-choices button[aria-pressed=true] { color: var(--accent); background: var(--tint); font-weight: 700; }
+.lesson-choices button:focus-visible { outline-offset: 1px; }
+.lesson-display, .lesson-slide {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: #0f111d;
+  overflow: hidden;
+  border-radius: 12px;
+}
+.lesson-display video { display: block; width: 100%; height: 100%; }
+.lesson-display .lesson-play, .lesson-display .lesson-fallback {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  color: #fff;
+  display: grid;
+  place-items: center;
+}
+.lesson-play svg, .lesson-play span {
+  background: rgb(13 8 23 / 74%);
+  backdrop-filter: blur(6px);
+}
+.lesson-play svg {
+  width: 58px;
+  height: 58px;
+  padding: 16px 15px 16px 17px;
+  border: 1px solid rgb(255 255 255 / 52%);
+  border-radius: 50%;
+}
+.lesson-play:hover svg { background: #6b3aa7; }
+.lesson-play:focus-visible { outline-offset: -3px; }
+.lesson-play span {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 8px;
+  border-radius: 5px;
+}
+.lesson-display .lesson-fallback { background: rgb(0 0 0 / 63%); }
+.lesson-chapters { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin-top: 10px; }
+.lesson-chapters button {
+  min-height: 40px;
+  justify-content: center;
+  border-radius: 8px;
+  font-size: 13px;
+  gap: 5px;
+  line-height: 1.4;
+}
+.lesson-chapters span { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.lesson-chapters button:hover { background: var(--hover); color: var(--accent); }
+.lesson-chapters button:hover span { color: inherit; }
+.lesson-downloads { gap: 8px 22px; flex-wrap: wrap; margin-top: 8px; }
+.lesson-downloads a { color: var(--accent); font-weight: 600; min-height: 34px; gap: 6px; }
+.lesson-downloads a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.lesson-steps { gap: 8px; justify-content: space-between; margin-top: 14px; }
+.lesson-steps span { margin-right: 6px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.lesson-steps button {
+  padding-inline: 10px;
+  min-height: 40px;
+  gap: 6px;
+  color: var(--accent);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.lesson-steps button:hover:not(:disabled) { background: var(--tint); }
+.lesson-steps button:disabled { opacity: .4; cursor: default; }
+.wiki-figure { display: block; margin-top: 18px; }
+.wiki-figure .wiki-image {
+  display: block;
+  width: 100%;
+  position: relative;
+  cursor: zoom-in;
+  border-radius: 12px;
+}
+.wiki-image img { width: 100%; height: auto; border-radius: inherit; border: 1px solid var(--border); }
+.wiki-image svg {
+  position: absolute;
+  right: 9px;
+  top: 9px;
+  box-sizing: content-box;
+  padding: 6px;
+  background: rgb(9 9 20 / 75%);
+  border: 1px solid rgb(255 255 255 / 28%);
+  color: #fff;
+  border-radius: 8px;
+}
+.wiki-image:hover svg { background: #6b3aa7; }
+.wiki-caption { display: block; margin-top: 8px; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.lesson-slide .wiki-figure, .lesson-slide button, .lesson-slide img { height: 100%; margin: 0; }
+.lesson-slide img { object-fit: contain; border: 0; }
+.wiki-lightbox {
+  background: var(--surface);
+  color: var(--text);
+  margin: auto;
+  border: 1px solid var(--border);
+  padding: 0;
+  width: min(94vw, 1280px);
+  max-width: none;
+  border-radius: 14px;
+}
+.wiki-lightbox::backdrop { background: rgb(6 3 12 / 78%); }
+.wiki-lightbox > div:first-child {
+  justify-content: space-between;
+  padding: 6px 12px 6px 20px;
+  gap: 14px;
+  font-size: 14px;
+}
+.wiki-lightbox button { padding: 12px; background: var(--hover); border-radius: 12px; }
+.wiki-zoom { max-height: 75dvh; overflow: auto; }
+.wiki-zoom img { width: 100%; min-width: min-content; height: auto; }
+html:has(.wiki-lightbox[open]) { overflow: hidden; }
+@media (max-width: 1200px) {
+  .lesson-chapters button { flex-direction: column; gap: 3px; min-height: 46px; }
+}
+@media (max-width: 600px) {
+  .lesson-choices { gap: 1px; }
+  .lesson-choices button { min-height: 40px; font-size: clamp(12px, 3.5vw, 13px); }
+  .lesson-choices svg { display: none; }
+  .lesson-play svg { width: 46px; height: 46px; padding: 12px 11px 12px 13px; }
+  .lesson-play span { top: 8px; right: 8px; font-size: 11px; }
+  .lesson-downloads { justify-content: space-between; gap: 4px; font-size: 13px; }
+  .lesson-downloads a { min-height: 40px; gap: 4px; }
+  .lesson-steps { font-size: 13px; gap: 4px; }
+  .lesson-steps button { padding-inline: 7px; }
+  .wiki-zoom img { width: auto; }
+}

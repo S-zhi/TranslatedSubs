@@ -17,6 +17,56 @@
     margin-bottom: 36px;
   }
 
+  .cloud-notice {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 20px;
+    row-gap: 8px;
+    margin-bottom: 24px;
+    padding: 26px 34px;
+    scroll-margin-top: 32px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: linear-gradient(105deg, var(--hover), transparent 70%), var(--surface);
+  }
+
+  .cloud-notice__icon {
+    grid-row: 1 / 3;
+    align-self: start;
+    color: var(--accent);
+  }
+
+  .cloud-notice h3 {
+    margin: 0;
+    font-size: 19px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    line-height: 1.5;
+  }
+
+  .cloud-notice p {
+    grid-column: 2;
+    margin: 0;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.85;
+    text-wrap: pretty;
+  }
+
+  .cloud-notice__guide {
+    grid-area: 1 / 3 / 3 / 4;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    color: var(--accent);
+    font-size: 14px;
+    font-weight: 550;
+  }
+
+  .cloud-notice__guide:hover { text-decoration: underline; text-underline-offset: 4px; }
+
   .get-started__options {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -105,6 +155,7 @@
 @layer responsive {
   @media (max-width: 1023px) {
     .get-started { padding-top: 48px; padding-bottom: 64px; }
+    .cloud-notice { margin-bottom: 18px; padding: 24px 28px; column-gap: 16px; }
     .get-started__options { gap: 18px; }
     .start-option { padding: 28px; }
     .start-option h3 { font-size: 21px; }
@@ -112,6 +163,11 @@
 
   @media (max-width: 767px) {
     .get-started { padding: 42px 24px 54px; }
+    .cloud-notice { grid-template-columns: auto 1fr; gap: 10px; padding: 22px 24px 14px; margin-bottom: 16px; }
+    .cloud-notice__icon { grid-row: 1; width: 24px; height: 26px; }
+    .cloud-notice h3 { font-size: 17px; }
+    .cloud-notice p { grid-column: 1 / -1; }
+    .cloud-notice__guide { grid-area: auto / 1 / auto / -1; justify-self: start; }
     .get-started__heading { text-align: left; margin-bottom: 26px; }
     .get-started h2 { font-size: 30px; }
     .get-started__heading p { font-size: 13px; }
