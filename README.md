@@ -25,7 +25,7 @@ Start with the path that matches how you want to work. The business API and web 
 | **REST API** | FastAPI for task submit, status, health, and settings | Scripts, integrations, and operators | Same API process. Interactive docs: <http://127.0.0.1:8000/docs> | [Key endpoints](#rest-api) |
 | **MCP Server** | Adapter that lets AI clients create and track jobs over the business API | Codex, Claude Desktop, and other MCP hosts | Start the API, then `uv run python -m src.mcp_server.server` | [MCP Server](./docs/mcp-server.md) (Chinese) |
 | **Grok Bot edition** | Fire-and-forget `POST /api/tasks` plus HMAC-SHA256 terminal webhooks | Grok Bot and other automation that should submit a URL and wait | Same API. Set `TRANSLATEDSUBS_WEBHOOK_URL` and `TRANSLATEDSUBS_WEBHOOK_SECRET` | [Grok Bot guide](./docs/GROK_BOT.md) |
-| **macOS desktop app** | Native Apple Silicon window around the workbench | Desktop users who want a packaged app | **In development.** No signed, notarized release is available yet | [Desktop install and development](./docs/macos-desktop-install.md) (Chinese) |
+| **macOS desktop app** | Native SwiftUI app for Apple Silicon | Desktop users who want a packaged app | **In development.** No signed, notarized release is available yet | [Desktop install and development](./docs/macos-desktop-install.md) (Chinese) |
 | **Standalone transcriber** | HTTP Whisper service on port `8010` | Deployments that isolate transcription from the main API | `uv run uvicorn src.transcriber_server:app --host 0.0.0.0 --port 8010` | [Transcriber protocol](./docs/transcriber-service.md) |
 | **Linux installer** | Ubuntu/Debian install with systemd | Server operators | `curl -fsSL https://github.com/S-zhi/TranslatedSubs/releases/latest/download/install.sh \| sudo bash` | [Linux deployment](./docs/quick-start-linux.md) (Chinese) |
 | **Docker Compose** | API plus Redis in containers | Hosts that should not install Python, Redis, or FFmpeg | `docker compose up -d --build` | [Docker quick start](#docker-quick-start) |
@@ -263,13 +263,20 @@ Grok Bot can submit a video URL, leave the local pipeline running, and receive a
 
 ## macOS desktop app (in development)
 
-**There is currently no signed, notarized desktop release to download.** The Apple Silicon desktop app is in development. The native window reuses the web workbench. Differences between a development build and a public installer are in the [desktop install and development guide](./docs/macos-desktop-install.md) (Chinese).
+**There is currently no signed, notarized desktop release to download.** The Apple Silicon app uses SwiftUI for importing videos, managing tasks and editing subtitles, AppKit for menus and file dialogs, and AVKit for playback. It bundles the local Python processing engine and excludes the web workbench. Differences between a development build and a public installer are in the [desktop install and development guide](./docs/macos-desktop-install.md) (Chinese).
 
-The first-release goal is a DMG that needs no Python, Redis, FFmpeg, or API key from the user. The first launch would download models over the network, then run local transcription, English to Simplified Chinese translation, and hard-subtitle packaging. Model download still needs network access and time. Public YouTube downloads depend on the user's network path to the video; local-video processing can run independently. Machine-generated subtitles still need human review.
+The development DMG includes Python and FFmpeg. It uses SQLite and requires no Redis server or API key. On first launch it downloads models for local transcription and English to Simplified Chinese translation. It burns both subtitle tracks into the output video. Model download still needs network access and time. Public YouTube downloads depend on the user's network path to the video; local-video processing can run independently. Machine-generated subtitles still need human review.
 
 Closing the window continues background work. An explicit quit asks for confirmation when jobs are active. Interrupted jobs can be retried after reopen; resume from the interrupted point is not guaranteed. Updates only check versions, show notes, and point to a new DMG for the user to install. That flow still needs full acceptance testing. The M1 / 8 GB, 60-minute 1080p two-hour processing target, minimum macOS version, network reachability, and signing/notarization have not passed acceptance. See the [release checklist](./docs/macos-desktop-release.md) and [product brief](./docs/macos-desktop-v1-product-brief.md) (both Chinese).
 
-Developers can inspect the native shell in `desktop/macos` and build with `scripts/desktop/build.py`. The owned backend entry is `python -m src.desktop --session-file <absolute-path>`.
+On Apple Silicon with Swift 6, `uv`, and the macOS command-line tools installed, run these commands from the repository root to build and check a local development DMG.
+
+```sh
+uv sync --locked --python 3.12 --group desktop-build --extra local-translation
+bash scripts/desktop/build.sh
+```
+
+The script fetches hash-pinned ARM64 FFmpeg, FFprobe and Noto Sans SC assets with system `curl`, extracts the Zstandard archive with system `tar`, and writes the app, DMG and SHA-256 file to `dist/desktop`. It mounts the image read-only, copies the app to a temporary directory and tests subtitle rendering and backend startup without downloading models. Pass a fresh output directory for a second build. The deployment target is macOS 14.0. This ad-hoc build is for local testing only.
 
 ## Optional one-click cloud trials
 

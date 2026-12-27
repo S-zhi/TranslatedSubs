@@ -10,8 +10,8 @@ on:
         description: Dev is ad-hoc only; release requires signing and notarization
       assets_json:
         type: string
-        required: true
-        description: Pinned FFmpeg and CJK fonts source/inventory JSON (see packaging README)
+        required: false
+        description: Pinned FFmpeg and CJK fonts source/inventory JSON; may be empty only for dev
       update_url:
         type: string
         description: Actual HTTPS update manifest URL (release required)
@@ -49,8 +49,15 @@ jobs:
       - name: Install locked build and local translation dependencies
         run: uv sync --frozen --group desktop-build --extra local-translation
       - name: Validate packaging contracts
-        run: uv run --frozen --group desktop-build --extra local-translation pytest -q tests/test_desktop_packaging.py
-      - name: Build app and DMG; release signs and notarizes
+        run: uv run --frozen --group desktop-build --extra local-translation pytest -q tests/test_desktop_packaging.py tests/test_desktop_dev_assets.py tests/test_desktop_dmg.py tests/test_desktop_entry.py tests/test_desktop_native_routes.py tests/test_native_studio_models.py
+      # Lock tests and spawned subprocesses can race when tests run in parallel.
+      - name: Validate native Swift package
+        run: swift test --package-path desktop/macos --no-parallel
+      - name: Build development app and DMG
+        if: inputs.mode == 'dev'
+        run: uv run --frozen --group desktop-build --extra local-translation bash scripts/desktop/ci-build.sh
+      - name: Build signed and notarized release
+        if: inputs.mode == 'release'
         env:
           DESKTOP_CERTIFICATE_BASE64: ${{ secrets.DESKTOP_CERTIFICATE_BASE64 }}
           DESKTOP_CERTIFICATE_PASSWORD: ${{ secrets.DESKTOP_CERTIFICATE_PASSWORD }}

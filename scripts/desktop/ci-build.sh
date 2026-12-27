@@ -2,8 +2,16 @@
 set -euo pipefail
 # Invoked only by workflow_dispatch. Never publish to Releases or another host.
 : "${DESKTOP_MODE:?}"
-: "${DESKTOP_ASSETS_JSON:?}"
 : "${RUNNER_TEMP:?}"
+if [[ "$DESKTOP_MODE" == dev && -z "${DESKTOP_ASSETS_JSON:-}" ]]; then
+  bash scripts/desktop/build.sh
+  exit 0
+fi
+if [[ "$DESKTOP_MODE" != dev && "$DESKTOP_MODE" != release ]]; then
+  echo "Invalid desktop mode" >&2
+  exit 2
+fi
+: "${DESKTOP_ASSETS_JSON:?Explicit assets are required for release}"
 printf '%s' "$DESKTOP_ASSETS_JSON" > "$RUNNER_TEMP/desktop-assets.json"
 python scripts/desktop/prepare_assets.py "$RUNNER_TEMP/desktop-assets.json" "$RUNNER_TEMP/desktop-assets"
 args=(--mode "$DESKTOP_MODE" --ffmpeg-dir "$RUNNER_TEMP/desktop-assets/ffmpeg"
@@ -41,3 +49,11 @@ elif [[ "$DESKTOP_MODE" != dev ]]; then
   exit 2
 fi
 python scripts/desktop/build.py "${args[@]}"
+
+shopt -s nullglob
+dmgs=(dist/desktop/*.dmg)
+if [[ ! -f "${dmgs[0]:-}" || -n "${dmgs[1]:-}" ]]; then
+  echo "Expected exactly one generated DMG." >&2
+  exit 1
+fi
+python scripts/desktop/verify_dmg.py "${dmgs[0]}"

@@ -9,7 +9,7 @@
 | 门槛 | 必须留下的证据 | 当前状态 |
 | --- | --- | --- |
 | 干净安装 | 无 Python、Redis、Homebrew 等开发依赖的 Apple Silicon Mac，从实际下载的 DMG 安装、首启、准备模型、完成预览和导出 | 未验证 |
-| 系统兼容 | 每个声明支持的 macOS 版本、架构及依赖加载记录；13.0 仅是暂定部署目标 | 未验证，最低支持版本未确定 |
+| 系统兼容 | 每个声明支持的 macOS 版本、架构及依赖加载记录，当前部署目标为 14.0 | 未验证，最低支持版本未确定 |
 | 性能 | M1／8GB、60 分钟 1080p 英文课程；模型已就绪、视频已在本地；转写＋翻译＋硬字幕压制总耗时不超过两小时，记录分段耗时、资源占用和成品 | 未验证 |
 | 字幕质量 | 同一样本全长无整段漏字幕、持续明显错位或大段漏译；开头／中间／结尾抽查能表达主要意思，保留问题和时间点；标明机器生成 | 未验证 |
 | 生命周期 | 关闭窗口继续任务、菜单栏重开；主动退出有任务时确认；重开保留历史与完成结果，中断任务可重试；不承诺断点继续 | 未验证 |
@@ -32,7 +32,7 @@
 
 ## 构建、签名、公证与 Gatekeeper
 
-交付任务预期 `scripts/desktop/build.sh`、`scripts/desktop/sign-and-notarize.sh`；当前实际文件是 [`scripts/desktop/build.py`](../scripts/desktop/build.py)，两个 `.sh` 文件尚不存在。`--mode dev` 构建开发包，`--mode release` 包含签名公证；此文件名差异应由集成负责人确认或补齐入口，不能声称已经验证不存在的脚本。构建阶段生成完整 Apple Silicon `.app` 和候选 DMG，并检查包内后端、FFmpeg/FFprobe、动态库、字体与 Web 资源；版本号须贯穿应用、后端和发行文件。
+本地开发包通过 [`build.sh`](../scripts/desktop/build.sh) 构建和验证。正式包使用 [`build.py --mode release`](../scripts/desktop/build.py)，要求独立审核的分发资源，拒绝带有 `development_only` 标记的清单。手动 CI 的开发模式可以留空 `assets_json`，正式模式必须显式提供。两种模式都会在上传工作流产物之前运行 [`verify_dmg.py`](../scripts/desktop/verify_dmg.py)，验证复制安装后的后端和字幕工具。该检查无法替代真实下载、Gatekeeper 和干净设备验收。
 
 正式签名前由发行负责人准备以下条件，不在仓库或日志中保存任何私钥、密码、API key 或配置导出：
 
@@ -78,13 +78,13 @@ shasum -a 256 "$DESKTOP_DMG_PATH"
 
 | 项目 | 当前来源／许可依据 | 发行前要补齐的记录 |
 | --- | --- | --- |
-| 项目源码、原生壳、Web 资源 | 仓库 [LICENSE](../LICENSE)；第三方资源另列 | 提交号、版权及修改记录；逐项排查打入包的资源 |
+| 项目源码、SwiftUI 原生应用及本地引擎 | 仓库 [LICENSE](../LICENSE)；第三方资源另列 | 提交号、版权及修改记录；逐项排查打入包的资源 |
 | Python、Swift 运行依赖及系统框架 | 实际打包版本和许可证清单 **UNKNOWN** | Python 解释器及动态库来源、版本、许可；识别系统提供与随包分发的边界 |
 | PyInstaller／bootloader | [官方许可](https://pyinstaller.org/en/stable/license.html)：GPL 及打包例外，部分文件 Apache 2.0 | 以锁定版本完整许可为准，保留相应文本；不能由例外推断所有依赖均可任意分发 |
 | faster-whisper、CTranslate2、Torch、Transformers、tokenizers、SentencePiece、sacremoses、Hugging Face Hub、yt-dlp、FastAPI／uvicorn 及其传递依赖 | 版本依据 `uv.lock`；实际冻结包清单及逐项许可 **UNKNOWN** | 收集发行包内实际 distributions、原生扩展及独立二进制的 LICENSE／NOTICE，不能只看直接依赖 |
 | FFmpeg／FFprobe | [官方许可说明](https://ffmpeg.org/legal.html)：通常 LGPL 2.1+，启用部分组件会变为 GPL；最终二进制来源 **UNKNOWN** | 记录 `-version`、`-buildconf`、`-L`、源码及构建方法、动态库依赖、编解码器选项；遇到 nonfree 配置必须解决分发限制，不能直接复制开发机二进制发布 |
 | libass 与字体渲染链 | [libass 上游 COPYING](https://github.com/libass/libass/blob/master/COPYING) 为 ISC；FreeType／HarfBuzz／FriBidi 等实际依赖和许可 **UNKNOWN** | 完整动态库闭包、各自声明；确认 `subtitles` 滤镜和中文渲染在干净设备可用 |
-| 字体、图标及其他前端静态资源 | 最终选用字体、Phosphor 等实际文件来源和许可清单 **UNKNOWN** | 如使用系统字体，仅记录依赖与覆盖测试；如随包分发字体，需单独确认再分发许可、版权及名称限制，不能从系统随意拷贝字体 |
+| 字体及应用图标 | 正式发行包最终选用的字体和图标来源及许可清单 **UNKNOWN** | 如使用系统字体，仅记录依赖与覆盖测试；如随包分发字体，需单独确认再分发许可、版权及名称限制，不能从系统随意拷贝字体 |
 | 转写模型 `Systran/faster-whisper-base.en` | [上游模型卡](https://huggingface.co/Systran/faster-whisper-base.en) 标注 MIT；开发候选 revision 见下文 | 固定 revision 对应的许可正文、权重／分词文件哈希、原始模型来源、下载量和校验记录 |
 | 翻译模型 `Helsinki-NLP/opus-mt-en-zh` | [上游模型卡](https://huggingface.co/Helsinki-NLP/opus-mt-en-zh) 标注 Apache 2.0；固定 revision 对应许可全文尚需归档 | 权重及分词文件的许可、来源、哈希，转换所用工具版本、参数和转换产物校验；不假定模型权重与工具使用同一许可 |
 

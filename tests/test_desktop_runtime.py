@@ -23,6 +23,41 @@ from src.desktop.api import create_desktop_router, require_desktop_session
 from src.desktop.security import COOKIE_NAME, DesktopSecurityMiddleware
 
 
+def test_backend_lock_excludes_other_process_handles(tmp_path):
+    import fcntl
+
+    with runtime._desktop_backend_lock(tmp_path, None):
+        with (tmp_path / "backend.lock").open("r+") as other:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(other.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with (tmp_path / "backend.lock").open("r+") as other:
+        fcntl.flock(other.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def test_desktop_parent_validation(monkeypatch):
+    monkeypatch.delenv("SUBTRANS_DESKTOP_PARENT_PID", raising=False)
+    assert runtime._desktop_parent_pid() is None
+    monkeypatch.setenv("SUBTRANS_DESKTOP_PARENT_PID", "invalid")
+    with pytest.raises(ValueError):
+        runtime._desktop_parent_pid()
+    monkeypatch.setenv("SUBTRANS_DESKTOP_PARENT_PID", "123")
+    monkeypatch.setattr(os, "getppid", lambda: 456)
+    with pytest.raises(RuntimeError, match="parent process"):
+        runtime._require_desktop_parent(runtime._desktop_parent_pid())
+    runtime._require_desktop_parent(None)
+
+
+def test_parent_watch_requests_graceful_shutdown(monkeypatch):
+    signals = []
+    monkeypatch.setattr(os, "getppid", lambda: 456)
+    monkeypatch.setattr(os, "kill", lambda pid, sig: signals.append((pid, sig)))
+    stopped = SimpleNamespace(wait=lambda timeout: False)
+    runtime._watch_desktop_parent(123, stopped, {})
+    assert signals == [(os.getpid(), runtime.signal.SIGTERM)]
+    runtime._watch_desktop_parent(123, stopped, {"request": lambda: signals.append("shutdown")})
+    assert signals[-1] == "shutdown"
+
+
 ORIGIN = "http://127.0.0.1:49173"
 TOKEN = "test-native-session-secret"
 AUTH = {"X-API-Token": TOKEN}

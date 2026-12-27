@@ -5,7 +5,7 @@ from PyInstaller.utils.hooks import (
 )
 
 root = Path(SPECPATH).resolve().parents[1]
-datas = [(str(root / "web"), "web")]
+datas = []
 binaries = []
 hiddenimports = collect_submodules("src")
 # PyInstaller's torch hook handles native assets. Explicit collection also keeps

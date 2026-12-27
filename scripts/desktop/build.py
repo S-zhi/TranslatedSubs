@@ -33,9 +33,28 @@ MACHO = {bytes.fromhex(x) for x in ("feedface", "cefaedfe", "feedfacf", "cffaedf
 
 
 def run(*args: object, **kwargs) -> str:
-    return subprocess.run([str(a) for a in args], check=True, text=True,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          **kwargs).stdout
+    executable = Path(str(args[0])).name
+    known_tools = {"codesign", "xcrun", "security", "ditto", "hdiutil",
+                   "spctl", "lipo", "otool", "ffmpeg", "ffprobe"}
+    tool = executable if executable in known_tools else "backend"
+    if str(args[0]) == sys.executable:
+        tool = "python"
+    stages = {"codesign": "signing", "xcrun": "Apple notarization",
+              "security": "signing identity check", "ditto": "archive creation",
+              "hdiutil": "disk image", "spctl": "signature assessment",
+              "lipo": "dependency audit", "otool": "dependency audit",
+              "ffmpeg": "media tool check", "ffprobe": "media tool check"}
+    stage = kwargs.pop("stage", stages.get(tool, "desktop packaging"))
+    try:
+        return subprocess.run([str(a) for a in args], check=True, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              **kwargs).stdout
+    except subprocess.CalledProcessError as exc:
+        raise ValueError(f"{stage}: {tool} failed (exit {exc.returncode})") from None
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"{stage}: {tool} timed out") from None
+    except OSError:
+        raise ValueError(f"{stage}: {tool} could not be started") from None
 
 
 def sha256(path: Path) -> str:
@@ -136,6 +155,7 @@ def audit_macho(app: Path) -> list[dict]:
     root = app.resolve()
     minimum = tuple(int(n) for n in project_metadata()["minimum-macos"].split("."))
     results = []
+    backend_rpaths = None
     for path in sorted(app.rglob("*")):
         if path.is_symlink() and not path.resolve().is_relative_to(root):
             raise ValueError(f"Bundle symlink escapes app: {path}")
@@ -150,7 +170,7 @@ def audit_macho(app: Path) -> list[dict]:
         def expand(value):
             return Path(value.replace("@loader_path", str(path.parent))
                         .replace("@executable_path", str(executable_dir)))
-        commands = run("otool", "-l", path)
+        commands = run("/usr/bin/otool", "-l", path)
         targets = re.findall(r"\bminos (\d+\.\d+(?:\.\d+)?)", commands)
         targets += re.findall(r"cmd LC_VERSION_MIN_MACOSX\s+cmdsize \d+\s+version (\d+\.\d+(?:\.\d+)?)", commands)
         if any(tuple((list(map(int, target.split("."))) + [0, 0])[:2]) > minimum[:2]
@@ -164,8 +184,16 @@ def audit_macho(app: Path) -> list[dict]:
                for r in rpaths):
             raise ValueError(f"Non-relocatable LC_RPATH in {path.name}")
         dependencies = []
-        for line in run("otool", "-L", path).splitlines()[1:]:
+        dylib_id = re.search(r"cmd LC_ID_DYLIB\s+cmdsize \d+\s+name (.*?) \(offset", commands)
+        own_id = dylib_id.group(1) if dylib_id else None
+        for line in run("/usr/bin/otool", "-L", path).splitlines()[1:]:
             dependency = line.strip().split(" (", 1)[0]
+            if (path == app / "Contents/MacOS" / project_metadata()["swift-product"]
+                    and "WebKit.framework/" in dependency):
+                raise ValueError("Native application must not link WebKit")
+            if own_id is not None and dependency == own_id:
+                own_id = None
+                continue
             if dependency.startswith(("/usr/lib/", "/System/Library/")):
                 continue
             if not dependency.startswith(("@rpath/", "@loader_path/", "@executable_path/")):
@@ -174,9 +202,11 @@ def audit_macho(app: Path) -> list[dict]:
                 candidates = [expand(r) / dependency[len("@rpath/"):] for r in rpaths]
                 # dyld inherits LC_RPATH from the loading executable, not arbitrary host dirs.
                 if executable_dir == app / "Contents/Resources/backend":
-                    exe = executable_dir / "translatedsubs-backend"
-                    inherited = re.findall(r"cmd LC_RPATH\s+cmdsize \d+\s+path (.*?) \(offset", run("otool", "-l", exe))
-                    candidates += [Path(r.replace("@loader_path", str(executable_dir)).replace("@executable_path", str(executable_dir))) / dependency[7:] for r in inherited]
+                    if backend_rpaths is None:
+                        exe = executable_dir / "translatedsubs-backend"
+                        backend_rpaths = re.findall(
+                            r"cmd LC_RPATH\s+cmdsize \d+\s+path (.*?) \(offset", run("/usr/bin/otool", "-l", exe))
+                    candidates += [Path(r.replace("@loader_path", str(executable_dir)).replace("@executable_path", str(executable_dir))) / dependency[7:] for r in backend_rpaths]
             else:
                 candidates = [expand(dependency)]
             if not any(p.exists() and p.resolve().is_relative_to(root) for p in candidates):
@@ -194,9 +224,10 @@ def signing_plan(app: Path, identity: str) -> list[list[str]]:
     paths = [p for p in app.rglob("*") if is_macho(p) or
              (p.is_dir() and not p.is_symlink() and p.suffix in {".framework", ".app", ".xpc"})]
     paths.sort(key=lambda p: len(p.parts), reverse=True)
-    return [["codesign", "--force", "--sign", identity, "--options", "runtime",
-             *( ["--timestamp"] if identity != "-" else []),
-             "--entitlements", str(entitlements), str(path)] for path in [*paths, app]]
+    options = (["--options", "runtime", "--timestamp", "--entitlements", str(entitlements)]
+               if identity != "-" else [])
+    return [["codesign", "--force", "--sign", identity, *options, str(path)]
+            for path in [*paths, app]]
 
 
 def notarize(path: Path, profile: str) -> None:
@@ -241,6 +272,9 @@ def preflight(args: argparse.Namespace) -> tuple[dict | None, dict]:
             if not binary.is_file() or not os.access(binary, os.X_OK):
                 raise ValueError("Development binary must exist and be executable")
     fonts = validate_assets(args.font_dir, args.font_archive, "fonts")
+    if args.mode == "release" and any(inventory.get("development_only") is True
+                                      for inventory in (ffmpeg, fonts) if inventory):
+        raise ValueError("Release forbids development-only inventories")
     return ffmpeg, fonts
 
 
@@ -276,7 +310,7 @@ def build(args: argparse.Namespace) -> Path:
         staging = Path(temporary)
         run(sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
             "--distpath", staging / "backend-dist", "--workpath", staging / "pyinstaller",
-            ROOT / "desktop/packaging/backend.spec", cwd=ROOT)
+            ROOT / "desktop/packaging/backend.spec", cwd=ROOT, stage="backend build")
         native = args.native_executable
         if native is None:
             native = build_native(ROOT / "desktop/macos", staging / metadata["swift-product"],
@@ -288,9 +322,11 @@ def build(args: argparse.Namespace) -> Path:
         (app / "Contents/MacOS").mkdir(parents=True)
         resources.mkdir(parents=True)
         shutil.copy2(native, app / "Contents/MacOS" / metadata["swift-product"])
-        shutil.copytree(staging / "backend-dist/translatedsubs-backend", resources / "backend", symlinks=True)
-        if not (resources / "backend/_internal/web/index.html").is_file():
-            raise ValueError("Frozen backend is missing Web resources")
+        for name in ("AppIcon.icns", "StudioCover.jpg"):
+            shutil.copy2(ROOT / "desktop/macos/Art" / name, resources / name)
+        (staging / "backend-dist/translatedsubs-backend").rename(resources / "backend")
+        if (resources / "backend/_internal/web").exists():
+            raise ValueError("Frozen backend must not contain Web resources")
         if ffmpeg:
             copy_assets(args.ffmpeg_dir, ffmpeg, resources)
         else:
@@ -305,6 +341,7 @@ def build(args: argparse.Namespace) -> Path:
         validate_ffmpeg_buildconf(run(resources / "bin/ffmpeg", "-buildconf"))
         run(resources / "bin/ffprobe", "-version")
         info = {"CFBundleName": metadata["app-name"], "CFBundleDisplayName": metadata["app-name"],
+                "CFBundleIconFile": "AppIcon.icns",
                 "CFBundleExecutable": metadata["swift-product"], "CFBundleIdentifier": metadata["bundle-id"],
                 "CFBundlePackageType": "APPL", "CFBundleShortVersionString": metadata["version"],
                 "CFBundleVersion": metadata["version"], "LSMinimumSystemVersion": metadata["minimum-macos"],
@@ -354,8 +391,8 @@ def build(args: argparse.Namespace) -> Path:
         final = output / dmg.name
         if final.exists() or (output / app.name).exists():
             raise ValueError("Output exists; choose a fresh output directory")
-        shutil.copy2(dmg, final)
-        shutil.copytree(app, output / app.name, symlinks=True)
+        dmg.rename(final)
+        app.rename(output / app.name)
         (output / f"{basename}.sha256").write_text(f"{sha256(final)}  {final.name}\n")
         if args.mode == "release":
             notes = args.release_notes.read_text()

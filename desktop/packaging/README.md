@@ -1,29 +1,43 @@
 # macOS arm64 packaging
 
-The frozen backend has been built in this worktree and passed its offline native
-import/CPU self-test. A complete standalone app/DMG has **not** been verified.
-The pipeline does not publish anything. Python 3.12, Xcode/Swift and an
-Apple Silicon build host are required. The tentative minimum deployment target
-is 13.0; a clean macOS 13 machine must still validate all shipped dependencies.
+## Build and verify a local development DMG
 
-`pyproject.toml` owns the application name, executable product, bundle identifier,
-minimum target and version. The Swift menu must read `CFBundleDisplayName` /
-`CFBundleName` to keep its labels on the same source (native owner's integration).
-
-## Prepare dependencies and licensed inputs
-
-Only the dependency owner should synchronize the shared environment:
+Run these commands at the repository root on Apple Silicon with Swift 6,
+macOS command-line tools and uv. The deployment target is macOS 14.0.
+Compatibility on a clean Mac still requires separate testing.
 
 ```sh
-uv lock
-uv sync --frozen --group desktop-build --extra local-translation
-.venv/bin/python -m pytest -q tests/test_desktop_packaging.py
+uv sync --locked --python 3.12 --group desktop-build --extra local-translation
+bash scripts/desktop/build.sh
 ```
 
-No script installs dependencies implicitly. Do not run concurrent `uv sync`.
-The coordinator completed `uv lock` (166 packages) and the frozen desktop sync;
-the earlier lock-resolution blocker is resolved. Dependency changes remain with
-the coordinator.
+The default output is `dist/desktop`. Pass an empty directory as the only argument
+to build another copy. The script prepares pinned development inputs, builds an
+ad-hoc signed app and DMG, and runs `scripts/desktop/verify_dmg.py` on the image.
+To repeat just the installation check, run the following command.
+
+```sh
+.venv/bin/python scripts/desktop/verify_dmg.py dist/desktop/*-dev.dmg
+```
+
+The verifier mounts the DMG read-only, checks the Applications link, copies the
+app to a path containing a space and unmounts the image. It checks the signature
+and direct linkage to SwiftUI, AppKit and AVKit. It rejects WebKit and bundled
+workbench files. The bundled media tools render and probe bilingual subtitles.
+With an isolated home and system PATH, the verifier starts the bundled backend
+and checks session authentication, task listing, version and graceful shutdown.
+It also checks that `/` and `/config.js` return 404. Model requests use an
+unavailable loopback endpoint. No model weights are required.
+
+[`prepare_dev_assets.py`](../../scripts/desktop/prepare_dev_assets.py) pins
+[FFmpeg and FFprobe 9.0.2](https://github.com/Vodes/ffmpeg-mt/releases/tag/v9.0.2-r1)
+and [Noto Sans SC with its OFL notice](https://github.com/google/fonts/tree/a85815a42757630ce188fdad368c2dfc444d4773/ofl/notosanssc).
+It uses system curl for HTTPS downloads and system tar for Zstandard extraction.
+Each download is checked against a fixed SHA-256 before use. The app includes
+the upstream license notices and build information. Both inventories carry
+`development_only: true` and are rejected in release mode.
+
+## Supply reviewed distribution assets
 
 Supply two extracted, redistributable upstream distributions plus their original
 source archives. Each extracted directory has an `inventory.json` sidecar. The
@@ -69,7 +83,7 @@ dependency metadata/license assets, torch native libraries, Transformers Marian
 conversion assets, CTranslate2, SentencePiece, Sacremoses, and Whisper. The
 inventory is evidence for a license review, not an assertion of legal clearance.
 
-## Build locally
+## Build with custom assets
 
 ```sh
 .venv/bin/python scripts/desktop/build.py --mode dev \
@@ -78,13 +92,10 @@ inventory is evidence for a license review, not an assertion of legal clearance.
   --output dist/desktop-candidate
 ```
 
-Use a fresh output directory. An optional `--native-executable` uses the native
-owner's completed release build; otherwise Swift compiles into a private scratch
-directory, without touching `desktop/macos/.build`.
-The scratch `.ci/astra/native-check/TranslateSub` from the direct CLT check is
-not a distributable override: `otool` shows an absolute dependency on its sibling
-`libDesktopCore.dylib` and a scratch-directory rpath. Dependency auditing rejects
-it. Supply a relocatable release executable; do not bypass that audit.
+Use a fresh output directory. SwiftPM builds in a private scratch directory.
+The native builder removes Xcode toolchain Swift search paths from its own
+output and checks system linkage. An optional `--native-executable` must already
+be relocatable. The bundle audit also checks the frozen backend and media tools.
 
 Resource layout:
 
@@ -93,8 +104,9 @@ TranslateSub.app/Contents/
   Info.plist
   MacOS/TranslateSub
   Resources/
+    AppIcon.icns
+    StudioCover.jpg
     backend/translatedsubs-backend
-    backend/_internal/web/index.html
     backend/_internal/<Python, torch, libraries and metadata>
     bin/ffmpeg
     bin/ffprobe
@@ -105,12 +117,16 @@ TranslateSub.app/Contents/
     python-dependencies.lock
 ```
 
+The app icon and artwork come from `desktop/macos/Art`. To regenerate the
+icon after changing the design, run `swift desktop/macos/Art/GenerateIcon.swift`
+on macOS. The builder uses the checked-in artwork and icon directly.
+
 The backend retains `--session-file ABSOLUTE_PATH` and requires the native
-launcher's session environment. Web collection agrees with the runtime's
-`sys._MEIPASS/web` lookup. The CLI is not the server `src.cli` entrypoint.
+launcher's session environment. The native SwiftUI executable must not link WebKit.
+The desktop build excludes the web workbench. The CLI is not the server `src.cli` entrypoint.
 The frozen entry also has a packaging-only `--packaging-self-test`: it loads
 torch/Whisper/Marian/converter native dependencies, performs a tiny CPU tensor
-operation and checks Web assets, without models or a web server. Every build
+operation and rejects bundled web assets, without downloading any models. Every build
 runs it with offline model settings after signing. No runtime CLI changes are
 required in `src.desktop`.
 
@@ -136,10 +152,11 @@ The official [runner image label table](https://github.com/actions/runner-images
 lists `macos-15` for ARM64 and `macos-15-intel` for Intel; `macos-15-arm64`
 is an image name, not a listed workflow label. The workflow retains `macos-15`
 and checks the host architecture before dependency installation.
-Its `assets_json` input is a JSON object with `ffmpeg` and `fonts` entries, each
+Leave `assets_json` empty in dev mode to use the pinned inputs. Release mode
+requires an explicit JSON object with `ffmpeg` and `fonts` entries, each
 containing `url`, `sha256`, and the full `inventory` object above. The archive
 layout must match inventory paths directly, with no top-level wrapper directory.
-CI downloads only these explicit archives, verifies hashes before extraction,
+For custom inputs, CI downloads the specified archives, verifies hashes before extraction,
 rejects unsafe members, and rechecks file hashes. It never downloads models.
 
 Development dispatches need no signing secrets. Release dispatches require all
@@ -153,35 +170,10 @@ Future release-mode dispatch authorizes Apple's notarization upload; workflow
 artifacts are uploaded only to that workflow run. There is no GitHub Release
 creation, website publication, or automatic dispatch.
 
-### Observed local verification and remaining gates
+## Release checks
 
-The coordinator's `.ci/astra/frozen-build.log` records a successful PyInstaller
-build. Running `.ci/astra/frozen-dist/translatedsubs-backend/translatedsubs-backend
---packaging-self-test` again from outside the repository with model downloads
-disabled passed. No missing package was observed in that smoke test, so the spec
-was not expanded speculatively. The build warnings about Linux/CUDA libraries,
-Emscripten `js`, and TensorBoard concern paths not exercised by the macOS CPU
-smoke. Optional `curl_cffi` and `yt_dlp_ejs` were also absent; successful YouTube
-extraction is still a separate unverified acceptance gate.
-
-A read-only scan of the actual frozen tree found 116 Mach-O files and no absolute
-non-system dylib dependencies. **92 files declare minimum macOS 14.0**, including
-Torch, PyAV (and its FFmpeg libraries), ONNX Runtime and NumPy, while the current
-project deployment target is 13.0. The bundle audit correctly rejects this
-mismatch. The coordinator must select compatible dependency versions or agree
-and propagate a revised minimum OS; the packaging code does not lower the audit
-or silently change the product target. PyAV's collected FFmpeg libraries also
-belong in the distribution license review; they do not replace the separately
-required CLI FFmpeg/ffprobe distribution.
-
-Offline tests exercise exact FFmpeg configure tokens, real ZIP/TAR extraction
-with mocked downloads, archive provenance/hash mismatches, path traversal and
-link rejection, native scratch rpath rejection, and version/resource/manifest
-consistency. Apple signing/notarization commands remain mocked in those tests.
-
-Remaining release gates: resolve the macOS deployment-target mismatch; supply
-reviewed FFmpeg/font distributions and a relocatable native release executable;
-validate clean-machine rendering, real model conversion, lifecycle, minimum OS,
-regions/network and M1 8GB performance; provision the separately authorized
-signing/notarization credentials and actual distribution channel. Passing mocked
-tests does not satisfy those gates.
+CI runs the same DMG installation check before uploading workflow artifacts.
+The [release checklist](../../docs/macos-desktop-release.md) covers remaining
+requirements including distribution review, clean-device installation, model
+conversion, real media processing, Gatekeeper and the update channel. Local
+ad-hoc builds do not establish any of those results.

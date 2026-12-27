@@ -111,6 +111,9 @@ def create_desktop_router(web_dir: Path) -> APIRouter:
             background=BackgroundTask(finish_shutdown),
         )
 
+    if not web_dir.is_dir():
+        return router
+
     @router.get("/config.js", include_in_schema=False)
     async def desktop_config():
         config = (web_dir / "config.js").read_text(encoding="utf-8")
