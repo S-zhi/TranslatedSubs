@@ -714,13 +714,12 @@ class SubtitleBurningHandler(PipelineHandler):
             if legacy:
                 legacy_output.replace(output)
         slot = context._slot("render.subtitle")
-        slot_style = slot.get("config", {}).get("style") if isinstance(slot, dict) else None
         request = SubtitleRenderRequest(
             stage="render", operation="subtitle", purpose="render.subtitle",
             source_video=context.resources.video_path,
             translated_srt=context.resources.translated_srt_path,
             output_video=output, mode=params.burn,
-            style=slot_style,
+            style=slot["config"].get("style"),
             bilingual=params.mode == "bilingual",
         )
         result = context.invoke(
