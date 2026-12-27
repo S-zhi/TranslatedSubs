@@ -25,7 +25,7 @@ TranslatedSubs 是视频与音频信息理解工作台，支持媒体下载、�
 | **REST API** | FastAPI：提交任务、查询状态、健康检查和设置 | 脚本、集成和运维 | 与工作台同一进程。交互文档：<http://127.0.0.1:8000/docs> | [关键接口](#rest-api) |
 | **MCP Server** | 通过业务 API 让 AI 客户端创建和跟踪任务 | Codex、Claude Desktop 及其他 MCP 客户端 | 先启动 API，再运行 `uv run python -m src.mcp_server.server` | [MCP Server](../mcp-server.md) |
 | **Grok Bot 特供版** | 即发即走的 `POST /api/tasks`，以及 HMAC-SHA256 终态 webhook | 提交链接后等待结果的 Grok Bot 和其他自动化 | 使用同一 API。设置 `TRANSLATEDSUBS_WEBHOOK_URL` 和 `TRANSLATEDSUBS_WEBHOOK_SECRET` | [Grok Bot 指南](../GROK_BOT.md)（英文） |
-| **macOS 桌面应用** | 复用 Web 工作台的 Apple Silicon 原生窗口 | 希望使用安装包的桌面用户 | **开发中。** 目前没有可下载的已签名、公证正式版 | [桌面安装与开发](../macos-desktop-install.md) |
+| **macOS 桌面应用** | Apple Silicon 原生 SwiftUI 应用 | 希望使用安装包的桌面用户 | [GitHub Releases](https://github.com/S-zhi/TranslatedSubs/releases/latest) · 未公证社区预览版 | [桌面安装与开发](../macos-desktop-install.md) |
 | **独立转写服务** | 监听 `8010` 端口的 HTTP Whisper 服务 | 需要把转写与主 API 分开部署的环境 | `uv run uvicorn src.transcriber_server:app --host 0.0.0.0 --port 8010` | [转写服务协议](../transcriber-service.md)（英文） |
 | **Linux 安装器** | Ubuntu/Debian 一键安装并注册 systemd | 服务器运维 | `curl -fsSL https://github.com/S-zhi/TranslatedSubs/releases/latest/download/install.sh \| sudo bash` | [Linux 部署](../quick-start-linux.md) |
 | **Docker Compose** | 容器中的 API 与 Redis | 宿主机不想安装 Python、Redis 或 FFmpeg 的部署 | `docker compose up -d --build` | [Docker 快速启动](#docker-快速启动) |
@@ -260,13 +260,13 @@ Grok Bot 可以提交视频链接后离开，由本地流水线完成处理，�
 
 ## macOS 桌面应用（开发中）
 
-**目前没有可下载的已签名、公证桌面正式版。** Apple Silicon 桌面版正在开发，原生窗口复用 Web 工作台。开发构建与普通用户安装包的区别见[桌面安装与开发指南](../macos-desktop-install.md)。
+在 [GitHub Releases](https://github.com/S-zhi/TranslatedSubs/releases/latest) 的同一版本中下载 `TranslateSub-macos-arm64.dmg` 和 `TranslateSub-macos-arm64.sha256`。早期版本可能只有 Linux 安装脚本。社区预览版面向 Apple Silicon，使用 SwiftUI、AppKit 和 AVKit，构建目标为 macOS 14。**应用使用 ad-hoc 签名，未经 Developer ID 签名和 Apple 公证。** 请先核对来源和校验值，按[桌面安装与开发指南](../macos-desktop-install.md)处理首次打开提示。
 
 首版目标是安装 DMG 后无需配置 Python、Redis、FFmpeg 或 API Key，首次联网自动准备模型，再用本地转写、英文到简体中文翻译和压制生成中英双语硬字幕 MP4，并可单独导出字幕。模型下载仍需要网络与等待。YouTube 公开视频下载取决于用户网络能否访问目标视频，本地视频流程独立可用。字幕由机器生成，需要人工核对。
 
 关闭窗口继续后台处理；主动退出在有任务时提示确认，中断任务重开后可重试，不保证断点续处理。更新仅检查版本、展示说明并引导下载新版 DMG，由用户安装。上述流程仍需完整验收：M1／8GB 的 60 分钟、1080p 样本两小时处理目标、最低 macOS 支持版本、国内外网络和签名公证均未验收通过。见[发行检查表](../macos-desktop-release.md)与[产品约定](../macos-desktop-v1-product-brief.md)。
 
-开发者可查看 `desktop/macos` 中的原生壳，并用 `scripts/desktop/build.py` 构建。桌面后端入口为 `python -m src.desktop --session-file <absolute-path>`。
+开发者可查看 `desktop/macos` 中的原生应用，用 `bash scripts/desktop/build.sh` 构建并验证 DMG。桌面后端入口为 `python -m src.desktop --session-file <absolute-path>`。
 
 ## 可选：一键云端试用
 

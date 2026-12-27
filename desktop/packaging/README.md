@@ -146,7 +146,7 @@ Gatekeeper and `hdiutil verify`, and only then writes the release manifest. Thus
 the manifest SHA-256 describes the final stapled DMG. Development builds are
 explicitly ad-hoc and generate no public update manifest.
 
-`macos-desktop.yml` runs only on `workflow_dispatch`, using an arm64
+`macos-desktop.yml` accepts manual dispatch and reusable workflow calls on an arm64
 [`macos-15` runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 The official [runner image label table](https://github.com/actions/runner-images#available-images)
 lists `macos-15` for ARM64 and `macos-15-intel` for Intel; `macos-15-arm64`
@@ -166,9 +166,25 @@ app-specific password), and `DESKTOP_TEAM_ID` secrets, plus real update/download
 URLs and notes. Credentials are imported into a temporary runner keychain and
 removed on exit. No Developer ID signing or notarization/upload has been performed
 for this candidate; PyInstaller's local ad-hoc signing is not release signing.
-Future release-mode dispatch authorizes Apple's notarization upload; workflow
-artifacts are uploaded only to that workflow run. There is no GitHub Release
-creation, website publication, or automatic dispatch.
+Manual release mode submits the signed build to Apple for notarization.
+Manual builds upload artifacts to their workflow run without publishing a GitHub Release.
+
+## Automated community previews
+
+After the patch release gate and tests pass, `auto-release.yml` calls the
+read-only macOS workflow with the next tag. The dev build uses
+`DESKTOP_RELEASE_TAG=vX.Y.Z` to set the bundle version to `X.Y.Z`.
+Local builds default to the project version. Leave this variable unset when
+running tests or building outside an automated release.
+
+The publish job checks the versioned DMG against its checksum with
+[`stage-release.sh`](../../scripts/desktop/stage-release.sh) and prepares
+`TranslateSub-macos-arm64.dmg` and `TranslateSub-macos-arm64.sha256`.
+Both files accompany `install.sh` on the same GitHub Release. The release
+notes identify the unnotarized preview and link to the corresponding
+[FFmpeg and FFprobe sources](https://github.com/Vodes/ffmpeg-mt/releases/download/v9.0.2-r1/ffmpeg-9.0.2-corresponding-source.tar.zst).
+When updating the pinned FFmpeg build, update this link in the staging script
+and documentation as well. A failed macOS build or mismatched checksum stops publication.
 
 ## Release checks
 

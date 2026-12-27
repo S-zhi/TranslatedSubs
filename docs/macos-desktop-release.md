@@ -1,6 +1,16 @@
 # macOS 桌面发行检查表
 
-状态：开发中，2026-10-17。**没有可下载的已签名、公证桌面正式版。** 本文是发行操作约定和待验收清单，不是已完成记录，也不授权购买、上传发行资产或公开发布。产品门槛见[产品约定](./macos-desktop-v1-product-brief.md)，工程接口见[实施契约](./macos-desktop-v1-implementation.md)，开发入口见[安装与开发指南](./macos-desktop-install.md)。
+## 自动发布的社区预览包
+
+[自动补丁发布](../.github/workflows/auto-release.yml)满足发版条件并通过测试后，在同一提交上调用 [macOS 构建](../.github/workflows/macos-desktop.yml)。Apple Silicon 构建使用固定哈希的媒体工具和字体，按 `vX.Y.Z` 标签设置应用版本，仅做 ad-hoc 签名。该路径无需 Apple 凭据，不提交公证，也不生成应用内更新清单。
+
+构建完成后会挂载 DMG、验证复制后的应用和字幕工具。Ubuntu 发布任务核对版本、文件名和 SHA-256，将镜像与对应校验文件命名为 `TranslateSub-macos-arm64.dmg` 和 `TranslateSub-macos-arm64.sha256`，与 Linux 的 `install.sh` 一起交给 GitHub Release。构建失败或校验失败会阻止本次发布。修复后重跑失败的任务，确认 [Release 附件](https://github.com/S-zhi/TranslatedSubs/releases)齐全并按[安装指南](./macos-desktop-install.md)重新下载校验。
+
+仅需验证打包时，手动运行 macOS desktop 工作流，选择 `dev`，可填入 `release_tag` 模拟发版版本。该入口只上传 Actions 构建产物，不创建标签或 Release。
+
+## Developer ID 正式版
+
+以下清单适用于经过 Developer ID 签名与 Apple 公证的正式版。社区预览包的构建成功不代表这些验收项已完成。产品门槛见[产品约定](./macos-desktop-v1-product-brief.md)，工程接口见[实施契约](./macos-desktop-v1-implementation.md)。
 
 ## 发行门槛与证据
 
@@ -92,7 +102,7 @@ shasum -a 256 "$DESKTOP_DMG_PATH"
 
 ## 分发、更新与费用
 
-当前 DMG 下载渠道、国内外镜像、更新 manifest 托管位置均为 **UNKNOWN／未部署验证**，本文不提供占位下载地址。发行负责人确定 HTTPS 渠道后才设置 `SUBTRANS_DESKTOP_UPDATE_URL`；模型替代来源如需 `SUBTRANS_DESKTOP_MODEL_ENDPOINT`，同样须先完成许可及两地下载验证。缺少渠道时应用应显示“未配置更新渠道”。
+社区预览包使用 GitHub Releases。正式版镜像及更新 manifest 托管位置待确认。发行负责人确定 HTTPS 渠道后才设置 `SUBTRANS_DESKTOP_UPDATE_URL`。模型替代来源如需 `SUBTRANS_DESKTOP_MODEL_ENDPOINT`，同样须先完成许可及两地下载验证。缺少渠道时应用应显示“未配置更新渠道”。
 
 更新 manifest 按实施契约包含 `version`、`release_notes`、`published_at`，以及 `platforms.macos-arm64` 下的 `url`、`sha256`、`minimum_macos`。只填写真实稳定版本、最终 DMG 的 HTTPS 地址和装订后计算的哈希；最低系统版本应来自验收。应用只检查并引导下载 DMG，用户自行安装，不能声称已经实现下载文件的自动校验、自动替换或自动重启。先验证实际资产和下载页，再发布指向它们的 manifest，避免用户收到失效更新入口。
 

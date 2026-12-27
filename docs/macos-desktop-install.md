@@ -1,6 +1,6 @@
 # macOS 桌面安装与开发指南
 
-**目前可以从源码构建本地开发包，尚无经过 Developer ID 签名和公证的正式版。** 正式发行的要求见[产品约定](./macos-desktop-v1-product-brief.md)和[实施契约](./macos-desktop-v1-implementation.md)。
+**自动发版提供 Apple Silicon 社区预览包。应用使用 ad-hoc 签名，未经 Developer ID 签名和 Apple 公证。** 正式签名包的验收要求见[发行检查表](./macos-desktop-release.md)。
 
 应用使用 SwiftUI 构建任务列表、字幕编辑器和模型管理页，用 AppKit 提供菜单及文件对话框，用 AVKit 播放成片。桌面包不含 Web 工作台，也不加载网页。
 
@@ -10,13 +10,25 @@
 
 主窗口采用深色外观。选中本地视频后，导入区会尝试显示实际画面。任务库和详情页在本次会话中复用视频缩略图，链接任务会在首次加载视频预览后尝试取帧。缩略图仅在内存中缓存，重启后或无法取帧时显示替代封面。任务库里的波形是装饰图案，不代表音频分析结果。
 
-## 普通用户：正式版发布后的流程
+## 下载和首次打开
 
 首版面向 Apple Silicon（M 系列）Mac，当前构建目标为 macOS 14.0，最低系统兼容性还需在干净设备上验收。Intel 和 Windows 用户可按[本地快速启动](./local-quick-start.md)运行服务端。
 
-以下是正式版发布后应能完成的步骤，当前没有可供下载的发行包：
+从[最新 GitHub Release](https://github.com/S-zhi/TranslatedSubs/releases/latest) 的 Assets 下载同一版本的 `TranslateSub-macos-arm64.dmg` 和 `TranslateSub-macos-arm64.sha256`。旧版本可能只有 Linux 安装脚本。首次包含桌面包的版本发布后可使用固定链接下载 [DMG](https://github.com/S-zhi/TranslatedSubs/releases/latest/download/TranslateSub-macos-arm64.dmg) 和 [SHA-256](https://github.com/S-zhi/TranslatedSubs/releases/latest/download/TranslateSub-macos-arm64.sha256)。
 
-1. 从项目正式公布的下载页获得 Apple Silicon DMG，打开后把 `TranslateSub.app` 拖入“应用程序”，再从该目录启动。正式包必须完成开发者签名、公证和 Gatekeeper 验证；不要通过关闭 Gatekeeper 或删除隔离属性处理安装错误。
+在两个文件所在目录运行以下命令，确认结果为 `OK`。校验值能检查文件是否与该版本提供的内容一致，不能证明发布者身份。
+
+```sh
+shasum -a 256 -c TranslateSub-macos-arm64.sha256
+```
+
+如果校验失败，请停止安装。校验成功后，打开 DMG，将 `TranslateSub.app` 拖到“应用程序”，从那里启动应用。
+
+如果 macOS 提示无法验证开发者，先核实下载来源。确认信任该应用后，可按 [Apple 官方指引](https://support.apple.com/zh-cn/102445)，在尝试打开后进入“系统设置 → 隐私与安全性”，选择“仍要打开”并确认。受管理的 Mac 可能没有此选项。如果系统报告恶意软件或文件受损，请停止安装。不要关闭 Gatekeeper 或删除隔离属性。
+
+## 开始使用
+
+1. 启动应用后，在模型管理页检查准备进度。预览包内置 Python 和 FFmpeg，使用本地 SQLite，无需配置 Redis 或 API Key。
 2. 首次打开等待应用自动准备转写、翻译模型。下载、转换、校验是不同阶段；总大小未知时只能显示已下载量和状态，不能据此估算完成百分比。准备失败后按提示检查网络、磁盘空间并重试；准备完成后已有模型不重复下载。
 3. 粘贴 YouTube 公开视频链接或选择本地英文视频。默认输出英文与简体中文双语硬字幕 MP4，同时保留可单独导出的字幕文件。硬字幕已压入画面，播放器不能关闭；不配音。字幕由机器生成，专业术语和重要内容请人工核对。
 4. 在任务中查看进度、预览结果，通过保存对话框导出视频或字幕。更新提示只显示新版本、更新说明和新版 DMG 下载入口，交由系统浏览器下载、用户安装，不会在应用内自动替换、重启或中断任务。

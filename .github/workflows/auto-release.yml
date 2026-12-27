@@ -33,10 +33,7 @@ jobs:
     outputs:
       should_release: ${{ steps.gate.outputs.should_release }}
       next_tag: ${{ steps.gate.outputs.next_tag }}
-    env:
-      GH_TOKEN: ${{ github.token }}
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      OPENAI_MODEL: ${{ vars.RELEASE_NOTES_MODEL || 'gpt-5-mini' }}
+      latest_tag: ${{ steps.gate.outputs.latest_tag }}
 
     steps:
       - name: Check out repository
@@ -47,6 +44,7 @@ jobs:
       - name: Evaluate release gate
         id: gate
         env:
+          GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           FORCE_RELEASE: ${{ inputs.force_release || false }}
           REPOSITORY: ${{ github.repository }}
@@ -157,12 +155,55 @@ jobs:
         if: steps.gate.outputs.should_release == 'true'
         run: python -m pytest -q
 
-      - name: Generate baseline release notes
+      - name: Upload release files
         if: steps.gate.outputs.should_release == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: merged-prs.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  macos:
+    needs: prepare
+    if: needs.prepare.outputs.should_release == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/macos-desktop.yml
+    with:
+      release_tag: ${{ needs.prepare.outputs.next_tag }}
+
+  publish:
+    needs: [prepare, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out release commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download release files
+        uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: .
+
+      - name: Download macOS build
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-arm64-dev
+          path: macos
+
+      - name: Generate baseline release notes
         env:
+          GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-          NEXT_TAG: ${{ steps.gate.outputs.next_tag }}
-          LATEST_TAG: ${{ steps.gate.outputs.latest_tag }}
+          NEXT_TAG: ${{ needs.prepare.outputs.next_tag }}
+          LATEST_TAG: ${{ needs.prepare.outputs.latest_tag }}
           TARGET_SHA: ${{ github.sha }}
         shell: bash
         run: |
@@ -183,10 +224,11 @@ jobs:
             > release-notes.md
 
       - name: Improve release notes with AI
-        if: steps.gate.outputs.should_release == 'true'
         continue-on-error: true
         env:
-          NEXT_TAG: ${{ steps.gate.outputs.next_tag }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: ${{ vars.RELEASE_NOTES_MODEL || 'gpt-5-mini' }}
+          NEXT_TAG: ${{ needs.prepare.outputs.next_tag }}
         shell: bash
         run: |
           set -euo pipefail
@@ -234,9 +276,8 @@ jobs:
           mv ai-release-notes.md release-notes.md
 
       - name: Prepare Linux installer and quick-start notes
-        if: steps.gate.outputs.should_release == 'true'
         env:
-          NEXT_TAG: ${{ steps.gate.outputs.next_tag }}
+          NEXT_TAG: ${{ needs.prepare.outputs.next_tag }}
         shell: bash
         run: |
           set -euo pipefail
@@ -259,48 +300,10 @@ jobs:
           ```
           EOF
 
-      - name: Upload release files
-        if: steps.gate.outputs.should_release == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-files
-          path: |
-            install.sh
-            release-notes.md
-          if-no-files-found: error
-
-  macos:
-    needs: prepare
-    if: needs.prepare.outputs.should_release == 'true'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/macos-desktop.yml
-    with:
-      release_tag: ${{ needs.prepare.outputs.next_tag }}
-
-  publish:
-    needs: [prepare, macos]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Check out release commit
-        uses: actions/checkout@v6
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-
-      - name: Download release files
-        uses: actions/download-artifact@v4
-        with:
-          name: release-files
-          path: release
-
-      - name: Download macOS build
-        uses: actions/download-artifact@v4
-        with:
-          name: macos-arm64-dev
-          path: macos
+      - name: Collect release files
+        run: |
+          mkdir -p release
+          mv install.sh release-notes.md release/
 
       - name: Stage and verify macOS release
         env:
