@@ -66,9 +66,7 @@
 
 ## 宣传视频
 
-[![观看 TranslatedSubs 宣传视频](./docs/assets/translatedsubs-promo.webp)](./docs/assets/translatedsubs-promo.mp4?raw=true)
-
-[▶ 观看宣传片（40 秒）](./docs/assets/translatedsubs-promo.mp4?raw=true) · MP4 · 720p
+https://github.com/user-attachments/assets/82191676-d7cf-45a3-b30a-22bf60ba1179
 
 ## 快速开始
 
