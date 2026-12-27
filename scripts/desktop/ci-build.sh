@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-# Invoked only by workflow_dispatch. Never publish to Releases or another host.
+# Invoked by the macOS desktop workflow. Never publish to Releases or another host.
 : "${DESKTOP_MODE:?}"
 : "${RUNNER_TEMP:?}"
 if [[ "$DESKTOP_MODE" == dev && -z "${DESKTOP_ASSETS_JSON:-}" ]]; then

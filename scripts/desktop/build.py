@@ -77,6 +77,11 @@ def project_metadata() -> dict:
         project = tomllib.load(stream)
     result = dict(project["tool"]["translatedsubs"]["desktop"])
     result["version"] = project["project"]["version"]
+    release_tag = os.environ.get("DESKTOP_RELEASE_TAG")
+    if release_tag:
+        if not re.fullmatch(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", release_tag):
+            raise ValueError("Desktop release tag must be stable vmajor.minor.patch")
+        result["version"] = release_tag[1:]
     if not re.fullmatch(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)", result["version"]):
         raise ValueError("Desktop release version must be stable major.minor.patch")
     return result

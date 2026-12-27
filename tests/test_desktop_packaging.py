@@ -68,6 +68,22 @@ def test_metadata_single_source():
     assert "platforms: [.macOS(.v14)]" in (ROOT / "desktop/macos/Package.swift").read_text()
 
 
+@pytest.mark.parametrize("tag, version", [("", "1.0.2"), ("v0.0.0", "0.0.0"),
+                                         ("v12.34.56", "12.34.56")])
+def test_metadata_release_tag(monkeypatch, tag, version):
+    monkeypatch.setenv("DESKTOP_RELEASE_TAG", tag)
+    assert packaging.project_metadata()["version"] == version
+
+
+@pytest.mark.parametrize("tag", ["1.2.3", "v01.2.3", "v1.02.3", "v1.2.03",
+                                 "v1.2.3-rc1", "v1.2.3+build", "v1.2.3\n",
+                                 "v1.2.3;echo injected", "v1.2.٣", " "])
+def test_metadata_rejects_invalid_release_tag(monkeypatch, tag):
+    monkeypatch.setenv("DESKTOP_RELEASE_TAG", tag)
+    with pytest.raises(ValueError, match="release tag"):
+        packaging.project_metadata()
+
+
 def test_bundle_includes_studio_artwork(monkeypatch, tmp_path):
     args, _ = mocked_build(monkeypatch, tmp_path, "dev")
     packaging.build(args)
