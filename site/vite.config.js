@@ -1,15 +1,18 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
-// 云端试用只服务官网部署。默认开启；仅当构建者显式传入 '0' 时关闭，
-// 其他任何取值都视为开启，避免拼写意外丢掉功能。关闭后整套试用模块
-// 会被死代码消除，产物不含 /api/trials 客户端。
+// 自托管构建不显示官网公告，也不加载试用客户端。
 const cloudTrialEnabled = process.env.SUBTRANS_ENABLE_CLOUD_TRIAL !== '0';
+// 免费云服务恢复后改为 false，重新构建即可恢复原有试用入口。
+const freeCloudPaused = true;
 
 export default defineConfig({
   plugins: [react()],
   base: './',
-  define: { __CLOUD_TRIAL_ENABLED__: cloudTrialEnabled },
+  define: {
+    __CLOUD_TRIAL_ENABLED__: cloudTrialEnabled && !freeCloudPaused,
+    __CLOUD_TRIAL_PAUSED__: cloudTrialEnabled && freeCloudPaused,
+  },
   server: {
     host: '127.0.0.1',
     port: 5173,

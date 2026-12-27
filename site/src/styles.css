@@ -365,8 +365,8 @@
     .site-header { gap: 12px; }
     .brand { font-size: 17px; gap: 8px; letter-spacing: -0.6px; }
     .brand img { width: 30px; height: 30px; }
-    .site-nav { display: none; }
-    .theme-toggle { margin-left: auto; flex-basis: 40px; width: 40px; height: 40px; }
+    .site-nav a:not(.site-nav__wiki) { display: none; }
+    .theme-toggle { flex-basis: 40px; width: 40px; height: 40px; }
     .hero { grid-template-columns: 1fr; align-items: center; gap: 42px; padding-top: clamp(32px, 5vh, 48px); padding-bottom: 34px; }
     .hero__content { max-width: 100%; }
     .hero__eyebrow { font-size: 11px; margin-bottom: 24px; }
@@ -388,6 +388,11 @@
     .hero-info__label { margin-bottom: 12px; font-size: 10px; }
     .hero-info__steps li { font-size: 12px; }
     .hero-info__note { margin-top: 9px; font-size: 10px; }
+  }
+
+  @media (max-width: 374px) {
+    .site-header { padding-inline: 14px; gap: 8px; }
+    .site-nav__wiki svg { display: none; }
   }
 
   @media (max-height: 650px) and (min-width: 768px) {

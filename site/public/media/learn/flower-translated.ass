@@ -1,0 +1,20 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 960
+PlayResY: 540
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Primary,Sans,28,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,1.80,0.90,2,38,38,23,1
+Style: Secondary,Sans,19,&H00B8E4FF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,1.35,0.75,2,38,38,23,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.11,0:00:04.11,Secondary,,0,0,0,,Look closely at the little red bud.
+Dialogue: 1,0:00:00.11,0:00:04.11,Primary,,0,0,46,,仔细看看这朵红色的小花苞。
+Dialogue: 0,0:00:04.11,0:00:08.11,Secondary,,0,0,0,,One by one, the petals open.
+Dialogue: 1,0:00:04.11,0:00:08.11,Primary,,0,0,46,,花瓣一片片舒展开来。
+Dialogue: 0,0:00:08.11,0:00:12.11,Secondary,,0,0,0,,Can you see the little centre now?
+Dialogue: 1,0:00:08.11,0:00:12.11,Primary,,0,0,46,,现在能看见花心了吗？

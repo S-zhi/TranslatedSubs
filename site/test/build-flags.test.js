@@ -15,23 +15,15 @@ const buildFlags = read('../src/lib/build-flags.js');
 test('build-flags exports the define identifier directly so Rollup can fold it', () => {
   // 任何 typeof 守卫 / 三元包装都会让 Rollup 看到普通变量，死代码消除失效。
   assert.match(buildFlags, /export const CLOUD_TRIAL_ENABLED = __CLOUD_TRIAL_ENABLED__;/);
+  assert.match(buildFlags, /export const CLOUD_TRIAL_PAUSED = __CLOUD_TRIAL_PAUSED__;/);
   assert.doesNotMatch(buildFlags, /typeof\s+__CLOUD_TRIAL_ENABLED__/);
 });
 
-test('every trial entry point in App.jsx is gated by CLOUD_TRIAL_ENABLED', () => {
-  assert.match(app, /import \{ CLOUD_TRIAL_ENABLED \} from '\.\/lib\/build-flags\.js'/);
-
-  // 首屏主操作：开启时渲染试用组件，关闭时退回“开始使用”指向本地指南。
+test('the hero offers a local guide and an explanation while trials are paused', () => {
   assert.match(app, /\{CLOUD_TRIAL_ENABLED \? \(\s*<TrialAction reducedMotion=\{reducedMotion\} \/>/);
-  assert.match(app, /<a className="button button--primary" href=\{GUIDE\}[^>]*>\s*开始使用/);
-
-  // 首屏“查看试用状态”链接只能出现在开关为真的分支里。
-  const guideIndex = app.indexOf('hero__cloud-guide');
-  assert.ok(guideIndex > 0, 'hero__cloud-guide should still exist for the ON build');
-  assert.ok(
-    app.lastIndexOf('CLOUD_TRIAL_ENABLED', guideIndex) > app.lastIndexOf('</div>', guideIndex) - 1,
-    'hero__cloud-guide must sit behind CLOUD_TRIAL_ENABLED',
-  );
+  assert.match(app, /href=\{GUIDE\}[^>]*>\s*\{CLOUD_TRIAL_PAUSED \? '本地部署指南' : '开始使用'\}/);
+  assert.match(app, /\(CLOUD_TRIAL_ENABLED \|\| CLOUD_TRIAL_PAUSED\) && \(\s*<a\s+className="hero__cloud-guide"\s+href="#cloud-start"/);
+  assert.match(app, /免费云服务已暂停/);
 
   // 开始使用区：开启时用带试用的包装组件，关闭时用纯部署版本。
   assert.match(app, /\{CLOUD_TRIAL_ENABLED \? <GetStartedSectionWithTrial \/> : <GetStartedSection \/>\}/);
@@ -50,7 +42,6 @@ test('the hero and trial panel share one controller for the whole page', () => {
 });
 
 test('GetStartedSection only renders the trial panel and copy behind the flag', () => {
-  assert.match(getStarted, /import \{ CLOUD_TRIAL_ENABLED \} from '\.\.\/lib\/build-flags\.js'/);
   assert.match(getStarted, /\{CLOUD_TRIAL_ENABLED && <CloudQuickStart /);
   assert.match(
     getStarted,
@@ -62,9 +53,19 @@ test('GetStartedSection only renders the trial panel and copy behind the flag', 
   assert.doesNotMatch(getStarted, /import\(/);
 });
 
-test('the footer drops the #cloud-start link when the trial is off', () => {
-  assert.match(siteLinks, /import \{ CLOUD_TRIAL_ENABLED \} from '\.\.\/lib\/build-flags\.js'/);
-  assert.match(siteLinks, /const cloudTrialLinks = CLOUD_TRIAL_ENABLED\s*\?\s*\[\{ label: '云端试用', href: '#cloud-start' \}\]\s*:\s*\[\];/);
+test('the pause notice explains the reason and keeps local deployment available', () => {
+  const notice = getStarted.match(/CLOUD_TRIAL_PAUSED && \(\s*(<aside[\s\S]*?<\/aside>)/)?.[1];
+  assert.ok(notice);
+  assert.match(notice, /id="cloud-start"/);
+  assert.match(notice, /InterBox 即将下线，我们目前无法提供免费云服务/);
+  assert.match(notice, /如果今后条件允许，我们会尽力恢复这项服务/);
+  assert.match(notice, /href=\{GUIDE_URL\}/);
+  assert.doesNotMatch(notice, /<button|<CloudQuickStart/);
+});
+
+test('the footer links to the notice or trial only when present', () => {
+  assert.match(siteLinks, /const cloudTrialLinks = CLOUD_TRIAL_ENABLED \|\| CLOUD_TRIAL_PAUSED/);
+  assert.match(siteLinks, /CLOUD_TRIAL_PAUSED \? '免费云服务说明' : '云端试用', href: '#cloud-start'/);
   assert.match(siteLinks, /\.\.\.cloudTrialLinks/);
 });
 
@@ -74,8 +75,17 @@ test('the build scripts make both states explicit and discoverable', () => {
   assert.equal(pkg.scripts['build:no-trial'], 'SUBTRANS_ENABLE_CLOUD_TRIAL=0 vite build');
 });
 
-test('vite.config defaults the trial on and only the literal 0 turns it off', () => {
-  const config = read('../vite.config.js');
-  assert.match(config, /process\.env\.SUBTRANS_ENABLE_CLOUD_TRIAL !== '0'/);
-  assert.match(config, /define: \{ __CLOUD_TRIAL_ENABLED__: cloudTrialEnabled \}/);
+test('Vite pauses the official trial and omits both trial and notice for self-hosting', async (t) => {
+  const initial = process.env.SUBTRANS_ENABLE_CLOUD_TRIAL;
+  t.after(() => {
+    if (initial === undefined) delete process.env.SUBTRANS_ENABLE_CLOUD_TRIAL;
+    else process.env.SUBTRANS_ENABLE_CLOUD_TRIAL = initial;
+  });
+  for (const value of [undefined, '1', '0']) {
+    if (value === undefined) delete process.env.SUBTRANS_ENABLE_CLOUD_TRIAL;
+    else process.env.SUBTRANS_ENABLE_CLOUD_TRIAL = value;
+    const { default: config } = await import('../vite.config.js?trial=' + value);
+    assert.equal(config.define.__CLOUD_TRIAL_ENABLED__, false);
+    assert.equal(config.define.__CLOUD_TRIAL_PAUSED__, value !== '0');
+  }
 });

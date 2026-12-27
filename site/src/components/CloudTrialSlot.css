@@ -1,13 +1,20 @@
 @layer layout {
-  /* 官网首屏“查看试用状态”链接。 */
   .hero__cloud-guide {
     display: inline-flex;
     align-items: center;
-    min-height: 32px;
-    margin-top: 12px;
+    gap: 12px;
+    min-height: 44px;
+    margin-top: 6px;
     color: var(--muted);
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1.8;
+  }
+
+  .hero__cloud-guide span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--accent);
   }
 
   .hero__cloud-guide:hover { color: var(--accent); }

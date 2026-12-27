@@ -1,3 +1,3 @@
-// Vite 注入构建期字面量；默认开启，SUBTRANS_ENABLE_CLOUD_TRIAL=0 关闭。
-// 直接导出以便移除关闭分支中的试用 JS；此模块需经 Vite 处理。
+// 直接导出 Vite 的构建期常量，让暂停和自托管构建都移除试用客户端。
 export const CLOUD_TRIAL_ENABLED = __CLOUD_TRIAL_ENABLED__;
+export const CLOUD_TRIAL_PAUSED = __CLOUD_TRIAL_PAUSED__;
