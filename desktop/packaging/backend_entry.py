@@ -15,8 +15,8 @@ def packaging_self_test():
     import torch
     from transformers import MarianMTModel, MarianTokenizer
 
-    if not (Path(sys._MEIPASS) / "web/index.html").is_file():
-        raise RuntimeError("Missing frozen Web resources")
+    if (Path(sys._MEIPASS) / "web").exists():
+        raise RuntimeError("Web resources must not be bundled")
     assert torch.tensor([1.0]).sum().item() == 1.0
     assert ctranslate2.get_supported_compute_types("cpu")
     assert all((TransformersConverter, faster_whisper.WhisperModel,

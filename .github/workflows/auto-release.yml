@@ -16,7 +16,7 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
   pull-requests: read
 
 concurrency:
@@ -24,16 +24,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  prepare:
     if: >-
       github.event_name != 'pull_request' ||
       github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      GH_TOKEN: ${{ github.token }}
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      OPENAI_MODEL: ${{ vars.RELEASE_NOTES_MODEL || 'gpt-5-mini' }}
+    outputs:
+      should_release: ${{ steps.gate.outputs.should_release }}
+      next_tag: ${{ steps.gate.outputs.next_tag }}
+      latest_tag: ${{ steps.gate.outputs.latest_tag }}
 
     steps:
       - name: Check out repository
@@ -44,6 +44,7 @@ jobs:
       - name: Evaluate release gate
         id: gate
         env:
+          GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           FORCE_RELEASE: ${{ inputs.force_release || false }}
           REPOSITORY: ${{ github.repository }}
@@ -154,12 +155,57 @@ jobs:
         if: steps.gate.outputs.should_release == 'true'
         run: python -m pytest -q
 
-      - name: Generate baseline release notes
+      - name: Upload release files
         if: steps.gate.outputs.should_release == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: merged-prs.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  macos:
+    needs: prepare
+    if: needs.prepare.outputs.should_release == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/macos-desktop.yml
+    with:
+      release_tag: ${{ needs.prepare.outputs.next_tag }}
+
+  publish:
+    needs: [prepare, macos]
+    runs-on: ubuntu-latest
+    outputs:
+      dmg_sha256: ${{ steps.digest.outputs.sha256 }}
+    permissions:
+      contents: write
+    steps:
+      - name: Check out release commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download release files
+        uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: .
+
+      - name: Download macOS build
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-arm64-dev
+          path: macos
+
+      - name: Generate baseline release notes
         env:
+          GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-          NEXT_TAG: ${{ steps.gate.outputs.next_tag }}
-          LATEST_TAG: ${{ steps.gate.outputs.latest_tag }}
+          NEXT_TAG: ${{ needs.prepare.outputs.next_tag }}
+          LATEST_TAG: ${{ needs.prepare.outputs.latest_tag }}
           TARGET_SHA: ${{ github.sha }}
         shell: bash
         run: |
@@ -180,10 +226,11 @@ jobs:
             > release-notes.md
 
       - name: Improve release notes with AI
-        if: steps.gate.outputs.should_release == 'true'
         continue-on-error: true
         env:
-          NEXT_TAG: ${{ steps.gate.outputs.next_tag }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: ${{ vars.RELEASE_NOTES_MODEL || 'gpt-5-mini' }}
+          NEXT_TAG: ${{ needs.prepare.outputs.next_tag }}
         shell: bash
         run: |
           set -euo pipefail
@@ -231,9 +278,8 @@ jobs:
           mv ai-release-notes.md release-notes.md
 
       - name: Prepare Linux installer and quick-start notes
-        if: steps.gate.outputs.should_release == 'true'
         env:
-          NEXT_TAG: ${{ steps.gate.outputs.next_tag }}
+          NEXT_TAG: ${{ needs.prepare.outputs.next_tag }}
         shell: bash
         run: |
           set -euo pipefail
@@ -256,13 +302,70 @@ jobs:
           ```
           EOF
 
-      - name: Publish GitHub release
-        if: steps.gate.outputs.should_release == 'true'
+      - name: Collect release files
+        run: |
+          mkdir -p release
+          mv install.sh release-notes.md release/
+
+      - name: Stage and verify macOS release
         env:
-          NEXT_TAG: ${{ steps.gate.outputs.next_tag }}
+          NEXT_TAG: ${{ needs.prepare.outputs.next_tag }}
+        run: bash scripts/desktop/stage-release.sh "$NEXT_TAG" macos release
+
+      - name: Record verified DMG hash
+        id: digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          shasum -a 256 release/TranslateSub-macos-arm64.dmg | awk '{print "sha256=" $1}' >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEXT_TAG: ${{ needs.prepare.outputs.next_tag }}
           TARGET_SHA: ${{ github.sha }}
         run: |
-          gh release create "${NEXT_TAG}" install.sh \
-            --target "${TARGET_SHA}" \
-            --title "${NEXT_TAG}" \
-            --notes-file release-notes.md
+          gh release create "$NEXT_TAG" release/install.sh release/TranslateSub-macos-arm64.dmg release/TranslateSub-macos-arm64.sha256 \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$TARGET_SHA" \
+            --title "$NEXT_TAG" \
+            --notes-file release/release-notes.md
+
+  verify-download:
+    needs: [prepare, publish]
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Verify public macOS downloads
+        env:
+          NEXT_TAG: ${{ needs.prepare.outputs.next_tag }}
+          EXPECTED_SHA256: ${{ needs.publish.outputs.dmg_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$NEXT_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$NEXT_TAG"
+          dmg=TranslateSub-macos-arm64.dmg
+          checksum=TranslateSub-macos-arm64.sha256
+          directory="$(mktemp -d)"
+          trap 'rm -rf "$directory"' EXIT
+          cd "$directory"
+          for asset in "$dmg" "$checksum"; do
+            curl --fail --silent --show-error --location \
+              --proto '=https' --proto-redir '=https' \
+              --retry 5 --retry-all-errors --retry-delay 2 --retry-max-time 600 \
+              --connect-timeout 15 --max-time 180 \
+              --output "$asset" "$base/$asset"
+          done
+          printf '%s  %s\n' "$EXPECTED_SHA256" "$dmg" > expected.sha256
+          cmp expected.sha256 "$checksum"
+          shasum -a 256 --check --strict expected.sha256
+          size="$(wc -c < "$dmg" | tr -d '[:space:]')"
+          mib="$(awk -v bytes="$size" 'BEGIN {printf "%.2f", bytes / 1048576}')"
+          {
+            printf '### Public macOS download verified\n'
+            printf -- '- [DMG](%s/%s) · %s bytes (%s MiB)\n' "$base" "$dmg" "$size" "$mib"
+            printf -- '- [SHA-256](%s/%s) · `%s`\n' "$base" "$checksum" "$EXPECTED_SHA256"
+          } >> "$GITHUB_STEP_SUMMARY"

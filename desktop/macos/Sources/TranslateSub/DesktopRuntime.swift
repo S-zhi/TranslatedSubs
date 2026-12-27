@@ -54,6 +54,7 @@ final class DesktopRuntime {
         for key in ["PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP"] { environment.removeValue(forKey: key) }
         environment["SUBTRANS_DESKTOP"] = "1"
         environment["SUBTRANS_DESKTOP_HOME"] = home.path
+        environment["SUBTRANS_DESKTOP_PARENT_PID"] = String(ProcessInfo.processInfo.processIdentifier)
         environment["SUBTRANS_DESKTOP_SESSION_TOKEN"] = token
         environment["SUBTRANS_DESKTOP_VERSION"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
         environment["SUBTRANS_DESKTOP_FFMPEG"] = paths.ffmpeg.path

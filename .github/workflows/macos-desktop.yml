@@ -1,5 +1,10 @@
-name: macOS desktop (manual only)
+name: macOS desktop
 on:
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       mode:
@@ -10,8 +15,8 @@ on:
         description: Dev is ad-hoc only; release requires signing and notarization
       assets_json:
         type: string
-        required: true
-        description: Pinned FFmpeg and CJK fonts source/inventory JSON (see packaging README)
+        required: false
+        description: Pinned FFmpeg and CJK fonts source/inventory JSON; may be empty only for dev
       update_url:
         type: string
         description: Actual HTTPS update manifest URL (release required)
@@ -21,6 +26,10 @@ on:
       release_notes:
         type: string
         description: Release notes (release required)
+      release_tag:
+        type: string
+        required: false
+        description: Optional version tag for development smoke builds
 permissions:
   contents: read
 concurrency:
@@ -33,7 +42,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 90
     env:
-      DESKTOP_MODE: ${{ inputs.mode }}
+      DESKTOP_MODE: ${{ inputs.mode || 'dev' }}
       DESKTOP_ASSETS_JSON: ${{ inputs.assets_json }}
       DESKTOP_UPDATE_URL: ${{ inputs.update_url }}
       DESKTOP_DOWNLOAD_URL: ${{ inputs.download_url }}
@@ -49,8 +58,17 @@ jobs:
       - name: Install locked build and local translation dependencies
         run: uv sync --frozen --group desktop-build --extra local-translation
       - name: Validate packaging contracts
-        run: uv run --frozen --group desktop-build --extra local-translation pytest -q tests/test_desktop_packaging.py
-      - name: Build app and DMG; release signs and notarizes
+        run: uv run --frozen --group desktop-build --extra local-translation pytest -q tests/test_desktop_packaging.py tests/test_desktop_dev_assets.py tests/test_desktop_dmg.py tests/test_desktop_entry.py tests/test_desktop_native_routes.py tests/test_native_studio_models.py
+      # Lock tests and spawned subprocesses can race when tests run in parallel.
+      - name: Validate native Swift package
+        run: swift test --package-path desktop/macos --no-parallel
+      - name: Build development app and DMG
+        if: inputs.mode == 'dev' || !inputs.mode
+        env:
+          DESKTOP_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: uv run --frozen --group desktop-build --extra local-translation bash scripts/desktop/ci-build.sh
+      - name: Build signed and notarized release
+        if: inputs.mode == 'release' && github.event_name == 'workflow_dispatch'
         env:
           DESKTOP_CERTIFICATE_BASE64: ${{ secrets.DESKTOP_CERTIFICATE_BASE64 }}
           DESKTOP_CERTIFICATE_PASSWORD: ${{ secrets.DESKTOP_CERTIFICATE_PASSWORD }}
@@ -62,9 +80,11 @@ jobs:
       - name: Upload workflow artifacts only
         uses: actions/upload-artifact@v4
         with:
-          name: macos-arm64-${{ inputs.mode }}
+          name: macos-arm64-${{ inputs.mode || 'dev' }}
           path: |
             dist/desktop/*.dmg
             dist/desktop/*.sha256
             dist/desktop/update-manifest.json
           if-no-files-found: error
+          compression-level: 0
+          overwrite: true

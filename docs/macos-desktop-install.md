@@ -1,14 +1,34 @@
 # macOS 桌面安装与开发指南
 
-状态：开发中，2026-10-17。**目前没有可下载的已签名、公证桌面正式版，也没有已验证的公开更新渠道。** 本文区分正式版预期体验和当前源码开发步骤；构建成功、单测通过都不代表已经完成发行验收。范围以[产品约定](./macos-desktop-v1-product-brief.md)和[实施契约](./macos-desktop-v1-implementation.md)为准。
+**自动发版提供 Apple Silicon 社区预览包。应用使用 ad-hoc 签名，未经 Developer ID 签名和 Apple 公证。** 正式签名包的验收要求见[发行检查表](./macos-desktop-release.md)。
 
-## 普通用户：正式版发布后的流程
+应用使用 SwiftUI 构建任务列表、字幕编辑器和模型管理页，用 AppKit 提供菜单及文件对话框，用 AVKit 播放成片。桌面包不含 Web 工作台，也不加载网页。
 
-首版面向 Apple Silicon（M 系列）Mac。Intel、Windows 原生桌面版不在本次交付范围；现有服务端仍可按[本地快速启动](./local-quick-start.md)运行。最低 macOS 支持版本尚未验收：源码暂设 13.0 部署目标，这不等于所有依赖或 macOS 13 已通过兼容性测试。安装包大小和所需可用空间也须以最终发行包实测为准。
+## 使用原生应用
 
-以下是正式版发布后应能完成的步骤，当前没有可供下载的发行包：
+按 `⌘N` 新建任务，拖入视频或按 `⌘O` 选择文件。按 `⌘,` 查看本地模型和更新。任务完成后，在详情页加载预览，或点击“校对字幕”调整文本和时间。保存会备份原字幕，再将修改应用到可导出的字幕文件。已经压制到 MP4 的画面保持不变。
 
-1. 从项目正式公布的下载页获得 Apple Silicon DMG，打开后把 `TranslateSub.app` 拖入“应用程序”，再从该目录启动。正式包必须完成开发者签名、公证和 Gatekeeper 验证；不要通过关闭 Gatekeeper 或删除隔离属性处理安装错误。
+主窗口采用深色外观。选中本地视频后，导入区会尝试显示实际画面。任务库和详情页在本次会话中复用视频缩略图，链接任务会在首次加载视频预览后尝试取帧。缩略图仅在内存中缓存，重启后或无法取帧时显示替代封面。任务库里的波形是装饰图案，不代表音频分析结果。
+
+## 下载和首次打开
+
+首版面向 Apple Silicon（M 系列）Mac，当前构建目标为 macOS 14.0，最低系统兼容性还需在干净设备上验收。Intel 和 Windows 用户可按[本地快速启动](./local-quick-start.md)运行服务端。
+
+从[最新 GitHub Release](https://github.com/S-zhi/TranslatedSubs/releases/latest) 的 Assets 下载同一版本的 `TranslateSub-macos-arm64.dmg` 和 `TranslateSub-macos-arm64.sha256`。旧版本可能只有 Linux 安装脚本。首次包含桌面包的版本发布后可使用固定链接下载 [DMG](https://github.com/S-zhi/TranslatedSubs/releases/latest/download/TranslateSub-macos-arm64.dmg) 和 [SHA-256](https://github.com/S-zhi/TranslatedSubs/releases/latest/download/TranslateSub-macos-arm64.sha256)。
+
+在两个文件所在目录运行以下命令，确认结果为 `OK`。校验值能检查文件是否与该版本提供的内容一致，不能证明发布者身份。
+
+```sh
+shasum -a 256 -c TranslateSub-macos-arm64.sha256
+```
+
+如果校验失败，请停止安装。校验成功后，打开 DMG，将 `TranslateSub.app` 拖到“应用程序”，从那里启动应用。
+
+如果 macOS 提示无法验证开发者，先核实下载来源。确认信任该应用后，可按 [Apple 官方指引](https://support.apple.com/zh-cn/102445)，在尝试打开后进入“系统设置 → 隐私与安全性”，选择“仍要打开”并确认。受管理的 Mac 可能没有此选项。如果系统报告恶意软件或文件受损，请停止安装。不要关闭 Gatekeeper 或删除隔离属性。
+
+## 开始使用
+
+1. 启动应用后，在模型管理页检查准备进度。预览包内置 Python 和 FFmpeg，使用本地 SQLite，无需配置 Redis 或 API Key。
 2. 首次打开等待应用自动准备转写、翻译模型。下载、转换、校验是不同阶段；总大小未知时只能显示已下载量和状态，不能据此估算完成百分比。准备失败后按提示检查网络、磁盘空间并重试；准备完成后已有模型不重复下载。
 3. 粘贴 YouTube 公开视频链接或选择本地英文视频。默认输出英文与简体中文双语硬字幕 MP4，同时保留可单独导出的字幕文件。硬字幕已压入画面，播放器不能关闭；不配音。字幕由机器生成，专业术语和重要内容请人工核对。
 4. 在任务中查看进度、预览结果，通过保存对话框导出视频或字幕。更新提示只显示新版本、更新说明和新版 DMG 下载入口，交由系统浏览器下载、用户安装，不会在应用内自动替换、重启或中断任务。
@@ -25,31 +45,27 @@
 
 ## 开发者：从本工作树构建
 
-以下命令在仓库根目录执行，仅面向开发者。需要 Apple Silicon 开发机、能编译 Swift 5.10 包的 Xcode／Swift 工具链、`uv`，以及 ARM64 FFmpeg/FFprobe 与所需动态库。业务源码支持 Python 3.10–3.12，当前打包驱动要求 **Python 3.11 或 3.12**，建议使用 3.12。硬字幕要求 FFmpeg 的 `subtitles`（libass）滤镜；当前打包脚本还要求 `fontconfig` 支持和经校验的中英文字体资产。开发工具和依赖须由开发者准备，不能算作正式版用户的安装步骤。
-
-先做只读环境检查和原生单测：
+在 Apple Silicon Mac 上准备 Swift 6 工具链、macOS 命令行工具和 `uv`。从仓库根目录执行以下两条命令。打包使用 Python 3.12，开发包自带 FFmpeg 和 FFprobe，无需另外安装 Homebrew 或 Redis。
 
 ```sh
-uname -m
-xcrun swift --version
-xcrun --find notarytool
-ffmpeg -version
-ffprobe -version
-ffmpeg -hide_banner -filters | grep ' subtitles '
-swift test --package-path desktop/macos
+uv sync --locked --python 3.12 --group desktop-build --extra local-translation
+bash scripts/desktop/build.sh
 ```
 
-原生壳位于 `desktop/macos`，后端入口为 `python -m src.desktop --session-file <absolute-path>`；发行包使用 PyInstaller onedir 收集 Python、业务依赖和 Web 资源，冻结后的入口名为 `translatedsubs-backend`。只编译 Swift 不会自动生成完整 `.app`，裸 `swift run` 缺少后端及 FFmpeg 时不能用于首次使用验收。
+脚本用系统 `curl` 获取固定版本的 [FFmpeg 和 FFprobe](https://github.com/Vodes/ffmpeg-mt/releases/tag/v9.0.2-r1)、[Noto Sans SC 和字体许可](https://github.com/google/fonts/tree/a85815a42757630ce188fdad368c2dfc444d4773/ofl/notosanssc)，核对 SHA-256 后用系统 `tar` 解开 Zstandard 归档。资源清单标为仅供开发，正式构建会拒绝它们。网络或哈希校验失败时检查下载源，不要跳过校验。
 
-交付任务预期入口为 `scripts/desktop/build.sh` 和 `scripts/desktop/sign-and-notarize.sh`。当前工作树实际实现为统一驱动 [`scripts/desktop/build.py`](../scripts/desktop/build.py)，分别通过 `--mode dev` 与 `--mode release` 构建开发包和签名公证包；两个 `.sh` 文件当前不存在，属于待集成协调的文件名差异，不应复制不存在的命令或使用其他 checkout 的旧脚本。
+默认输出目录为 `dist/desktop`，包含 `TranslateSub.app`、开发版 DMG 和同名校验文件。脚本会只读挂载镜像，将应用复制到带空格的临时路径，卸载后检查签名、字幕压制、媒体探测、后端鉴权、任务列表和正常退出，并确认首页和 `/config.js` 均返回 404。验证期间隔离数据目录并阻止模型下载。手动启动应用会进入真实的模型准备流程。
 
-安装锁定的开发依赖后先查看帮助；若 `--locked` 报锁文件与依赖声明不一致，应交由打包工作线修正，不要通过自动更新锁文件掩盖差异：
+再次构建可指定新的输出目录。也可以单独复查已有的镜像。
 
 ```sh
-uv sync --locked --python 3.12 --group desktop-build --extra local-translation --extra hf-models
-.venv/bin/python scripts/desktop/build.py --help
-.venv/bin/python scripts/desktop/benchmark.py --help
+bash scripts/desktop/build.sh dist/desktop-next
+.venv/bin/python scripts/desktop/verify_dmg.py dist/desktop/*-dev.dmg
 ```
+
+原生应用源码位于 `desktop/macos`，后端入口为 `python -m src.desktop --session-file <absolute-path>`；发行包使用 PyInstaller onedir 收集 Python 和媒体处理依赖，冻结后的入口名为 `translatedsubs-backend`。只编译 Swift 不会自动生成完整 `.app`，裸 `swift run` 缺少后端及 FFmpeg 时不能用于首次使用验收。
+
+### 自备分发资源
 
 构建需要事先准备并审核 FFmpeg 和字体分发目录及其原始归档。每个目录的 `inventory.json` 使用 `schema: 1`，声明 `kind`（`ffmpeg`／`fonts`）、真实 `source_url`、归档 `source_sha256`、`license`，以及每个文件的 `path`、`sha256`、`role`；字体还须声明 `languages` 包含 `en` 和 `zh-CN`。FFmpeg 目录须有 `bin/ffmpeg`、`bin/ffprobe`、必要的 `lib/` 和许可证；字体目录须含字体及其许可证。校验逻辑见 `scripts/desktop/build.py`，显式下载与解包辅助工具为 `scripts/desktop/prepare_assets.py`。本项目尚未确定可直接使用的发行资产来源，不提供占位地址，也不把 Homebrew 安装结果视为可直接分发的资产包。
 
@@ -64,11 +80,11 @@ uv sync --locked --python 3.12 --group desktop-build --extra local-translation -
 
 脚本生成 `TranslateSub.app`、`TranslateSub-<version>-macos-arm64-dev.dmg` 和对应 `.sha256` 文件，默认输出目录为 `dist/desktop`。开发模式也会审核动态库是否泄漏开发机路径；失败应修复依赖闭包，不跳过审核。它不会自动安装依赖、下载模型或上传发行资产。`--dev-ffmpeg`／`--dev-ffprobe` 是显式开发工具替代参数，不能用于 release；即使使用它们仍需字体资产，并可能因外部动态库依赖而失败。
 
-完整 `.app` 的资源布局须与原生启动器一致：`Contents/Resources/backend/translatedsubs-backend`、`Contents/Resources/bin/ffmpeg`、`Contents/Resources/bin/ffprobe`。Python 原生扩展、FFmpeg 动态库、Web 资源和许可证也必须收集到发行包中，不能依赖开发机的 Homebrew 路径。开发包的 ad-hoc 签名不能代替 Developer ID 签名及 Apple 公证。[PyInstaller 官方说明](https://pyinstaller.org/en/stable/feature-notes.html#macos-binary-code-signing)介绍了两种签名模式；最终验收按[发行检查表](./macos-desktop-release.md)执行。
+完整 `.app` 的资源布局须与原生启动器一致：`Contents/Resources/backend/translatedsubs-backend`、`Contents/Resources/bin/ffmpeg`、`Contents/Resources/bin/ffprobe`。Python 原生扩展、FFmpeg 动态库、字体和许可证也必须收集到发行包中，不能依赖开发机的 Homebrew 路径。开发包的 ad-hoc 签名不能代替 Developer ID 签名及 Apple 公证。[PyInstaller 官方说明](https://pyinstaller.org/en/stable/feature-notes.html#macos-binary-code-signing)介绍了两种签名模式；最终验收按[发行检查表](./macos-desktop-release.md)执行。
 
 ## 联调契约与验证边界
 
-原生进程设置 `SUBTRANS_DESKTOP=1`，为每次启动生成会话令牌，并把后端限制在 `127.0.0.1` 随机端口；不要套用服务端固定 `8000` 端口的联调方式。会话文件只记录端口、进程 ID 和实例 ID，不含令牌。WebView 使用 HttpOnly、SameSite=Strict cookie，原生请求使用 `X-API-Token`；不要把令牌放入 URL、日志、文档或业务配置。
+原生进程设置 `SUBTRANS_DESKTOP=1`，为每次启动生成会话令牌，并把后端限制在 `127.0.0.1` 随机端口；不要套用服务端固定 `8000` 端口的联调方式。会话文件只记录端口、进程 ID 和实例 ID，不含令牌。原生客户端通过 `X-API-Token` 请求头完成鉴权；不要把令牌放入 URL、日志、文档或业务配置。
 
 | 开发参数 | 用途与约束 |
 | --- | --- |

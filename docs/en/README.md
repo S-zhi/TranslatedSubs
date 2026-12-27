@@ -13,7 +13,7 @@
 | Interface | What you can do | Get started |
 | --- | --- | --- |
 | **Web workbench** | Preview the video, edit subtitles, and export the result in your browser on Windows, macOS, or Linux. | [Set up the workbench](#quick-start), then [open it](http://127.0.0.1:8000/) |
-| **macOS desktop app** | Use a native window on an Apple Silicon Mac. Keep models and jobs on your Mac. | [Development builds](../macos-desktop-install.md) only. No public installer yet. |
+| **macOS desktop app** | Create subtitles with a native Apple Silicon app. Models and jobs stay on your Mac. | [Release assets](https://github.com/S-zhi/TranslatedSubs/releases/latest) · [Installation and verification](../macos-desktop-install.md) |
 | **MCP** | Ask Codex, Claude Desktop, or another AI assistant to submit jobs, track progress, or read existing subtitles. | [Connect an assistant](../mcp-server.md) |
 | **Grok Bot** | Have the Bot deploy the workbench on its cloud computer. Send English video links in the same chat and receive bilingual MP4 and SRT attachments. | [Set up and use Grok Bot](../GROK_BOT.md) |
 
@@ -89,7 +89,9 @@ The self-hosted workbench no longer checks API tokens. Keep it on localhost or r
 
 ## Build
 
-- [Source setup](../zh/README.md#源码运行准备) · [Docker Compose](../zh/README.md#docker-快速启动) · [macOS development build](../macos-desktop-install.md) · [Product site](../../site/README.md)
+- [Source setup](../zh/README.md#源码运行准备) · [Docker Compose](../zh/README.md#docker-快速启动) · [macOS installation and development](../macos-desktop-install.md) · [Product site](../../site/README.md)
+
+The macOS community preview uses an ad-hoc signature and has no Apple notarization. Verify the DMG against the SHA-256 file from the same release. Older releases may only include the Linux installer.
 
 ## Contribute
 

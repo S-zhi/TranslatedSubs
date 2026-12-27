@@ -4,7 +4,25 @@
 
 本文件是开发代理之间的接口与文件所有权约定。状态为开发中，不代表已达到正式发行条件。
 
-## 本轮交付状态（2026-10-17）
+## 原生应用验证（2026-12-27）
+
+在 Apple M4、macOS 26.6.2 上使用独立数据目录和已下载的模型，关闭模型库联网。通过 SwiftUI 窗口导入 5 秒英语视频，完成转写、翻译和双语硬字幕压制。在原生校对页修改译文后，确认旧字幕已备份，重新打开可以读到修改。通过 AVPlayerView 播放至结束，并用系统保存面板分别导出 MP4 和校对后的 SRT，两个文件均与各自的任务产物逐字节一致。
+
+安装自检检查主程序直接链接 SwiftUI、AppKit 和 AVKit，拒绝 WebKit 依赖和打包的 Web 工作台。任务列表可通过鉴权访问，网页入口及 `/config.js` 返回 404。开发包未做 Developer ID 签名或公证，最低系统、长视频和真实 YouTube 下载仍待验收。
+
+历史问题 P1 通过独立的后端文件锁及父进程监测处理。针对 P2，客户端在模型健康复查期间保留已就绪的显示状态，提交前等待复查完成，最长等待约 6 秒。后端继续独立检查提交条件。
+
+从最终 DMG 复制应用，确认后端运行期间独占文件锁。强制结束空闲的原生测试进程，后端约 1 秒后退出并删除会话描述文件。重新启动能预览历史任务。再次处理同一视频，校对前的双语字幕、解码后的视频和音频均与首次结果一致。尚未验证强制退出时正在执行的长任务恢复。
+
+## 早期 WebView 开发包验证（2026-12-27，已被原生版取代）
+
+在 Apple M4、macOS 26.6.2 上，从 `fc04078` 加当前打包改动构建了 1.0.2 arm64 开发版。DMG 校验、只读挂载、复制到临时目录、卸载后启动原生窗口和正常退出均通过。打包检查覆盖了 160 个 Mach-O 文件，并使用独立数据目录验证了后端鉴权、工作台和内置字幕工具。
+
+单独运行从镜像复制的后端，从空目录下载并校验固定版本的 Whisper 和 OPUS，完成模型转换。用 5 秒合成英文视频测试上传、转写、翻译、硬字幕压制和成品下载，抽帧确认中英文正常显示。重启后启用模型库离线模式，复用已安装模型再次处理，双语字幕及解码后的音视频流哈希与首次结果一致。
+
+开发包使用 ad-hoc 签名，未发布。以上检查不覆盖最低系统、干净设备、长视频、YouTube、异常终止恢复、Developer ID 公证或公开下载渠道。构建命令见[安装指南](macos-desktop-install.md)。
+
+## 历史交付状态（2026-10-17）
 
 用户要求跳过剩余收尾与验证，本轮在开发版状态停止，保留全部工作区改动，未提交或发布。13 条初始工作线及后续集成修复由 `gpt-6-astra` 执行。
 
@@ -21,11 +39,11 @@
 
 ## 工程方案
 
-- 原生 Swift / AppKit / WKWebView 桌面窗口复用现有 Web 工作台；使用 Swift Package 管理桌面源码，不引入 Node 运行时。
-- 桌面窗口托管一个独立 Python 后端进程。发行包通过 PyInstaller onedir 收集 Python、业务依赖、Web 资源；首启联网下载模型。
+- SwiftUI、AppKit 和 AVKit 构建原生窗口，使用 Swift Package 管理源码。打包时检查主程序未链接 WebKit，后端未收集 Web 工作台。
+- 桌面窗口托管一个独立 Python 后端进程。发行包通过 PyInstaller onedir 收集 Python 和业务依赖；首启联网下载模型。
 - 桌面模式使用 SQLite 配置提供器，服务端默认继续使用 Redis。任务库沿用现有 SQLite。
 - 数据位于用户 Application Support 目录，不写入应用包。关闭窗口保留后端；主动退出先确认，再停止任务和后端。
-- 后端只监听 `127.0.0.1`，由操作系统分配端口；原生进程为每次启动生成随机会话令牌。WebView 使用 HttpOnly、SameSite=Strict 会话 cookie，原生请求使用同一令牌的 `X-API-Token` 头。不得把令牌放入 URL、日志或持久化业务配置。
+- 后端只监听 `127.0.0.1`，由操作系统分配端口。原生进程为每次启动生成随机会话令牌，通过 `X-API-Token` 请求头完成鉴权。不得把令牌放入 URL、日志或持久化业务配置。
 - 默认流程：英文 → 简体中文、双语、硬字幕、本地转写、本地翻译、不配音。`base.en` 为开发候选，最终默认模型须以 M1／8GB 实测确定。
 - 最低 macOS 候选构建目标为 14.0：冻结依赖审计发现多个二进制要求 macOS 14。该目标已写入构建配置，仍需干净设备验证，不代表兼容性已验收。
 
@@ -35,6 +53,7 @@
 
 - `SUBTRANS_DESKTOP=1`：明确启用桌面模式。
 - `SUBTRANS_DESKTOP_HOME`：应用数据根目录的绝对路径，默认 `~/Library/Application Support/TranslateSub`。
+- `SUBTRANS_DESKTOP_PARENT_PID` 由应用传入。后端监测父进程，在应用异常退出后停止。手动运行后端时无需设置该变量。
 - `SUBTRANS_DESKTOP_SESSION_TOKEN`：原生进程生成的会话密钥，后端启动必需，不能输出。
 - `SUBTRANS_DESKTOP_FFMPEG`、`SUBTRANS_DESKTOP_FFPROBE`：发行包中工具的绝对路径，由原生启动器传入。
 - `SUBTRANS_DESKTOP_VERSION`：应用版本，由打包配置传入。
@@ -45,9 +64,11 @@
 
 入口 `python -m src.desktop --session-file <absolute-path>`；打包可执行文件名 `translatedsubs-backend`。
 
-启动时先设置桌面环境，再导入配置与业务模块。绑定 loopback 的随机空闲端口，以已绑定 socket 启动 uvicorn，避免端口探测竞态。完成服务启动后原子写入权限 0600 的会话描述文件，内容至少包含 `port`、`pid`、`instance_id`，不得包含令牌。原生端读取后，带令牌探测 `/api/health`，成功才加载 WebView。退出清理本次会话文件。
+原生应用持有 `desktop.lock`，后端在加载业务模块前获取同一数据目录下的 `backend.lock`。如果重启时旧后端尚未退出，新进程最多等待 12 秒，超时则退出，避免并发恢复同一任务。
 
-桌面 API 在静态文件 catch-all 之前挂载，仅桌面模式启用。桌面包装层保护所有业务 API、媒体和 Web 内容；校验会话令牌、Host 与跨源修改请求。不得降低已有服务器模式认证要求。
+启动时先设置桌面环境，再导入配置与业务模块。绑定 loopback 的随机空闲端口，以已绑定 socket 启动 uvicorn，避免端口探测竞态。完成服务启动后原子写入权限 0600 的会话描述文件，内容至少包含 `port`、`pid`、`instance_id`，不得包含令牌。原生端读取后，带令牌探测 `/api/health`，成功后连接任务与模型服务。退出清理本次会话文件。
+
+桌面 API 在静态文件 catch-all 之前挂载，仅桌面模式启用。桌面包装层保护所有业务 API 和媒体；校验会话令牌、Host 与跨源修改请求。不得降低已有服务器模式认证要求。
 
 ### 模型管理器的增量能力
 
@@ -99,19 +120,16 @@ HTTPS JSON manifest：`{version, release_notes, published_at, platforms: {'macos
 - `GET /api/desktop/updates?force=false` → 更新服务结果。
 - `GET /api/desktop/tasks/active` → `{count:<int>}`。
 - `POST /api/desktop/shutdown` → 停止接受新任务，发起停止与后端退出，返回确认。
-- 桌面模式的 `/config.js` 在既有配置基础上设置 `window.SUBTRANS_DESKTOP={enabled:true,version:...}` 并固定 API origin，禁止旧 localStorage 覆盖指向其他后端。
+- 原生包不提供网页入口，鉴权后的 `/` 和 `/config.js` 均返回 404。
 - 模型准备 UI 通过状态轮询观察；应用启动自动发起准备，重复调用幂等。视频任务复用既有 API。
 
-### 原生桥接
+### 原生工作台
 
-`window.webkit.messageHandlers.desktop.postMessage(...)` 支持：
+SwiftUI 通过 `StudioStore` 驱动新建、任务队列、任务详情、字幕校对和模型管理。AppKit 提供文件面板、窗口和菜单栏。仅通过固定的本机任务接口读写字幕和下载产物，预览使用 AVKit 播放临时文件，导出通过系统保存面板选择目标。字幕保存先备份再应用，不会自动重压已生成的视频。
 
-- `{action:'export', taskId:<id>, kind:'video'|'subtitle'}`：原生保存对话框，带会话认证从本机固定产物端点下载；不得接受任意目标 URL 或任意本机读取路径。
-- `{action:'openExternal', url:<https-url>}`：用系统浏览器打开已验证 HTTPS 地址，不在应用 WebView 加载远程内容。
+更新下载只将经验证的 HTTPS 地址交给系统浏览器。关闭最后窗口保留后台任务，主动退出前检查活动任务并按需提示。
 
-原生端导航仅允许当前 loopback origin；文件选择委托使用系统文件选择器。关闭最后窗口不退出；菜单栏提供重新打开与退出。检查活动任务后才提示主动退出。原生端不注入访问密钥到 JavaScript。
-
-## 并行文件所有权
+## 历史并行文件所有权（含旧版 Web 页面）
 
 | 工作线 | 唯一可写范围 |
 | --- | --- |

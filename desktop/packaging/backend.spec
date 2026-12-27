@@ -5,7 +5,7 @@ from PyInstaller.utils.hooks import (
 )
 
 root = Path(SPECPATH).resolve().parents[1]
-datas = [(str(root / "web"), "web")]
+datas = []
 binaries = []
 hiddenimports = collect_submodules("src")
 # PyInstaller's torch hook handles native assets. Explicit collection also keeps
@@ -27,6 +27,24 @@ analysis = Analysis(
     runtime_hooks=[str(root / "desktop/packaging/runtime_hook.py")],
     excludes=["tkinter", "matplotlib", "IPython", "pytest"],
 )
+
+
+def keep_torch_runtime(entry):
+    destination = Path(entry[0])
+    parts = destination.parts
+    if parts[:2] != ("torch", "include") and parts[:3] != ("torch", "share", "cmake"):
+        return not (parts[:2] == ("torch", "bin")
+                    and (destination.name in {"protoc", "protoc.exe"}
+                         or (destination.name.startswith("protoc-")
+                             and all(c in "0123456789." for c in destination.name[7:]))))
+    # Preserve importable modules, native libraries and license notices.
+    return (destination.suffix.lower() in {".py", ".pyc", ".so", ".dylib", ".pyd", ".dll"}
+            or ".so." in destination.name
+            or destination.name.upper().startswith(("LICENSE", "COPYING", "NOTICE")))
+
+
+analysis.datas = [entry for entry in analysis.datas if keep_torch_runtime(entry)]
+analysis.binaries = [entry for entry in analysis.binaries if keep_torch_runtime(entry)]
 archive = PYZ(analysis.pure)
 executable = EXE(
     archive, analysis.scripts, [], exclude_binaries=True,

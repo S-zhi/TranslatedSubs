@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from contextlib import contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
+import signal
 import socket
 import tempfile
+import threading
+import time
 import uuid
 
 
@@ -86,16 +91,82 @@ def remove_session_descriptor(path: Path, instance_id: str) -> None:
         pass
 
 
+def _desktop_parent_pid() -> int | None:
+    value = os.environ.get("SUBTRANS_DESKTOP_PARENT_PID")
+    if value is None:
+        return None
+    if not value.isdecimal() or int(value) <= 1:
+        raise ValueError("SUBTRANS_DESKTOP_PARENT_PID must be a valid process ID")
+    return int(value)
+
+
+def _require_desktop_parent(parent_pid: int | None) -> None:
+    if parent_pid is not None and os.getppid() != parent_pid:
+        raise RuntimeError("The desktop parent process has exited")
+
+
+@contextmanager
+def _desktop_backend_lock(home: Path, parent_pid: int | None):
+    """Keep the lock inode in place until all backend work has stopped."""
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(home / "backend.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        deadline = time.monotonic() + 12
+        while True:
+            _require_desktop_parent(parent_pid)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Another desktop backend is still running") from None
+                time.sleep(0.1)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _watch_desktop_parent(parent_pid: int, stopped: threading.Event, shutdown: dict) -> None:
+    while not stopped.wait(0.5):
+        if os.getppid() != parent_pid:
+            callback = shutdown.get("request")
+            if callback is not None:
+                callback()
+            else:
+                # An import may be blocked before the server exists.
+                os.kill(os.getpid(), signal.SIGTERM)
+            return
+
+
 async def serve_desktop(session_file: Path) -> None:
     configure_environment()
     session_file = Path(session_file)
     if not session_file.is_absolute():
         raise ValueError("The session file must be an absolute path")
 
+    parent_pid = _desktop_parent_pid()
+    _require_desktop_parent(parent_pid)
+    home = Path(os.environ["SUBTRANS_DESKTOP_HOME"])
+    with _desktop_backend_lock(home, parent_pid):
+        stopped = threading.Event()
+        shutdown = {}
+        if parent_pid is not None:
+            threading.Thread(
+                target=_watch_desktop_parent, args=(parent_pid, stopped, shutdown), daemon=True
+            ).start()
+        try:
+            _require_desktop_parent(parent_pid)
+            await _serve_desktop_locked(session_file, parent_pid, shutdown)
+        finally:
+            stopped.set()
+
+
+async def _serve_desktop_locked(session_file: Path, parent_pid: int | None, shutdown: dict) -> None:
     # These imports must remain below environment setup, including in frozen builds.
     import uvicorn
     from src.handler.app import app
 
+    _require_desktop_parent(parent_pid)
     instance_id = uuid.uuid4().hex
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.bind(("127.0.0.1", 0))
@@ -118,6 +189,8 @@ async def serve_desktop(session_file: Path) -> None:
             server.should_exit = True
 
         app.state.desktop_request_shutdown = request_shutdown
+        loop = asyncio.get_running_loop()
+        shutdown["request"] = lambda: loop.call_soon_threadsafe(request_shutdown)
         try:
             await server.serve(sockets=[listener])
         finally:

@@ -269,9 +269,13 @@ uv run python -m src.mcp_server.server
 
 在[文档目录](../README.md)里按场景查找指南，也可以直接查看[本地快速启动](../local-quick-start.md)、[Linux 部署](../quick-start-linux.md)、[Grok Bot 指南](../GROK_BOT.md)和[转写服务协议](../transcriber-service.md)。后两份为英文。
 
-### macOS 桌面应用（开发中）
+### macOS 桌面应用（社区预览版）
 
-Apple Silicon 版 `TranslateSub.app` 自行启动本地后端，使用 SQLite 保存设置，无需单独启动 Redis。目前没有已签名、公证的正式版。想在 Mac 上直接使用，可先[运行 Web 工作台](#快速启动)。开发者可用 [build.py](../../scripts/desktop/build.py) 构建开发包。详见[桌面安装与开发](../macos-desktop-install.md)、[产品约定](../macos-desktop-v1-product-brief.md)和[发行检查表](../macos-desktop-release.md)。
+Apple Silicon 版 `TranslateSub.app` 使用 SwiftUI、AppKit 和 AVKit，自带本地后端和 FFmpeg，使用 SQLite 保存设置。首次启动需要联网准备模型。
+
+从 [GitHub Releases](https://github.com/S-zhi/TranslatedSubs/releases/latest) 下载同一版本的 `TranslateSub-macos-arm64.dmg` 和 `TranslateSub-macos-arm64.sha256`。早期版本可能只有 Linux 安装脚本。社区预览版使用 ad-hoc 签名，未经 Developer ID 签名和 Apple 公证。请先按[桌面安装指南](../macos-desktop-install.md)核对来源和校验值。
+
+开发者可用 `bash scripts/desktop/build.sh` 构建并验证 DMG。详见[产品约定](../macos-desktop-v1-product-brief.md)和[发行检查表](../macos-desktop-release.md)。
 
 ### 可选：一键云端试用
 

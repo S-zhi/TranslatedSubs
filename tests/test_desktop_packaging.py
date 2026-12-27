@@ -68,6 +68,32 @@ def test_metadata_single_source():
     assert "platforms: [.macOS(.v14)]" in (ROOT / "desktop/macos/Package.swift").read_text()
 
 
+@pytest.mark.parametrize("tag, version", [("", "1.0.2"), ("v0.0.0", "0.0.0"),
+                                         ("v12.34.56", "12.34.56")])
+def test_metadata_release_tag(monkeypatch, tag, version):
+    monkeypatch.setenv("DESKTOP_RELEASE_TAG", tag)
+    assert packaging.project_metadata()["version"] == version
+
+
+@pytest.mark.parametrize("tag", ["1.2.3", "v01.2.3", "v1.02.3", "v1.2.03",
+                                 "v1.2.3-rc1", "v1.2.3+build", "v1.2.3\n",
+                                 "v1.2.3;echo injected", "v1.2.٣", " "])
+def test_metadata_rejects_invalid_release_tag(monkeypatch, tag):
+    monkeypatch.setenv("DESKTOP_RELEASE_TAG", tag)
+    with pytest.raises(ValueError, match="release tag"):
+        packaging.project_metadata()
+
+
+def test_bundle_includes_studio_artwork(monkeypatch, tmp_path):
+    args, _ = mocked_build(monkeypatch, tmp_path, "dev")
+    packaging.build(args)
+    app = args.output / "TranslateSub.app/Contents"
+    info = plistlib.loads((app / "Info.plist").read_bytes())
+    assert info["CFBundleIconFile"] == "AppIcon.icns"
+    for name in ("AppIcon.icns", "StudioCover.jpg"):
+        assert (app / "Resources" / name).read_bytes() == (ROOT / "desktop/macos/Art" / name).read_bytes()
+
+
 @pytest.mark.parametrize("url", ["http://host.test/a", "https://user:secret@host.test/a", "https://example.com/a", "file:///tmp/a", "https://host.test/a#hash"])
 def test_reject_bad_urls(url):
     with pytest.raises(ValueError):
@@ -194,8 +220,7 @@ def mocked_build(monkeypatch, tmp_path, mode, notary_status="Accepted"):
         commands.append(values)
         if "PyInstaller" in values:
             directory = Path(values[values.index("--distpath") + 1]) / "translatedsubs-backend"
-            (directory / "_internal/web").mkdir(parents=True)
-            (directory / "_internal/web/index.html").write_text("fixture")
+            (directory / "_internal").mkdir(parents=True)
             (directory / "translatedsubs-backend").write_bytes(bytes.fromhex("cffaedfe"))
         if "-filters" in values:
             return "... subtitles libass\n"
@@ -451,7 +476,7 @@ def test_build_version_and_paths_match_native_contract(tmp_path, monkeypatch):
     assert inventory["version"] == manifest["version"] == info["CFBundleVersion"] == info["CFBundleShortVersionString"] == version
     assert dmg.name == f"TranslateSub-{version}-macos-arm64-release.dmg"
     assert (app / "Contents/MacOS" / info["CFBundleExecutable"]).is_file()
-    assert (app / "Contents/Resources/backend/_internal/web/index.html").is_file()
+    assert not (app / "Contents/Resources/backend/_internal/web").exists()
     assert (app / "Contents/Resources/bin/ffprobe").is_file()
     assert manifest["platforms"]["macos-arm64"]["minimum_macos"] == info["LSMinimumSystemVersion"]
     assert info["SUBTRANS_DESKTOP_UPDATE_URL"] == args.update_url
@@ -494,6 +519,9 @@ def test_default_native_build_remains_swiftpm(tmp_path):
     def runner(*args):
         args = list(map(str, args))
         commands.append(args)
+        if args[0] == "otool":
+            return ("cmd LC_RPATH\n cmdsize 32\n path /usr/lib/swift (offset 12)\n"
+                    if args[1] == "-l" else "binary:\n /usr/lib/libSystem.B.dylib (compatibility version 1)\n")
         scratch = Path(args[args.index("--scratch-path") + 1])
         if "--show-bin-path" in args:
             return str(scratch / "release")
@@ -503,8 +531,9 @@ def test_default_native_build_remains_swiftpm(tmp_path):
         return ""
     output = native.build_native(ROOT / "desktop/macos", tmp_path / "TranslateSub", runner=runner)
     assert output.read_bytes() == b"release executable"
-    assert all(cmd[:2] == ["swift", "build"] for cmd in commands)
-    assert len(commands) == 2
+    assert all(cmd[:2] == ["swift", "build"] for cmd in commands[:2])
+    assert [cmd[:2] for cmd in commands[2:]] == [["otool", "-l"], ["otool", "-L"]]
+    assert len(commands) == 4
     assert list(tmp_path.iterdir()) == [output]
 
 
@@ -606,3 +635,134 @@ def test_audit_accepts_candidate_minimum_14(tmp_path, monkeypatch):
         return "binary:\n /usr/lib/libSystem.B.dylib (compatibility version 1)\n"
     monkeypatch.setattr(packaging, "run", command)
     assert len(packaging.audit_macho(app)) == 1
+
+
+def test_dev_signing_uses_adhoc_without_runtime_or_entitlements(tmp_path):
+    plan = packaging.signing_plan(tmp_path / "App.app", "-")
+    assert plan == [["codesign", "--force", "--sign", "-", str(tmp_path / "App.app")]]
+
+
+@pytest.mark.parametrize("kind", ["fonts", "ffmpeg"])
+def test_release_rejects_development_inventory(tmp_path, kind):
+    args = arguments(tmp_path, "release")
+    directory = args.font_dir if kind == "fonts" else args.ffmpeg_dir
+    path = directory / "inventory.json"
+    inventory = json.loads(path.read_text())
+    inventory["development_only"] = True
+    path.write_text(json.dumps(inventory))
+    with pytest.raises(ValueError, match="development-only"):
+        packaging.preflight(args)
+
+
+def test_command_failure_hides_arguments_and_stderr(monkeypatch):
+    def failed(*args, **kwargs):
+        raise subprocess.CalledProcessError(9, ["codesign", "secret-argument"], stderr="secret-stderr")
+    monkeypatch.setattr(packaging.subprocess, "run", failed)
+    with pytest.raises(ValueError) as error:
+        packaging.run("codesign", "secret-argument", stage="signing")
+    assert str(error.value) == "signing: codesign failed (exit 9)"
+
+
+@pytest.mark.parametrize("other", [None, "/opt/homebrew/lib"])
+def test_native_removes_only_xcode_swift_rpath(tmp_path, other):
+    native = sys.modules["native_build"]
+    binary = tmp_path / "TranslateSub"
+    binary.write_bytes(bytes.fromhex("cffaedfe"))
+    xcode = "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-6.2/macosx"
+    paths = [xcode, "/usr/lib/swift", "@loader_path"] + ([other] if other else [])
+    calls = []
+    def runner(*args):
+        calls.append(args)
+        if args[0] == "install_name_tool":
+            assert args[1:3] == ("-delete_rpath", xcode)
+            paths.remove(xcode)
+            return ""
+        if args[1] == "-l":
+            return "".join(f"cmd LC_RPATH\n cmdsize 32\n path {p} (offset 12)\n" for p in paths)
+        return "binary:\n /usr/lib/libSystem.B.dylib (compatibility version 1)\n"
+    if other:
+        with pytest.raises(ValueError, match="non-relocatable"):
+            native.verify_system_linkage(binary, runner)
+    else:
+        native.verify_system_linkage(binary, runner)
+    assert paths[:2] == ["/usr/lib/swift", "@loader_path"]
+    assert len([call for call in calls if call[0] == "install_name_tool"]) == 1
+
+
+def test_audit_skips_only_own_dylib_id_and_caches_backend_rpaths(tmp_path, monkeypatch):
+    app = tmp_path / "App.app"
+    backend = app / "Contents/Resources/backend"
+    backend.mkdir(parents=True)
+    executable = backend / "translatedsubs-backend"
+    executable.write_bytes(bytes.fromhex("cffaedfe"))
+    for name in ("one.dylib", "two.dylib", "shared.dylib"):
+        (backend / name).write_bytes(bytes.fromhex("cffaedfe"))
+    calls = []
+    def command(*args, **kwargs):
+        calls.append(args)
+        _, flag, path = args
+        if args[0] == "lipo":
+            return "arm64"
+        if flag == "-l":
+            if path == executable:
+                return "cmd LC_RPATH\n cmdsize 32\n path @loader_path (offset 12)\n"
+            return f"cmd LC_ID_DYLIB\n cmdsize 48\n name @rpath/{path.name} (offset 24)\n"
+        if path == executable:
+            return "binary:\n /usr/lib/libSystem.B.dylib (compatibility version 1)\n"
+        return (f"binary:\n @rpath/{path.name} (compatibility version 1)\n"
+                " @rpath/shared.dylib (compatibility version 1)\n")
+    monkeypatch.setattr(packaging, "run", command)
+    assert len(packaging.audit_macho(app)) == 4
+    assert sum(args == ("/usr/bin/otool", "-l", executable) for args in calls) == 2
+
+
+def test_audit_rejects_webkit_in_native_executable(tmp_path, monkeypatch):
+    app = tmp_path / "App.app"
+    executable = app / "Contents/MacOS/TranslateSub"
+    executable.parent.mkdir(parents=True)
+    executable.write_bytes(bytes.fromhex("cffaedfe"))
+
+    def command(*args, **kwargs):
+        if Path(str(args[0])).name == "lipo":
+            return "arm64"
+        if args[1] == "-l":
+            return ""
+        return ("binary:\n /System/Library/Frameworks/WebKit.framework/Versions/A/WebKit "
+                "(compatibility version 1)\n")
+
+    monkeypatch.setattr(packaging, "run", command)
+    with pytest.raises(ValueError, match="WebKit"):
+        packaging.audit_macho(app)
+
+
+def test_torch_packaging_excludes_only_development_files():
+    import ast
+
+    spec = (ROOT / "desktop/packaging/backend.spec").read_text()
+    tree = ast.parse(spec)
+    function = next(node for node in tree.body
+                    if isinstance(node, ast.FunctionDef) and node.name == "keep_torch_runtime")
+    namespace = {"Path": Path}
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "backend.spec", "exec"), namespace)
+    keep = namespace["keep_torch_runtime"]
+
+    for path in ("torch/include/ATen/Functions.h", "torch/share/cmake/Torch/TorchConfig.cmake",
+                 "torch/bin/protoc", "torch/bin/protoc-3.21.12.0"):
+        assert not keep((path, "", "DATA"))
+    for path in ("torch/bin/torch_shm_manager", "torch/include/module.py",
+                 "torch/include/libexample.dylib", "torch/share/cmake/LICENSE",
+                 "torch/lib/libtorch_cpu.dylib", "torch/distributed/module.py",
+                 "torch/testing/_internal/module.py", "torch/bin/protoc.py"):
+        assert keep((path, "", "DATA"))
+    assert "analysis.datas = [entry for entry in analysis.datas if keep_torch_runtime(entry)]" in spec
+    assert "analysis.binaries = [entry for entry in analysis.binaries if keep_torch_runtime(entry)]" in spec
+
+
+def test_dmg_uses_lzma_compression_and_verifies(monkeypatch, tmp_path):
+    args, commands = mocked_build(monkeypatch, tmp_path, "dev")
+    packaging.build(args)
+    create = next(cmd for cmd in commands if cmd[:2] == ["hdiutil", "create"])
+    assert create[create.index("-format") + 1] == "ULMO"
+    assert any(cmd[:2] == ["hdiutil", "verify"] for cmd in commands)
+    info = plistlib.loads((args.output / "TranslateSub.app/Contents/Info.plist").read_bytes())
+    assert info["LSMinimumSystemVersion"] == "14.0"

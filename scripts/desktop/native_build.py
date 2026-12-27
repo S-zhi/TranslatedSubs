@@ -66,6 +66,21 @@ def swiftc_commands(package: Path, staging: Path, minimum_macos: str,
 
 
 def verify_system_linkage(executable: Path, runner=run_native) -> None:
+    commands = runner("otool", "-l", executable)
+    rpaths = re.findall(r"cmd LC_RPATH\s+cmdsize \d+\s+path (.*?) \(offset", commands)
+    xcode_swift = re.compile(
+        r"/Applications/Xcode(?:[-_][^/]+)?\.app/Contents/Developer/Toolchains/"
+        r"XcodeDefault\.xctoolchain/usr/lib/swift-\d+(?:\.\d+)*/macosx")
+    removable = [r for r in rpaths if xcode_swift.fullmatch(r)]
+    if removable:
+        with executable.open("rb") as stream:
+            magic = stream.read(4)
+        if magic not in {bytes.fromhex(x) for x in ("feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca")}:
+            raise ValueError("Native output is not Mach-O")
+        for rpath in removable:
+            runner("install_name_tool", "-delete_rpath", rpath, executable)
+        commands = runner("otool", "-l", executable)
+        rpaths = re.findall(r"cmd LC_RPATH\s+cmdsize \d+\s+path (.*?) \(offset", commands)
     dependencies = runner("otool", "-L", executable).splitlines()[1:]
     if not dependencies:
         raise ValueError("Native dependency audit returned no load commands")
@@ -73,12 +88,10 @@ def verify_system_linkage(executable: Path, runner=run_native) -> None:
         name = line.strip().split(" (", 1)[0]
         if not name.startswith(("/usr/lib/", "/System/Library/")):
             raise ValueError("Native executable has a non-system dynamic dependency")
-    commands = runner("otool", "-l", executable)
-    rpaths = re.findall(r"cmd LC_RPATH\s+cmdsize \d+\s+path (.*?) \(offset", commands)
     # The Swift toolchain adds /usr/lib/swift to every macOS binary; it is a
     # system path the binary is entitled to use. Only search paths that point
     # outside the system make the executable non-relocatable inside a bundle.
-    if any(not r.startswith(("/usr/lib/", "/System/Library/")) for r in rpaths):
+    if any(r != "@loader_path" and not r.startswith(("/usr/lib/", "/System/Library/")) for r in rpaths):
         raise ValueError("Native executable has a non-relocatable LC_RPATH")
 
 
@@ -108,7 +121,7 @@ def build_native(package: Path, output: Path, *, mode: str = "swiftpm",
             for command in swiftc_commands(package, staging, minimum_macos, swiftc, sdk):
                 runner(*command)
             executable = staging / product
-            verify_system_linkage(executable, runner)
+        verify_system_linkage(executable, runner)
         shutil.copy2(executable, output)
     return output
 

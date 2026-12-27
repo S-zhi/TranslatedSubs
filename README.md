@@ -13,7 +13,7 @@
 | 使用方式 | 可以做什么 | 从哪里开始 |
 | --- | --- | --- |
 | **Web 工作台** | 在浏览器里预览视频、逐句校对字幕，导出成片和 SRT。 | [部署工作台](#快速开始)后[打开网页](http://127.0.0.1:8000/) |
-| **macOS 桌面端** | 在 Apple Silicon Mac 的原生窗口里使用工作台，模型和任务保存在本机。 | [开发版构建说明](./docs/macos-desktop-install.md)，暂无正式安装包 |
+| **macOS 桌面端** | 在 Apple Silicon Mac 上用原生应用制作字幕，模型和任务保存在本机。 | [查看 Release 附件](https://github.com/S-zhi/TranslatedSubs/releases/latest) · [安装与校验](./docs/macos-desktop-install.md) |
 | **MCP 调用** | 让 Codex、Claude Desktop 等助手提交任务、跟踪进度，或读取已有字幕。 | [连接 AI 助手](./docs/zh/README.md#mcp-server) |
 | **Grok Bot** | 让 Bot 在云电脑上部署工作台。之后在同一对话发英文视频链接，收取双语 MP4 和 SRT 附件。 | [首次部署与日常调用](./docs/zh/README.md#grok-bot-特供版) |
 
@@ -91,7 +91,7 @@ uv run --locked --extra local-translation python -m src.cli --host 127.0.0.1 --p
 
 - **源码运行**　[macOS](./docs/zh/README.md#macos-构建) · [Windows](./docs/zh/README.md#windows-构建) · [Linux](./docs/zh/README.md#linux)
 - **Docker**　按[容器配置说明](./docs/zh/README.md#docker-快速启动)设置 Redis 和数据目录，再运行 `docker compose up -d --build`。
-- **macOS 桌面端**　按[开发包构建指南](./docs/macos-desktop-install.md)准备 Apple Silicon 环境、FFmpeg 和字体。
+- **macOS 桌面端**　社区预览版使用 ad-hoc 签名，未经 Apple 公证。请按[安装指南](./docs/macos-desktop-install.md)核对 DMG 的 SHA-256。早期版本可能仅提供 Linux 安装脚本。
 - **产品展示页**　运行 `npm ci --prefix site` 和 `npm --prefix site run build:no-trial`，详见[展示页说明](./site/README.md)。
 
 ## 参与贡献
