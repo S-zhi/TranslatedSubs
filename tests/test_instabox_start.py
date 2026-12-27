@@ -417,6 +417,7 @@ def test_private_bootstrap_uses_isolated_named_volumes_and_no_cloud_credentials(
     result, _, trial_dir = run_bootstrap(bootstrap_machine)
     assert result.returncode == 0
     compose = (trial_dir / "compose.trial.yaml").read_text()
+    assert 'SUBTRANS_TRIAL_AUTH: "1"' in compose
     assert "build: ./repo" in compose
     assert "translatedsubs-data:/data" in compose
     assert "translatedsubs-redis:/data" in compose

@@ -42,9 +42,7 @@ cobalt 实例使用 `access_mode: "anonymous"`（默认）或 `"api_key"`，实�
 
 ## 设置 API
 
-所有接口位于 `/api/settings/plugins`，遵循项目 API Token 鉴权。配置了 Token 时使用 `Authorization: Bearer <token>` 或 `X-API-Token`。
-
-Web 工作台在 **其他设置 → 后端连接 · API Token** 中填写 Token；收到 401 时会自动展开该入口。保存或清除会刷新页面，Token 按后端地址隔离，仅存于当前标签页的会话存储。普通 REST 与上传请求自动携带 Bearer 头，进度 SSE、媒体预览和下载链接通过后端支持的 `token` 查询参数鉴权。Google Drive 独立 sidecar 不接收此 Token。
+所有接口位于 `/api/settings/plugins`。普通工作台可直接调用，写入时仍需提供配置版本。
 
 | 方法与路径 | 用途与响应 |
 |---|---|
@@ -84,7 +82,7 @@ Web 工作台在 **其他设置 → 后端连接 · API Token** 中填写 Token�
 
 | 状态码 | 常见原因与处理 |
 |---|---|
-| `401` | 缺少或错误的 API Token |
+| `401` | 云端试用凭据无效，请从展示页重新打开试用 |
 | `404` | 实例不存在 |
 | `422` | 缺少/无效 `If-Match`、配置字段或绑定错误、阶段不匹配、实现未注册或版本不可用 |
 | `409` | revision 过期、实例 ID 重复、默认/在用实例保护，或模型卡/引擎被实例绑定 |

@@ -1,9 +1,5 @@
 .plugin-settings__actions, .plugin-instance__actions, .plugin-editor__head, .plugin-editor__foot, .plugin-stage__head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
 .plugin-settings__actions > span { font:11px var(--font-mono); }
-#apiConnection { min-width:0; }
-#apiConnection summary { cursor:pointer; font-size:13px; font-weight:600; }
-#apiConnection form { margin-top:16px; }
-#apiConnection .muted { margin:0; font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
 .plugin-stage-list { display:grid; gap:26px; }
 .plugin-stage { display:grid; gap:12px; }
 .plugin-stage__head { padding-bottom:8px; border-bottom:1px solid var(--border); }

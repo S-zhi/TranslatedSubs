@@ -704,3 +704,15 @@ def test_readiness_reports_libx264_when_nvenc_driver_is_missing(monkeypatch, tmp
     result = runtime_check.build_readiness()
     assert result["capabilities"]["hard_burn_hardware_encoders"] == []
     assert result["capabilities"]["hard_burn_encoder"] == "libx264"
+
+
+def test_readiness_token_requirement_follows_trial_mode(monkeypatch, tmp_path):
+    current = _settings(tmp_path)
+    current.api_token = "legacy-token"
+    monkeypatch.setattr(runtime_check, "settings", current)
+    _ready(monkeypatch)
+    monkeypatch.delenv("SUBTRANS_TRIAL_AUTH", raising=False)
+    assert runtime_check.build_readiness()["checks"]["api_token_required"] is False
+    current.api_token = None
+    monkeypatch.setenv("SUBTRANS_TRIAL_AUTH", "1")
+    assert runtime_check.build_readiness()["checks"]["api_token_required"] is True

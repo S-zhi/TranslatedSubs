@@ -456,7 +456,7 @@ def build_readiness() -> dict[str, Any]:
         "model_settings": model_settings_status,
         "effective": effective_models,
         "checks": {
-            "api_token_required": bool(settings.api_token),
+            "api_token_required": os.environ.get("SUBTRANS_TRIAL_AUTH") == "1",
             "deepseek_api_key": "available" if deepseek_ready else "missing",
             "translation_engine": "available" if translation_ready else "missing",
             "local_translation_model": "available" if local_model_ready else "not_ready",

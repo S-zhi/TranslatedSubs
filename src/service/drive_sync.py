@@ -230,8 +230,7 @@ class DriveSidecarClient:
         self.close()
 
     def _headers(self) -> dict[str, str]:
-        token = settings.api_token
-        return {"Accept": "application/json", **({"X-API-Token": token} if token else {})}
+        return {"Accept": "application/json"}
 
     def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
         headers = dict(self._headers())

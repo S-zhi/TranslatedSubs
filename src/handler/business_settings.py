@@ -32,13 +32,15 @@ def _public(snapshot) -> dict[str, Any]:
         "values": values,
         "hasSecrets": {
             key: bool(business.get(key))
-            for key in sorted(SECRET_KEYS)
+            for key in sorted(SECRET_KEYS - {"api_token"})
         },
     }
 
 
 def _save(values: dict[str, Any], expected_revision: int | None, *, replace: bool = False):
     try:
+        if "api_token" in values:
+            raise ValueError("api_token 由试用服务管理")
         clean = _validate_business_patch(values)
 
         def apply(document: dict[str, Any]) -> dict[str, Any]:

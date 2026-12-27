@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 import httpx
-from src.config import settings
 from src.config.bootstrap import load_bootstrap
 
 
@@ -20,7 +19,6 @@ class BusinessApiConfig:
 
     base_url: str = "http://127.0.0.1:8000"
     timeout: float = 15.0
-    api_token: str | None = None
 
     @classmethod
     def from_env(cls) -> "BusinessApiConfig":
@@ -33,7 +31,6 @@ class BusinessApiConfig:
         return cls(
             base_url=str(options.get("baseUrl") or "http://127.0.0.1:8000").strip().rstrip("/"),
             timeout=max(1.0, float(options.get("timeout", 15))),
-            api_token=None,
         )
 
 
@@ -79,8 +76,6 @@ class BusinessApiClient:
 
     @property
     def config(self) -> BusinessApiConfig:
-        # Connection details are machine-local; the business API token is read
-        # from Redis settings for each request.
         return self._config_override or BusinessApiConfig.from_bootstrap()
 
     @property
@@ -102,13 +97,6 @@ class BusinessApiClient:
         extra_headers: Mapping[str, str] | None = None,
     ) -> Any:
         headers = {"Accept": "application/json"}
-        api_token = (
-            self._config_override.api_token
-            if self._config_override is not None
-            else settings.api_token
-        )
-        if api_token:
-            headers["Authorization"] = f"Bearer {api_token}"
         if extra_headers:
             headers.update(extra_headers)
 

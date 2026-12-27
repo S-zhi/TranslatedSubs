@@ -196,12 +196,11 @@ def test_tts_failure_keeps_regular_video_output(client):
 # ---------- API Token 鉴权 ----------
 
 def test_api_token_auth_when_token_configured(client, monkeypatch):
-    """Redis API Token 设置后，变更接口校验 Authorization / X-API-Token。"""
+    """云端试用校验 Redis Token，支持 Authorization 和 X-API-Token。"""
+    monkeypatch.setenv("SUBTRANS_TRIAL_AUTH", "1")
     get_config_provider().mutate(lambda document: document["business"].update(
         {"api_token": "secret-token-123"},
     ))
-    # Runtime environment values do not override the Redis setting.
-    monkeypatch.setenv("SUBTRANS_API_TOKEN", "secret-token-123")
 
     # 未提供 Token -> 401
     r_no_auth = client.post("/api/tasks", json=_payload())
@@ -222,7 +221,7 @@ def test_api_token_auth_when_token_configured(client, monkeypatch):
 
 
 def test_api_token_auth_read_and_download_endpoints(client, monkeypatch):
-    """配置 SUBTRANS_API_TOKEN 时，数据读取和删除接口均受保护。"""
+    """云端试用的数据读取和删除接口需要有效 Token。"""
     cid = client.post("/api/tasks", json=_payload()).json()["id"]
     client._store.update(cid, status="SUCCESS", progress=100)
     d = client._tmp / cid
@@ -234,6 +233,8 @@ def test_api_token_auth_read_and_download_endpoints(client, monkeypatch):
     get_config_provider().mutate(lambda document: document["business"].update(
         {"api_token": "secret-token-123"},
     ))
+
+    monkeypatch.setenv("SUBTRANS_TRIAL_AUTH", "1")
 
     endpoints_get = [
         "/api/tasks",
@@ -279,8 +280,9 @@ def test_api_token_auth_read_and_download_endpoints(client, monkeypatch):
     assert client.get(f"/api/tasks/{cid}/subtitle?api_token=secret-token-123").status_code == 200
 
 
-def test_api_token_auth_settings_and_srt_get_endpoints(client):
-    """配置 api_token 后，模型设置、翻译引擎、音频设置和 SRT 只读接口均受保护，健康检查保持公开。"""
+def test_api_token_auth_settings_and_srt_get_endpoints(client, monkeypatch):
+    """云端试用保护设置和 SRT 接口，健康检查保持公开。"""
+    monkeypatch.setenv("SUBTRANS_TRIAL_AUTH", "1")
     get_config_provider().mutate(lambda document: document["business"].update(
         {"api_token": "secret-token-123"},
     ))
@@ -312,8 +314,7 @@ def test_api_token_auth_settings_and_srt_get_endpoints(client):
 
 
 def test_api_token_auth_when_token_unset(client, monkeypatch):
-    """未配置 SUBTRANS_API_TOKEN 时，读取和修改接口无须鉴权直接通过。"""
-    monkeypatch.delenv("SUBTRANS_API_TOKEN", raising=False)
+    """普通工作台未设置旧 Token 时可以直接访问。"""
     get_config_provider().mutate(lambda document: document["business"].update(
         {"api_token": None},
     ))
@@ -335,6 +336,23 @@ def test_api_token_auth_when_token_unset(client, monkeypatch):
         "/api/srt/target-languages",
     ):
         assert client.get(ep).status_code == 200, f"{ep} 未设 Token 时应免密放行"
+
+
+def test_workbench_ignores_legacy_token_and_trial_requires_credentials(client, monkeypatch):
+    monkeypatch.delenv("SUBTRANS_TRIAL_AUTH", raising=False)
+    get_config_provider().mutate(lambda document: document["business"].update({"api_token": "old-token"}))
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/tasks").status_code == 200
+    assert client.get("/api/settings/runtime").status_code == 200
+    assert client.post("/api/tasks", json=_payload()).status_code == 201
+    fake = ProbeResult(ok=True, title="P", extractor="Generic", duration=9.0,
+                       formats_count=2, webpage_url="https://x/v")
+    monkeypatch.setattr(tasks_routes, "probe_video", lambda url, **kw: fake)
+    assert client.post("/api/tasks/probe", json={"url": "https://x/v"}).status_code == 200
+    get_config_provider().mutate(lambda document: document["business"].update({"api_token": None}))
+    monkeypatch.setenv("SUBTRANS_TRIAL_AUTH", "1")
+    assert client.get("/api/tasks", headers={"X-API-Token": "anything"}).status_code == 401
+    assert client.get("/api/settings/runtime").status_code == 401
 
 
 def test_create_defaults_when_minimal(client, monkeypatch):

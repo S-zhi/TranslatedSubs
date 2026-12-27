@@ -14,7 +14,9 @@ def _client():
 
 
 def test_runtime_settings_read_patch_and_secret_mask(memory_config_provider):
-    set_config_provider(MemoryConfigProvider())
+    provider = MemoryConfigProvider()
+    set_config_provider(provider)
+    provider.mutate(lambda document: document["business"].update({"api_token": "private-token"}))
     with _client() as client:
         initial = client.get("/api/settings/runtime")
         assert initial.status_code == 200
@@ -23,12 +25,20 @@ def test_runtime_settings_read_patch_and_secret_mask(memory_config_provider):
         changed = client.patch(
             "/api/settings/runtime",
             headers={"If-Match": str(revision)},
-            json={"pipeline_workers": 4, "api_token": "private-token"},
+            json={"pipeline_workers": 4, "transcriber_api_key": "private-key"},
         )
         assert changed.status_code == 200
         assert changed.json()["values"]["pipeline_workers"] == 4
         assert "api_token" not in changed.json()["values"]
-        assert changed.json()["hasSecrets"]["api_token"] is True
+        assert "api_token" not in changed.json()["hasSecrets"]
+        assert "transcriber_api_key" not in changed.json()["values"]
+        assert changed.json()["hasSecrets"]["transcriber_api_key"] is True
+        assert "private-key" not in str(changed.json())
+        for method in (client.patch, client.put):
+            for value in ("new-token", None, ""):
+                assert method("/api/settings/runtime", json={"api_token": value}).status_code == 422
+        assert client.put("/api/settings/runtime", json={"pipeline_workers": 3}).status_code == 200
+        assert provider.read().values["business"]["api_token"] == "private-token"
 
 
 def test_runtime_settings_conflict_and_validation(memory_config_provider):

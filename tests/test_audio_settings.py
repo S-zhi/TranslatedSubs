@@ -119,6 +119,7 @@ def test_put_audio_settings_does_not_accept_backend_or_command(audio_client, mon
 
 
 def test_put_audio_settings_requires_api_token_when_configured(audio_client, monkeypatch):
+    monkeypatch.setenv("SUBTRANS_TRIAL_AUTH", "1")
     client, _ = audio_client
     monkeypatch.setattr(deps, "settings", SimpleNamespace(api_token="secret"))
     monkeypatch.setattr(audio_settings, "update_runtime_settings", lambda payload: payload)

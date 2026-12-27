@@ -12,7 +12,7 @@ curl -fsS "$api/health"
 ffprobe -v error -show_entries format=duration flower.mp4
 ```
 
-服务应返回 JSON，原片时长约为 `12.5` 秒。示例使用未启用 API Token 的本机工作台。开启鉴权后，给每条工作台请求加上 `-H "Authorization: Bearer $API_TOKEN"`，令牌由运行环境提供。
+服务应返回 JSON，原片时长约为 `12.5` 秒。本机工作台可直接调用。共享部署请先在网关配置访问控制。
 
 ## 上传一次，保存任务 ID
 

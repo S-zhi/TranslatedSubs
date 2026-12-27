@@ -218,7 +218,9 @@ Docker 镜像只安装基础 Python 依赖。若要在容器中使用本地翻�
 
 ## REST API
 
-提供工作台的同一进程也暴露业务 API。FastAPI 交互文档位于 <http://127.0.0.1:8000/docs>。当 Redis 业务设置启用了 `api_token` 时，请发送 `Authorization: Bearer <token>` 或 `X-API-Token: <token>`。媒体和 SSE 地址也可以通过查询参数 `token` 或 `api_token` 鉴权。`/api/health` 与 `/api/health/ready` 不要求 Token。
+工作台与业务 API 由同一个进程提供。打开 [FastAPI 交互文档](http://127.0.0.1:8000/docs) 即可直接试用，无需填写令牌。
+
+**共享部署升级前，请先限制 8000 端口的访问范围。** 普通工作台忽略 Redis 中已有的 `api_token`。任何能连接服务的人都能读取媒体、修改设置和删除任务。Compose 和 Linux 安装器默认仅绑定 `127.0.0.1`。远程访问请使用带身份验证的反向代理或私有网络。云端试用和桌面版仍校验各自的会话凭据。
 
 | 方法与路径 | 用途 |
 | --- | --- |
@@ -304,7 +306,7 @@ Grok Bot 可以提交视频链接后离开，由本地流水线完成处理，�
 - API 可访问但任务无法开始：查看 `/api/health/ready` 的 `checks` 和 `capabilities`，确认密钥、FFmpeg/FFprobe、yt-dlp 与数据目录状态。
 - 提示 `MODEL_NOT_READY`：先在“本地模型”下载并检查所选 Whisper 模型，再提交字幕任务。
 - 硬字幕不可用：安装带 libass 的 FFmpeg，或在任务中选择软字幕；检查命令为 `ffmpeg -hide_banner -filters | grep ' subtitles '`。
-- 链接下载失败，或 YouTube 返回 HTTP 403：按[YouTube 下载检查](../local-quick-start.md#youtube-下载检查)确认 yt-dlp、EJS 和后端 JavaScript 运行时，再查看服务中的 yt-dlp 警告和代理路径。下载探测只检查 yt-dlp 能否解析页面并列出媒体格式，不会请求媒体字节，因此探测成功不能证明所选媒体流可以下载。需要登录的视频请在设置中配置 cookie 文件。YouTube 下载开始后中途失败时，见 [yt-dlp PO Token 指南](https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide)。工作台的后端 API Token 只用于本应用鉴权，不能授权 YouTube 媒体请求。
+- 链接下载失败，或 YouTube 返回 HTTP 403：按[YouTube 下载检查](../local-quick-start.md#youtube-下载检查)确认 yt-dlp、EJS 和后端 JavaScript 运行时，再查看服务中的 yt-dlp 警告和代理路径。下载探测只检查 yt-dlp 能否解析页面并列出媒体格式，不会请求媒体字节，因此探测成功不能证明所选媒体流可以下载。需要登录的视频请在设置中配置 cookie 文件。YouTube 下载开始后中途失败时，见 [yt-dlp PO Token 指南](https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide)。
 - MCP 工具返回 `BUSINESS_UNAVAILABLE`：先用 `uv run python -m src.cli` 启动业务 API，再启动 MCP Server。
 
 ## 文档

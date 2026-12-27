@@ -38,7 +38,7 @@ Start the API on the Bot's machine:
 uv run --extra local-translation python -m src.cli --host 127.0.0.1 --port 8000
 ```
 
-After the server starts, set up the models in another shell. These examples assume a fresh installation with no API token. Keep existing settings on a shared service.
+After the server starts, set up the models in another shell. These examples assume a fresh local installation. Keep existing settings on a shared service.
 
 ```sh
 # Wait for tiny to report READY before selecting it.

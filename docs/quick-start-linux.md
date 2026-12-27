@@ -4,6 +4,8 @@
 
 为了兼容已有安装，脚本默认沿用 `/opt/subtitles-ai`、`/var/lib/subtitles-ai` 和 `subtitles-ai` 服务名；这些是部署标识，不影响产品名称。
 
+**升级提醒**　普通工作台不再校验旧的 Redis `api_token`。升级前请检查现有 systemd 启动参数、`config.local.json` 的 `http.host` 和端口转发规则。所有能访问工作台的人都可以下载媒体、修改设置或删除任务。安装器默认监听 `127.0.0.1`，显式指定的 `SUBTRANS_API_HOST` 仍然生效。
+
 ## 一键安装（推荐）
 
 登录 Ubuntu/Debian 服务器后，只需执行：
@@ -133,7 +135,7 @@ curl http://127.0.0.1:8000/api/health/ready
 - `capabilities.hard_burn: true`：硬字幕可用；
 - `missing`：仍缺少的密钥、命令或目录权限。
 
-浏览器访问 `http://服务器IP:8000/` 即可打开 Web 工作台，接口文档位于 `http://服务器IP:8000/docs`。如果访问失败，检查云厂商安全组和服务器防火墙是否允许 TCP 8000；不要把 8000 端口直接暴露到不受信任的公网。
+在自己的电脑上执行 `ssh -L 18000:127.0.0.1:8000 用户名@服务器地址`，保持连接并打开 [Web 工作台](http://127.0.0.1:18000/) 或 [API 文档](http://127.0.0.1:18000/docs)。无需向公网开放 8000 端口。
 
 ## 5. 使用 systemd 后台运行
 
@@ -206,7 +208,7 @@ sudo systemctl stop subtitles-ai
 ExecStart=/opt/subtitles-ai/.venv/bin/python -m src.cli --host 127.0.0.1 --port 8000
 ```
 
-Nginx 反向代理的最小示例：
+以下 Nginx 示例仅展示转发配置。对外开放前，请配置 HTTPS 和身份验证，或将访问范围限制在 VPN 内。
 
 ```nginx
 server {
@@ -229,7 +231,7 @@ server {
 }
 ```
 
-配置域名证书，并在 Nginx/Caddy、VPN 或零信任网关层增加身份认证。项目可通过业务配置中的 API Token 保护全量 API（包括任务列表、详情、媒体/字幕下载、SSE 进度流与数据变更等，支持 HTTP Header `Authorization`/`X-API-Token` 或 URL 参数 `?token=`/`?api_token=`）；如果主要通过浏览器访问 UI，建议通过网关/VPN 进行接入防护，或在客户端请求中携带 Token。
+上线前，从未登录的客户端验证网关会阻止访问 `/api/tasks` 和媒体下载地址，并确认外部无法直接连接 8000 端口。
 
 ## 7. 更新、备份与故障排查
 
@@ -256,7 +258,7 @@ sudo systemctl start subtitles-ai
 | 硬字幕不可用 | 运行 `ffmpeg -hide_banner -filters \| grep ' subtitles '`，或任务改选软字幕 |
 | 视频 URL 下载失败或 YouTube 返回 403 | 先按[本地快速启动的下载检查](./local-quick-start.md#youtube-下载检查)核对 yt-dlp、EJS 和 Deno/Node.js，再检查代理出口及登录权限；浏览器 cookies 探测不会自动为后续下载提供 cookies |
 | 浏览器无法访问 | 检查 `systemctl status`、监听地址、安全组和防火墙 |
-| 接口返回 401 | 检查 Redis 业务设置中的 API Token，以及客户端是否发送 Bearer Header、`X-API-Token` Header 或 `?token=`/`?api_token=` URL 参数 |
+| 接口返回 401 | 自托管工作台请检查网关认证。云端试用请从展示页重新打开当前试用 |
 
 ## 8. 可选：Google Drive sidecar
 

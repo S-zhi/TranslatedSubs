@@ -252,6 +252,7 @@ def test_invalid_kind_type_rejects_whole_put(tmp_path, monkeypatch):
 
 
 def test_model_settings_write_endpoints_require_token(tmp_path, monkeypatch):
+    monkeypatch.setenv("SUBTRANS_TRIAL_AUTH", "1")
     from src.handler import deps, model_settings as routes
 
     configured = type("S", (), {"db_path": tmp_path / "models.db", "deepseek_api_key": ""})()

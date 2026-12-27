@@ -17,10 +17,10 @@ test("API credentials are scoped to backend and retained only in session storage
   setApiToken(base, " test-token ");
   assert.equal(getApiToken(`${base}/`), "test-token");
   assert.equal(getApiToken("http://other.example:8000"), "");
-  assert.equal(stored.get(`subtrans:api-token:${base}`), "test-token");
+  assert.equal(stored.get(`subtrans:trial-token:${base}`), "test-token");
   setApiToken(base, "");
   assert.equal(getApiToken(base), "");
-  assert.equal(stored.has(`subtrans:api-token:${base}`), false);
+  assert.equal(stored.has(`subtrans:trial-token:${base}`), false);
 });
 
 test("REST authentication preserves JSON and CAS headers without forcing multipart content type", () => {
@@ -52,4 +52,13 @@ test("blocked browser storage keeps in-memory credentials usable and clearable",
   setApiToken("http://blocked.example", "");
   assert.equal(getApiToken("http://blocked.example"), "");
   Object.defineProperty(window, "sessionStorage", { configurable: true, value: storage });
+});
+
+test("legacy ordinary-workbench tokens are never forwarded", () => {
+  const base = "http://legacy.example:8000";
+  stored.set(`subtrans:api-token:${base}`, "old-token");
+  assert.equal(getApiToken(base), "");
+  assert.equal(apiAuthHeaders(base), undefined);
+  assert.equal(authenticatedApiUrl(base, "/api/tasks"), `${base}/api/tasks`);
+  stored.delete(`subtrans:api-token:${base}`);
 });

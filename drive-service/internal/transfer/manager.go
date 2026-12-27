@@ -874,9 +874,6 @@ func (m *Manager) postPythonUpload(ctx context.Context, transferID, path, name s
 		return err
 	}
 	req.Header.Set("Content-Type", form.FormDataContentType())
-	if m.cfg.PythonAPIToken != "" {
-		req.Header.Set("X-API-Token", m.cfg.PythonAPIToken)
-	}
 	timeout := 1800 * time.Second
 	if m.cfg != nil && m.cfg.PythonTimeoutSeconds > 0 {
 		timeout = time.Duration(m.cfg.PythonTimeoutSeconds) * time.Second

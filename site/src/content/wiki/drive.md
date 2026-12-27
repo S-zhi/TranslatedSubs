@@ -31,7 +31,7 @@ curl -fsS http://127.0.0.1:8787/api/oauth/status
 
 1. 在 Google Cloud 项目里启用 Google Drive API，配置同意页面。项目处于测试阶段时，把自己的账号加入测试用户。
 2. 创建 **Desktop app** 类型的 OAuth 客户端，下载 JSON 文件。把它放在私人目录，在 `drive-service/config.local.json` 里将 `google_client_config_file` 改成文件的绝对路径。注意与仓库根目录下的同名配置区分。
-3. 确认 `python_base_url` 指向本机的 `http://127.0.0.1:8000`。若工作台启用了 API Token，将相同值填入传输服务配置的 `python_api_token`。不要把密钥、令牌或授权文件发到聊天或提交到仓库。
+3. 确认 `python_base_url` 指向本机的 `http://127.0.0.1:8000`。不要把密钥、令牌或授权文件发到聊天或提交到仓库。
 4. 仅重启传输服务，回到工作台刷新。状态变成**等待授权**后，点**连接 Google Drive**，在弹窗中完成授权。回到原页再点**刷新**，确认显示**已连接**。
 
 授权回调使用本机随机端口。弹窗没出现时检查浏览器是否拦截了本地窗口。默认权限是 `drive.file`，请在应用管理的 **Subtitles AI** 文件夹中查找上传文件。这里不会列出账号里的所有历史文件。

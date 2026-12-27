@@ -20,7 +20,6 @@ type Config struct {
 	ListenAddr             string   `json:"listen_addr"`
 	DataDir                string   `json:"data_dir"`
 	PythonBaseURL          string   `json:"python_base_url"`
-	PythonAPIToken         string   `json:"python_api_token"`
 	GoogleClientID         string   `json:"google_client_id"`
 	GoogleClientSecret     string   `json:"google_client_secret"`
 	GoogleClientConfigFile string   `json:"google_client_config_file"`

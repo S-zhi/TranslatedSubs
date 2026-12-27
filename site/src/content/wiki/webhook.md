@@ -66,7 +66,7 @@ PY
 
 ## 提交视频并关联会话
 
-准备好[本地模型](#wiki/models)，让 Grok Bot 所在的进程访问工作台。示例假设两者在同一台机器，工作台未启用 API Token。请先把 `VIDEO_URL` 和 `BOT_CALLBACK` 设置为有权处理的视频地址与真实接收地址。
+准备好[本地模型](#wiki/models)，让 Grok Bot 所在的进程访问工作台。示例假设两者在同一台机器。请先把 `VIDEO_URL` 和 `BOT_CALLBACK` 设置为有权处理的视频地址与真实接收地址。
 
 ```bash
 api=http://127.0.0.1:8000/api
