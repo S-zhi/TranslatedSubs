@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -404,5 +405,33 @@ func TestRunPythonImportRevalidatesRootBeforeDownloading(t *testing.T) {
 	drive.mu.Unlock()
 	if downloads != 0 {
 		t.Fatalf("expected 0 download calls when worker validation fails, got %d", downloads)
+	}
+}
+
+func TestPostPythonUploadDoesNotForwardLegacyToken(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-API-Token") != "" || r.Header.Get("Authorization") != "" {
+			t.Error("unexpected workbench credentials")
+		}
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer server.Close()
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(configPath, []byte(`{"python_api_token":"obsolete-secret"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.PythonBaseURL = server.URL
+	staging := filepath.Join(dir, "upload.bin")
+	if err := os.WriteFile(staging, []byte("payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manager := NewManager(&cfg, nil, &fakeDrive{})
+	if err := manager.postPythonUpload(context.Background(), "transfer-1", staging, "upload.bin"); err != nil {
+		t.Fatal(err)
 	}
 }

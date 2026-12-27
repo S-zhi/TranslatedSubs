@@ -39,7 +39,7 @@ curl --fail --silent --show-error http://127.0.0.1:9000/
 
 保存后，在任务表单 **高级插件选择 → 下载** 选择该实例。只想用于当前任务时保留原阶段默认；需要以后所有未指定实例的 URL 任务都使用 cobalt 时，再在设置中点击“设为默认”。上传任务没有下载阶段。
 
-REST 方式先读取全局 revision，再用它创建实例。以下 `12` 仅为示例，应替换为本次 GET 返回的 revision；启用了项目 API Token 时，所有请求另带 `Authorization: Bearer <项目 Token>`。
+REST 方式先读取全局 revision，再用它创建实例。以下 `12` 仅为示例，应替换为本次 GET 返回的 revision。
 
 ```bash
 curl --fail --silent --show-error http://127.0.0.1:8000/api/settings/plugins/instances
@@ -53,7 +53,7 @@ curl --fail --silent --show-error -X POST http://127.0.0.1:8000/api/settings/plu
 
 ## API Key 的保存与范围
 
-需要密钥的实例选择 `access_mode: "api_key"`，密钥通过现有运行时设置 API 保存，不写入插件 `config`。项目 API Token 与 cobalt API Key 是两个独立凭据。
+需要密钥的实例选择 `access_mode: "api_key"`，密钥通过现有运行时设置 API 保存，不写入插件 `config`。
 
 ```bash
 curl --fail --silent --show-error http://127.0.0.1:8000/api/settings/runtime

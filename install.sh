@@ -15,7 +15,7 @@ DEFAULT_INSTALL_DIR="/opt/subtitles-ai"
 DEFAULT_DATA_ROOT="/var/lib/subtitles-ai"
 SERVICE_NAME="${SUBTRANS_SERVICE_NAME:-subtitles-ai}"
 SERVICE_USER="${SUBTRANS_SERVICE_USER:-subtitles-ai}"
-API_BIND_HOST="${SUBTRANS_API_HOST:-0.0.0.0}"
+API_BIND_HOST="${SUBTRANS_API_HOST:-127.0.0.1}"
 API_PORT="${SUBTRANS_API_PORT:-8000}"
 START_SERVICE=1
 INSTALL_DENO="${SUBTRANS_INSTALL_DENO:-1}"
@@ -55,7 +55,7 @@ usage() {
   SUBTRANS_INSTALL_DIR            安装目录，默认 /opt/subtitles-ai
   SUBTRANS_DATA_DIR               产物目录，默认 /var/lib/subtitles-ai/data
   SUBTRANS_DB                     SQLite 路径，默认 /var/lib/subtitles-ai/data/db/app.db
-  SUBTRANS_API_HOST               监听地址，默认 0.0.0.0
+  SUBTRANS_API_HOST               监听地址，默认 127.0.0.1
   SUBTRANS_API_PORT               监听端口，默认 8000
   SUBTRANS_SERVICE_USER           systemd 用户，默认 subtitles-ai
   SUBTRANS_SERVICE_NAME           systemd 服务名，默认 subtitles-ai
@@ -448,7 +448,7 @@ fi
 
 if [[ "${API_BIND_HOST}" == "0.0.0.0" ]]; then
   log "Web 地址：http://<服务器IP>:${API_PORT}"
-  warn "请只向可信来源开放 TCP ${API_PORT}；公网部署建议使用 Nginx/Caddy 的 80/443 反向代理"
+  warn "工作台无访问鉴权，请只向可信来源开放 TCP ${API_PORT}；公网部署请使用带访问控制和 TLS 的反向代理"
 else
   log "本机地址：http://127.0.0.1:${API_PORT}"
 fi

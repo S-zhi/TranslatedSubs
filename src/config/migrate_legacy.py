@@ -18,7 +18,6 @@ from .schema import BUSINESS_DEFAULTS, SECRET_KEYS
 
 
 ENV_TO_SETTING = {
-    "SUBTRANS_API_TOKEN": "api_token",
     "SUBTRANS_WORKERS": "pipeline_workers",
     "SUBTRANS_DOWNLOAD_WORKERS": "download_workers",
     "SUBTRANS_DL_CONCURRENT_FRAGMENTS": "download_concurrent_fragments",
@@ -204,7 +203,7 @@ def import_legacy_sources(
         ) else {}
     if isinstance(runtime_values, dict):
         business_by_source["runtime_file"] = {
-            key: value for key, value in runtime_values.items() if key in BUSINESS_DEFAULTS
+            key: value for key, value in runtime_values.items() if key in BUSINESS_DEFAULTS and key != "api_token"
         }
 
     retention = _read_json_object(retention_file)
@@ -221,7 +220,7 @@ def import_legacy_sources(
         if old_audio and isinstance(old_audio.values, dict):
             business_by_source["legacy_audio"] = {}
             for key, value in old_audio.values.items():
-                if key in BUSINESS_DEFAULTS:
+                if key in BUSINESS_DEFAULTS and key != "api_token":
                     business_by_source["legacy_audio"][key] = value
 
     models = _read_models(db_path)

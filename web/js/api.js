@@ -56,9 +56,6 @@ async function request(base, path, options = {}) {
       headers: apiAuthHeaders(base, fetchOptions.headers),
       signal: controller.signal,
     });
-    if (response.status === 401 && typeof document !== "undefined") {
-      document.dispatchEvent(new CustomEvent("subtrans:api-auth-required"));
-    }
     return response;
   } catch (e) {
     if (e && e.name === "AbortError") {
@@ -160,9 +157,6 @@ async function uploadTaskWithFetch(base, body, options = {}) {
       headers: apiAuthHeaders(base),
       signal: controller.signal,
     });
-    if (response.status === 401 && typeof document !== "undefined") {
-      document.dispatchEvent(new CustomEvent("subtrans:api-auth-required"));
-    }
     if (!response.ok) throw await readError(response, "上传任务创建失败");
     onProgress?.({ loaded: totalBytes, total: totalBytes, percent: 100, phase: "processing" });
     return response.json();
@@ -287,9 +281,6 @@ function uploadTaskWithXhr(base, body, options = {}) {
       if (settled) return;
       cleanup();
       const status = Number(xhr.status || 0);
-      if (status === 401 && typeof document !== "undefined") {
-        document.dispatchEvent(new CustomEvent("subtrans:api-auth-required"));
-      }
       const rawText = typeof xhr.responseText === "string"
         ? xhr.responseText
         : (typeof xhr.response === "string" ? xhr.response : "");

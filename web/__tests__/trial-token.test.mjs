@@ -92,8 +92,8 @@ test("trial boot pins the captured API origin and authenticates its first initia
         bootCalls.push("consumeTrialTokenFragment");
         assert.equal(consumeTrialTokenFragment(base), true);
       },
-      initApiConnection() {
-        bootCalls.push("initApiConnection");
+      initI18n() {
+        bootCalls.push("initI18n");
         assert.equal(getApiToken(Api.base), token);
         pending.push(Api.listPluginInstances());
       },
@@ -101,11 +101,11 @@ test("trial boot pins the captured API origin and authenticates its first initia
     runInNewContext(mainSource.replace(/import \{[^}]+\} from [^;]+;/g, ""), context);
     await Promise.all(pending);
 
-    assert.deepEqual(bootCalls.slice(0, 2), ["consumeTrialTokenFragment", "initApiConnection"]);
+    assert.deepEqual(bootCalls.slice(0, 2), ["consumeTrialTokenFragment", "initI18n"]);
     assert.equal(requests.length, 1);
     assert.equal(new URL(requests[0].url).origin, window.location.origin);
     assert.equal(requests[0].options.headers.authorization, `Bearer ${token}`);
-    assert.equal(sessionValues.get(`subtrans:api-token:${Api.base}`), token);
+    assert.equal(sessionValues.get(`subtrans:trial-token:${Api.base}`), token);
     assert.equal(window.location.hash, "");
     assert.equal(window.location.pathname, "/settings");
     assert.equal(window.location.search, "?tab=plugins");

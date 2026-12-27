@@ -433,3 +433,12 @@ def test_download_resumes_part_file_and_clears_each_entry(tmp_path, monkeypatch)
     assert (task_path / "restored.srt").read_bytes() == b"hello"
     assert not (task_path / "restored.srt.part").exists()
     manager.executor.shutdown(wait=True)
+
+
+def test_drive_sidecar_does_not_forward_workbench_token(monkeypatch):
+    from types import SimpleNamespace
+    import src.service.drive_sync as drive_sync
+
+    monkeypatch.setattr(drive_sync, "settings", SimpleNamespace(api_token="obsolete-secret"))
+    with drive_sync.DriveSidecarClient(base_url="http://drive.test", timeout=10) as client:
+        assert client._headers() == {"Accept": "application/json"}

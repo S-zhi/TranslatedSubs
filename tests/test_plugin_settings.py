@@ -116,7 +116,8 @@ def test_every_write_requires_numeric_if_match(plugin_client, method, path, body
     assert provider.read() == before
 
 
-def test_all_routes_require_api_token(plugin_client):
+def test_all_routes_require_api_token(plugin_client, monkeypatch):
+    monkeypatch.setenv("SUBTRANS_TRIAL_AUTH", "1")
     client, provider, _ = plugin_client
     provider.mutate(lambda document: document["business"].update({"api_token": "unit-test-token"}))
     requests = (
@@ -233,7 +234,12 @@ def test_invalid_defaults_and_missing_instances(plugin_client):
     assert provider.read() == before
 
 
-def test_redis_unavailable_uses_existing_app_503_handler(plugin_client):
+@pytest.mark.parametrize("trial", [False, True])
+def test_redis_unavailable_uses_existing_app_503_handler(plugin_client, monkeypatch, trial):
+    if trial:
+        monkeypatch.setenv("SUBTRANS_TRIAL_AUTH", "1")
+    else:
+        monkeypatch.delenv("SUBTRANS_TRIAL_AUTH", raising=False)
     client, _, _ = plugin_client
     class DownProvider:
         def read(self):
@@ -241,8 +247,10 @@ def test_redis_unavailable_uses_existing_app_503_handler(plugin_client):
         def mutate(self, *_args, **_kwargs):
             raise ConfigUnavailable("do-not-leak")
     set_config_provider(DownProvider())
+    if not trial:
+        assert client.get(BASE + "/catalog").status_code == 200
     for method, path, body in (
-        ("GET", "/catalog", None), ("GET", "/instances", None),
+        ("GET", "/instances", None),
         ("POST", "/instances", _payload()), ("PUT", "/defaults", {"defaults": {}}),
     ):
         response = client.request(method, BASE + path, json=body, headers={"If-Match": "1"})

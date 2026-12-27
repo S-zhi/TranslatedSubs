@@ -2,8 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 const elements = new Map();
-const connection = { open: false };
-const tokenInput = { focused: false, focus() { this.focused = true; } };
 const list = { children: [], replaceChildren(...nodes) { this.children = nodes; } };
 
 globalThis.window = {
@@ -22,8 +20,6 @@ globalThis.document = {
   createDocumentFragment() { return { append() {} }; },
   querySelector(selector) {
     if (selector === "#taskList") return list;
-    if (selector === "#apiConnection") return connection;
-    if (selector === "#apiConnectionToken") return tokenInput;
     return elements.get(selector) || null;
   },
   dispatchEvent() {},
@@ -39,16 +35,13 @@ function queueError() {
   return list.children[0];
 }
 
-test("queue explains a 401 and opens API Token settings", async () => {
+test("queue explains restricted access on 401", async () => {
   globalThis.fetch = async () => ({ ok: false, status: 401, text: async () => JSON.stringify({ detail: "未提供有效的 API Token" }) });
   await loadTasks();
   assert.equal(state.loadErrorStatus, 401);
-  assert.match(queueError().innerHTML, /需要 API Token/);
-  assert.doesNotMatch(queueError().innerHTML, /无法连接后端/);
-  queueError().children[0].listeners.click();
-  assert.equal(state.view, "other-settings");
-  assert.equal(connection.open, true);
-  assert.equal(tokenInput.focused, true);
+  assert.match(queueError().innerHTML, /访问受限/);
+  assert.doesNotMatch(queueError().innerHTML, /无法连接后端|API Token|填写.*Token/);
+  assert.match(queueError().innerHTML, /请检查访问权限。云端试用请重新打开试用链接。/);
 });
 
 test("queue retains connection guidance for a network failure", async () => {

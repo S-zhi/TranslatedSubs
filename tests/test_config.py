@@ -322,3 +322,22 @@ def test_missing_explicit_source_aborts_before_redis_initialization(tmp_path):
     with pytest.raises(FileNotFoundError, match="legacy runtime file"):
         import_legacy_sources(runtime_file=tmp_path / "missing.json", provider=provider)
     assert provider.initialized is False
+
+
+@pytest.mark.parametrize("existing_token", [None, "existing-secret"])
+def test_legacy_workbench_token_is_not_imported(tmp_path, memory_config_provider, existing_token):
+    from src.config.migrate_legacy import import_legacy_sources
+
+    memory_config_provider.mutate(
+        lambda document: document["business"].update({"api_token": existing_token})
+    )
+    legacy = tmp_path / "legacy.env"
+    legacy.write_text("SUBTRANS_API_TOKEN=obsolete-secret\nSUBTRANS_WORKERS=6\n")
+    runtime = tmp_path / "runtime.json"
+    runtime.write_text(json.dumps({"business": {"api_token": "runtime-secret"}}))
+    import_legacy_sources(
+        env_file=legacy, runtime_file=runtime, provider=memory_config_provider, merge_defaults=True
+    )
+    business = memory_config_provider.read().values["business"]
+    assert business["api_token"] == existing_token
+    assert business["pipeline_workers"] == 6

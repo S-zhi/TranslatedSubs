@@ -11,7 +11,7 @@ cp config.example.json config.local.json
 uv run python -m src.cli
 ```
 
-`config.local.json` 的 `redis.url` 与 `redis.namespace` 标识配置 Redis；`mcp.baseUrl` 和 `mcp.timeout` 用于 MCP 连接业务 API，`mcp.transport`、`host`、`port`、`path` 控制 MCP 监听。业务 API Token、模型密钥和其他业务设置通过 Web 工作台设置页面或配置 API 保存到 Redis；修改后即时用于新请求，无需重启。
+`config.local.json` 的 `redis.url` 与 `redis.namespace` 标识配置 Redis；`mcp.baseUrl` 和 `mcp.timeout` 用于 MCP 连接业务 API，`mcp.transport`、`host`、`port`、`path` 控制 MCP 监听。MCP 直接请求工作台，不再转发 Redis 中的旧令牌。模型密钥和其他业务设置通过 Web 工作台设置页面或配置 API 保存到 Redis；修改后即时用于新请求，无需重启。
 
 桌面 MCP Host 通常使用 stdio：
 

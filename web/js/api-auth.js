@@ -1,9 +1,9 @@
-/* Backend credentials stay in this tab's session and are scoped to its API base. */
+/* Trial credentials stay in this tab's session and are scoped to its API base. */
 
 const tokens = new Map();
 
 function storageKey(base) {
-  return `subtrans:api-token:${String(base).replace(/\/+$/, "")}`;
+  return `subtrans:trial-token:${String(base).replace(/\/+$/, "")}`;
 }
 
 export function getApiToken(base) {

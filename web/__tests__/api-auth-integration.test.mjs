@@ -71,22 +71,12 @@ test("SSE reconnect reads the current credential and disposal cancels further at
   }
 });
 
-test("401 notifies connection UI and retains the backend status and detail", async () => {
-  const events = [];
-  globalThis.document = { dispatchEvent: (event) => events.push(event.type) };
-  const savedEvent = globalThis.CustomEvent;
-  globalThis.CustomEvent = class { constructor(type) { this.type = type; } };
-  globalThis.fetch = async () => ({ ok: false, status: 401, text: async () => JSON.stringify({ detail: "未提供有效的 API Token" }) });
-  try {
-    await assert.rejects(Api.listPluginInstances(), (error) => error.status === 401 && /API Token/.test(error.message));
-    assert.deepEqual(events, ["subtrans:api-auth-required"]);
-  } finally {
-    delete globalThis.document;
-    globalThis.CustomEvent = savedEvent;
-  }
+test("401 retains the backend status and detail", async () => {
+  globalThis.fetch = async () => ({ ok: false, status: 401, text: async () => JSON.stringify({ detail: "访问受限" }) });
+  await assert.rejects(Api.listPluginInstances(), (error) => error.status === 401 && /访问受限/.test(error.message));
 });
 
-test("XHR upload keeps bearer auth without forcing Content-Type, emits 401 event and retains structured errors", async () => {
+test("XHR upload keeps bearer auth without forcing Content-Type and retains structured errors", async () => {
   const events = [];
   globalThis.document = { dispatchEvent: (event) => events.push(event.type) };
   const savedEvent = globalThis.CustomEvent;
@@ -119,7 +109,7 @@ test("XHR upload keeps bearer auth without forcing Content-Type, emits 401 event
     );
     assert.equal(sentHeaders[0].authorization, "Bearer xhr-token");
     assert.equal(sentHeaders[0]["content-type"], undefined);
-    assert.deepEqual(events, ["subtrans:api-auth-required"]);
+    assert.deepEqual(events, []);
 
     nextResponse = { status: 422, body: JSON.stringify({ detail: { code: "INVALID_FILE", message: "格式不支持" } }) };
     await assert.rejects(
@@ -136,111 +126,27 @@ test("XHR upload keeps bearer auth without forcing Content-Type, emits 401 event
   }
 });
 
-test("console settings/srt GET reads carry token and trigger token prompt recovery on 401", async () => {
-  const savedDocument = globalThis.document;
-  const savedEvent = globalThis.CustomEvent;
+test("console settings reads retain authorization and surface 401 without prompting", async () => {
   const savedFetch = globalThis.fetch;
-  const savedLocalStorage = globalThis.window.localStorage;
-  const storage = new Map();
-  globalThis.window.localStorage = {
-    getItem: (k) => (storage.has(k) ? storage.get(k) : null),
-    setItem: (k, v) => storage.set(k, String(v)),
-    removeItem: (k) => storage.delete(k),
-  };
-
-  const listeners = new Map();
-  const dispatched = [];
-  const doc = {
-    addEventListener(type, fn) {
-      if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
-    },
-    dispatchEvent(event) {
-      dispatched.push(event.type);
-      for (const fn of listeners.get(event.type) || []) fn(event);
-    },
-    querySelector() { return null; },
-  };
-  globalThis.document = doc;
-  globalThis.CustomEvent = class { constructor(type) { this.type = type; } };
-
-  const formListeners = new Map();
-  const clearListeners = new Map();
-  const tokenInput = { value: "", focused: false, focus() { this.focused = true; } };
-  const feedback = { textContent: "" };
-  const baseLabel = { textContent: "" };
-  const connectionRoot = {
-    open: false,
-    querySelector(sel) {
-      if (sel === "form") return { addEventListener: (t, fn) => formListeners.set(t, fn) };
-      if (sel === "#apiConnectionToken") return tokenInput;
-      if (sel === "#apiConnectionFeedback") return feedback;
-      if (sel === "#apiConnectionBase") return baseLabel;
-      if (sel === "#apiConnectionClear") return { addEventListener: (t, fn) => clearListeners.set(t, fn) };
-      return null;
-    },
-  };
-
-  let viewShown = null;
-  let reloaded = 0;
-  const { getApiToken } = await import("../js/api-auth.js");
-  const { initApiConnection } = await import("../js/ui-api-connection.js");
-
+  const calls = [];
   try {
-    setApiToken(Api.base, "");
-    initApiConnection({
-      root: connectionRoot,
-      base: Api.base,
-      reload: () => { reloaded += 1; },
-      showSettings: () => { viewShown = "other-settings"; },
-    });
-
-    const unauthCalls = [];
+    setApiToken(Api.base, "trial-token");
     globalThis.fetch = async (url, options) => {
-      unauthCalls.push({ url, options });
-      return { ok: false, status: 401, text: async () => JSON.stringify({ detail: "未提供有效的 API Token" }) };
+      calls.push({ url, options });
+      return { ok: false, status: 401, text: async () => JSON.stringify({ detail: "访问受限" }) };
     };
-
-    const consoleGetters = [
-      () => Api.listVideoLanguages(),
-      () => Api.listTargetLanguages(),
-      () => Api.listLocalModels(),
-      () => Api.listModelWeights(),
-      () => Api.getModelSettings(),
-      () => Api.listTranslationEngines(),
+    for (const call of [
+      () => Api.listVideoLanguages(), () => Api.listTargetLanguages(),
+      () => Api.listLocalModels(), () => Api.listModelWeights(),
+      () => Api.getModelSettings(), () => Api.listTranslationEngines(),
       () => Api.getAudioSettings(),
-    ];
-    for (const call of consoleGetters) {
-      await assert.rejects(call, (err) => err instanceof Error);
+    ]) {
+      await assert.rejects(call, (error) => error.status === 401 || /401/.test(error.message));
     }
-
-    assert.equal(unauthCalls.length, consoleGetters.length);
-    assert.equal(dispatched.filter((t) => t === "subtrans:api-auth-required").length, consoleGetters.length);
-    assert.equal(viewShown, "other-settings");
-    assert.equal(connectionRoot.open, true);
-    assert.equal(tokenInput.focused, true);
-    assert.match(feedback.textContent, /API Token/);
-
-    tokenInput.value = "recovered-token";
-    formListeners.get("submit")({ preventDefault() {} });
-    assert.equal(getApiToken(Api.base), "recovered-token");
-    assert.equal(reloaded, 1);
-
-    const authCalls = [];
-    globalThis.fetch = async (url, options) => {
-      authCalls.push({ url, options });
-      return { ok: true, json: async () => ({}) };
-    };
-    for (const call of consoleGetters) {
-      await call();
-    }
-    assert.equal(authCalls.length, consoleGetters.length);
-    assert.equal(authCalls.every(({ options }) => options.headers.authorization === "Bearer recovered-token"), true);
+    assert.equal(calls.length, 7);
+    assert.equal(calls.every(({ options }) => options.headers.authorization === "Bearer trial-token"), true);
   } finally {
     setApiToken(Api.base, "");
-    globalThis.window.localStorage = savedLocalStorage;
-    globalThis.document = savedDocument;
-    globalThis.CustomEvent = savedEvent;
     globalThis.fetch = savedFetch;
   }
 });

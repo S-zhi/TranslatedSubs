@@ -73,7 +73,8 @@ test("queue and storage status, diagnostic hints, and templates localize in ever
     "示例模式：配音视频下载占位",
     "请在本地模型设置中下载并检查 Whisper 模型",
     "检查设置页中的模型密钥或已保存的翻译引擎配置",
-    "需要 API Token",
+    "访问受限",
+    "请检查访问权限。云端试用请重新打开试用链接。",
     "当前筛选条件下无匹配任务产物",
     "确定要清理所选任务吗？\n\n运行中任务会被自动跳过。\n该操作不可撤销。",
   ];

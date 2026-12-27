@@ -169,7 +169,7 @@ SQLite 先原子预留名额，再调用 InstaBox。创建请求、幂等键、�
 - 控制服务固定使用 `https://api.instabox.sh`，禁止跟随重定向。InstaBox Key 仅存在控制服务器的 HTTP 客户端中，不传入云机器。
 - 机器创建设置 `vault:false`、独立 metadata、`onTimeout:"kill"` 和短期超时。提供方超时删除是控制服务以外的兜底；本地期限从名额预留起算。
 - 私有脚本通过 exec stdin 上传，由远程文件锁串行启动；冷构建在后台运行，短请求轮询真实状态，不受单次 exec 600 秒上限影响。
-- 脚本固定 checkout 完整 SHA；先启动 Redis、显式初始化配置、写独立实例令牌，再启动应用。
+- 脚本固定 checkout 完整 SHA；先启动 Redis、显式初始化配置、写独立实例令牌，再启动应用。试用专用 Compose 在应用容器中设置 `SUBTRANS_TRIAL_AUTH=1`。即使 Redis 中的实例令牌缺失，受保护的接口也会拒绝请求。升级试用环境时请一起更新启动脚本和应用版本。
 - 脚本和控制服务都检查健康 HTTP 200、无令牌受保护接口 HTTP 401、正确令牌 HTTP 200。随后由控制服务发布 8000，校验返回的机器 ID、端口和 InstaBox HTTPS 主机。
 - 当前会话获得 `https://<专用主机>/#trial_token=<实例令牌>`。工作台在首次业务请求前把令牌保存在当前 tab 的 sessionStorage（受限时保留内存副本），清除 fragment，并将 API 地址锁定到该机器 origin；不会把它带到旧的外部后端设置。
 - 这个 fragment 包含本次试用权限。不要分享链接。它不包含维护方的 InstaBox Key。现有 SSE/媒体请求仍会使用本实例 token query；试用应用保留访问日志，并在格式化前遮蔽这些敏感参数。

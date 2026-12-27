@@ -221,7 +221,9 @@ Open <http://localhost:8000/>. Run `curl http://127.0.0.1:8000/api/health` to ch
 
 ## REST API
 
-The same process that serves the workbench exposes the business API. FastAPI's interactive docs are at <http://127.0.0.1:8000/docs>. When Redis business settings include `api_token`, send `Authorization: Bearer <token>` or `X-API-Token: <token>`. Media and SSE URLs can also pass `token` or `api_token` as a query parameter. `/api/health` and `/api/health/ready` stay unauthenticated.
+The workbench and its API share a process. Open the [interactive API docs](http://127.0.0.1:8000/docs) to try a request without credentials.
+
+**Before upgrading a shared installation**, restrict access to port 8000. The workbench ignores any existing Redis `api_token`. Anyone who can reach it can read media, change settings and delete tasks. Compose and the Linux installer now bind to `127.0.0.1` by default. For remote access, use an authenticated reverse proxy or a private network. Cloud trials and the desktop app still require session credentials.
 
 | Method and path | Purpose |
 | --- | --- |
@@ -307,7 +309,7 @@ Keep the configured data and Redis volumes when upgrading. Do not commit `config
 - The API responds, but jobs cannot start: inspect `checks` and `capabilities` from `/api/health/ready` for the key, FFmpeg/FFprobe, yt-dlp, and storage status.
 - `MODEL_NOT_READY`: download and verify the selected Whisper model in Local Models before creating a subtitle job.
 - Hard subtitles are unavailable: install FFmpeg with libass or choose soft subtitles. Check with `ffmpeg -hide_banner -filters | grep ' subtitles '`.
-- A URL fails to download, or YouTube returns HTTP 403: follow the [YouTube download checks](./docs/local-quick-start.md#youtube-下载检查) (Chinese) to verify yt-dlp, EJS, and the backend's JavaScript runtime, then inspect the service's yt-dlp warnings and proxy route. The download probe only checks whether yt-dlp can parse the page and list media formats; it does not request the media bytes, so a successful probe does not prove that the selected media stream can be downloaded. Configure a cookie file in Settings when the video requires login. For YouTube downloads that start but fail partway through, see the [yt-dlp PO Token guide](https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide) for GVS token requirements and supported provider plugins. The workbench's backend API Token only authenticates requests to this app; it cannot authorize YouTube media requests.
+- A URL fails to download, or YouTube returns HTTP 403: follow the [YouTube download checks](./docs/local-quick-start.md#youtube-下载检查) (Chinese) to verify yt-dlp, EJS, and the backend's JavaScript runtime, then inspect the service's yt-dlp warnings and proxy route. The download probe only checks whether yt-dlp can parse the page and list media formats; it does not request the media bytes, so a successful probe does not prove that the selected media stream can be downloaded. Configure a cookie file in Settings when the video requires login. For YouTube downloads that start but fail partway through, see the [yt-dlp PO Token guide](https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide) for GVS token requirements and supported provider plugins.
 - MCP tools return `BUSINESS_UNAVAILABLE`: start the business API with `uv run python -m src.cli` before launching the MCP server.
 
 ## Documentation

@@ -92,6 +92,8 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+    environment:
+      SUBTRANS_TRIAL_AUTH: "1"
     command: ["/opt/venv/bin/python", "/app/http-entrypoint.py"]
     ports:
       - "8000:8000"

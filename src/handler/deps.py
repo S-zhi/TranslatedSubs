@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Optional
+import os
 
-from fastapi import Depends, Header, HTTPException, Query
+from fastapi import HTTPException, Request
 
 from src.config import settings
 from src.config.redis_store import ConfigUnavailable
@@ -49,39 +49,28 @@ def reset_singletons() -> None:
     _translation_engine_store = None
 
 
-def require_api_token(
-    authorization: Optional[str] = Header(None),
-    x_api_token: Optional[str] = Header(None, alias="X-API-Token"),
-    token: Optional[str] = Query(None),
-    api_token: Optional[str] = Query(None, alias="api_token"),
-) -> None:
-    """校验 API Token（可选开启）。
-
-    在 Redis 业务配置设置 api_token 时生效；支持 Authorization: Bearer <token>
-    或 X-API-Token: <token> 头，以及 URL 查询参数 ?token=<token> 或 ?api_token=<token>。
-    如果 Redis 中未设置 api_token，则不作拦截。
-    """
+def require_api_token(request: Request) -> None:
+    """仅云端试用启用 Token 校验；桌面端可覆盖此依赖。"""
+    if os.environ.get("SUBTRANS_TRIAL_AUTH") != "1":
+        return
     try:
         expected = settings.api_token
     except ConfigUnavailable as exc:
         raise HTTPException(status_code=503, detail="Redis 配置存储不可用") from exc
-    if not expected:
-        return
 
-    provided: Optional[str] = None
+    authorization = request.headers.get("authorization")
+    provided = None
     if authorization:
-        if authorization.startswith("Bearer "):
-            provided = authorization[7:].strip()
-        else:
-            provided = authorization.strip()
-    elif x_api_token:
-        provided = x_api_token.strip()
-    elif token:
-        provided = token.strip()
-    elif api_token:
-        provided = api_token.strip()
-
-    if not provided or provided != expected:
+        provided = authorization.removeprefix("Bearer ").strip()
+    else:
+        provided = (
+            request.headers.get("X-API-Token")
+            or request.query_params.get("token")
+            or request.query_params.get("api_token")
+        )
+        if provided:
+            provided = provided.strip()
+    if not expected or not provided or provided != expected:
         raise HTTPException(
             status_code=401,
             detail="未提供有效的 API Token",

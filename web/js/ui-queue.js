@@ -470,17 +470,8 @@ function loadErrorState() {
   if (state.loadErrorStatus === 401) {
     e.innerHTML = `
       <div class="state__icon"><i class="ph ph-lock" aria-hidden="true"></i></div>
-      <div class="state__title">${escapeHtml(translate("需要 API Token"))}</div>
-      <div class="state__desc">${escapeHtml(translate("后端已运行，请在「其他设置 → 后端连接 · API Token」填写后保存。"))}</div>`;
-    const btn = el("button", "btn btn--ghost btn--sm state__action");
-    btn.textContent = translate("前往设置");
-    btn.addEventListener("click", () => {
-      setView("other-settings");
-      const connection = document.querySelector("#apiConnection");
-      if (connection) connection.open = true;
-      document.querySelector("#apiConnectionToken")?.focus();
-    });
-    e.append(btn);
+      <div class="state__title">${escapeHtml(translate("访问受限"))}</div>
+      <div class="state__desc">${escapeHtml(translate("请检查访问权限。云端试用请重新打开试用链接。"))}</div>`;
     return e;
   }
   const base = window.APP_CONFIG.API_BASE_URL;

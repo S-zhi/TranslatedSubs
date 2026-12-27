@@ -162,3 +162,23 @@ def test_business_client_cancel_task_and_structured_422_error():
     err_422 = _run(call_422())
     assert err_422.code == "UNSUPPORTED_TRANSLATION_LANGUAGE"
     assert err_422.message == "当前本地引擎仅支持英译中"
+
+
+def test_business_client_does_not_forward_workbench_credentials(monkeypatch, memory_config_provider):
+    import src.mcp_server.business_client as business_client
+
+    memory_config_provider.mutate(
+        lambda document: document["business"].update({"api_token": "obsolete-secret"})
+    )
+    monkeypatch.setattr(
+        business_client, "load_bootstrap",
+        lambda: {"mcp": {"baseUrl": "http://business.test", "timeout": 15}},
+    )
+    async def handler(request: httpx.Request) -> httpx.Response:
+        assert "authorization" not in request.headers
+        assert "x-api-token" not in request.headers
+        assert request.headers["x-task-origin"] == "mcp"
+        return httpx.Response(201, json={"id": "task_1"})
+
+    client = BusinessApiClient(transport=httpx.MockTransport(handler))
+    assert _run(client.create_task({"url": "https://example.test/video"})) == {"id": "task_1"}
