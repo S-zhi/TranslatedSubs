@@ -220,6 +220,35 @@ def test_api_token_auth_when_token_configured(client, monkeypatch):
     assert r_header.status_code == 201
 
 
+@pytest.mark.parametrize(
+    ("expected", "provided", "status"),
+    [
+        ("secret", "secret", 200),
+        ("secret", "wrong", 401),
+        ("secret", "", 401),
+        ("secret", "   ", 401),
+        ("试用🔑", "试用🔑", 200),
+        ("试用🔑", "试用🔒", 401),
+    ],
+)
+def test_api_token_compare_digest(client, monkeypatch, expected, provided, status):
+    import hmac
+    from unittest.mock import patch
+
+    monkeypatch.setenv("SUBTRANS_TRIAL_AUTH", "1")
+    get_config_provider().mutate(
+        lambda document: document["business"].update({"api_token": expected})
+    )
+    with patch("src.handler.deps.hmac.compare_digest", wraps=hmac.compare_digest) as compare:
+        response = client.get("/api/tasks", params={"token": provided})
+
+    assert response.status_code == status
+    if provided.strip():
+        compare.assert_called_once_with(provided.encode("utf-8"), expected.encode("utf-8"))
+    else:
+        compare.assert_not_called()
+
+
 def test_api_token_auth_read_and_download_endpoints(client, monkeypatch):
     """云端试用的数据读取和删除接口需要有效 Token。"""
     cid = client.post("/api/tasks", json=_payload()).json()["id"]

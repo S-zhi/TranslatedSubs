@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import os
 
 from fastapi import HTTPException, Request
@@ -70,7 +71,11 @@ def require_api_token(request: Request) -> None:
         )
         if provided:
             provided = provided.strip()
-    if not expected or not provided or provided != expected:
+    if (
+        not expected
+        or not provided
+        or not hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
+    ):
         raise HTTPException(
             status_code=401,
             detail="未提供有效的 API Token",
