@@ -5,7 +5,7 @@ import Foundation
 import UniformTypeIdentifiers
 
 enum StudioSection: Hashable {
-    case create, all, active, completed, failed, models, detail(String)
+    case create, all, active, completed, failed, models, download, detail(String)
 }
 
 @MainActor
@@ -229,8 +229,8 @@ final class StudioStore: ObservableObject {
         perform(key: task.id) { try await $0.cancelTask(task.id) }
     }
 
-    func retry(_ task: StudioTask) {
-        perform(key: task.id) { try await $0.retryTask(task.id) }
+    func retry(_ task: StudioTask, settings: DownloadRetry? = nil) {
+        perform(key: task.id) { try await $0.retryTask(task.id, settings: settings) }
     }
 
     func retryModels() {

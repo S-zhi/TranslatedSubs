@@ -99,10 +99,12 @@ services:
       - "8000:8000"
     volumes:
       - translatedsubs-data:/data
+      - translatedsubs-config:/config
       - ./repo/config.local.json:/app/config.local.json:ro
       - ./http-entrypoint.py:/app/http-entrypoint.py:ro
 volumes:
   translatedsubs-data:
+  translatedsubs-config:
   translatedsubs-redis:
 COMPOSE
 chmod 600 "$compose_file"

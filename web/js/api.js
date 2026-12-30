@@ -750,8 +750,25 @@ const RealApi = {
     return res.json();
   },
 
-  async retryTask(id) {
-    const res = await request(this.base, `/api/tasks/${id}/retry`, { method: "POST" });
+  async downloadSettings(path = "", method = "GET", data) {
+    const options = { method };
+    if (data instanceof FormData) options.body = data;
+    else if (data) {
+      options.headers = { "Content-Type": "application/json" };
+      options.body = JSON.stringify(data);
+    }
+    const res = await request(this.base, "/api/settings/download" + path, options);
+    if (!res.ok) throw await readError(res, "下载设置操作失败");
+    return res.json();
+  },
+
+  async retryTask(id, downloadSettings) {
+    const options = { method: "POST" };
+    if (downloadSettings) {
+      options.headers = { "Content-Type": "application/json" };
+      options.body = JSON.stringify({ downloadSettings });
+    }
+    const res = await request(this.base, `/api/tasks/${id}/retry`, options);
     if (!res.ok) throw await readError(res, "重试失败");
     return res.json();
   },

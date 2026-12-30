@@ -29,7 +29,7 @@ export function pathForView(view) {
   return path;
 }
 
-const SETTINGS_TABS = new Set(["engines", "audio", "probe", "drive", "plugins"]);
+const SETTINGS_TABS = new Set(["engines", "audio", "download", "probe", "drive", "plugins"]);
 
 const ROUTE_QUERY_PARAMS = Object.freeze({
   "other-settings": new Set(["tab"]),

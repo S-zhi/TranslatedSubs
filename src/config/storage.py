@@ -151,4 +151,4 @@ def artifacts_present(task_id: str, *, data_dir: Path, need_subtitle: bool) -> b
         return False
     if need_subtitle:
         return any((d / name).is_file() for name in OUTPUT_VIDEO_NAMES) and (d / TRANSLATED_SRT).is_file()
-    return any(d.glob(f"{SOURCE_VIDEO_STEM}.*"))
+    return any(p.suffix not in {".part", ".ytdl", ".tmp"} for p in d.glob(f"{SOURCE_VIDEO_STEM}.*"))

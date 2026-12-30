@@ -25,6 +25,7 @@ from urllib.parse import urlparse
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError as YtDlpDownloadError
 
+from src.core import download_policy as policy
 from src.config import settings, ensure_task_dir, SOURCE_VIDEO_STEM
 
 logger = logging.getLogger(__name__)
@@ -122,6 +123,7 @@ class ProbeResult:
     formats: list[dict] = field(default_factory=list)
     thumbnail: Optional[str] = None
     uploader: Optional[str] = None
+    error_code: Optional[str] = None
 
 _PROBE_CACHE_MAX_SIZE = 1000
 BROWSER_COOKIE_SOURCES = frozenset({
@@ -136,6 +138,13 @@ BROWSER_COOKIE_SOURCES = frozenset({
 })
 _probe_cache_lock = threading.Lock()
 _probe_cache: OrderedDict[tuple[str, str, str, str, str], tuple[float, ProbeResult]] = OrderedDict()
+
+
+def clear_probe_cache_for_url(url: str) -> None:
+    with _probe_cache_lock:
+        for key in list(_probe_cache):
+            if key[0] == url.strip():
+                del _probe_cache[key]
 
 
 def clear_probe_cache() -> None:
@@ -247,7 +256,7 @@ def _make_progress_adapter(
             # cancellation signal instead of swallowing it as a UI callback error.
             if cancel_check is not None:
                 cancel_check()
-            logger.exception("下载进度回调异常，已忽略")
+            logger.warning("下载进度回调异常，已忽略")
 
     return hook
 
@@ -258,6 +267,7 @@ def download_video(
     on_progress: Optional[ProgressHook] = None,
     *,
     cookies_file: Optional[Path] | object = _USE_SETTINGS,
+    cookies_mode: str | None = None,
     format_selector: Optional[str] = None,
     quality: Optional[str] = None,
     proxy: Optional[str] | object = _USE_SETTINGS,
@@ -325,11 +335,11 @@ def download_video(
         "concurrent_fragment_downloads": effective_concurrent_fragments,
         "quiet": True,
         "no_warnings": False,
-        "logger": logger,
+        "logger": policy.SafeLogger(task_id),
         # yt-dlp 默认只启用 Deno；同时允许使用已安装的 Node.js（>=22）。
         "js_runtimes": {"deno": {}, "node": {}},
         "noprogress": True,          # 关闭 yt-dlp 自带进度条，进度走我们的 hook
-        "overwrites": True,          # 重跑时覆盖旧文件
+        "continuedl": True,
     }
 
     if effective_proxy:
@@ -338,20 +348,19 @@ def download_video(
     cookies = (
         settings.cookies_file if cookies_file is _USE_SETTINGS else cookies_file
     )
-    if cookies:
-        ydl_opts["cookiefile"] = str(cookies)
+    mode = cookies_mode or getattr(settings, "cookies_mode", "when_needed")
 
     if on_progress is not None:
         ydl_opts["progress_hooks"] = [
             _make_progress_adapter(on_progress, cancel_check)
         ]
 
-    logger.info("开始下载: task=%s url=%s format=%s", task_id, url, effective_format)
+    logger.info("开始下载: task=%s", task_id)
 
     try:
         if cancel_check is not None:
             cancel_check()
-        with _download_limiter.slot() as wait_seconds:
+        with policy.pin_cookie(cookies, mode) as source, _download_limiter.slot() as wait_seconds:
             started = time.monotonic()
             logger.info(
                 "获得下载槽位: task=%s wait=%.2fs active=%d limit=%d",
@@ -361,8 +370,11 @@ def download_video(
                 _configured_download_workers(),
             )
             try:
-                with YoutubeDL(ydl_opts) as ydl:
-                    info = ydl.extract_info(url, download=True)
+                resume = policy.prepare_resume(out_dir, url, effective_format, quality)
+                info = policy.extract(
+                    YoutubeDL, ydl_opts, url, download=True, source=source, mode=mode,
+                    cancel=cancel_check, task_id=task_id, resume_dir=out_dir if resume else None,
+                )
             finally:
                 logger.info(
                     "释放下载槽位: task=%s elapsed=%.2fs",
@@ -371,19 +383,23 @@ def download_video(
                 )
         if cancel_check is not None:
             cancel_check()
-    except YtDlpDownloadError as e:
+    except Exception as exc:
         if cancel_check is not None:
             cancel_check()
-        raise DownloadError(f"视频下载失败: {e}") from e
-    except Exception as e:  # 解析 / 网络等其它错误
-        if cancel_check is not None:
-            cancel_check()
-        raise DownloadError(f"下载过程中出错: {e}") from e
+        code = policy.failure_code(exc)
+        message = "视频下载失败" if isinstance(exc, YtDlpDownloadError) else "下载过程中出错"
+        if isinstance(exc, policy.CookieFileError):
+            code, message = exc.code, str(exc)
+        error = DownloadError(message)
+        if code:
+            error.code = code
+        raise error from None
 
     video_path = _resolve_output_path(info, out_dir)
     if video_path is None or not video_path.exists():
         raise DownloadError("下载完成但未找到产物文件")
 
+    (out_dir / "download-partial.json").unlink(missing_ok=True)
     result = DownloadResult(
         video_path=video_path,
         title=info.get("title") or video_path.stem,
@@ -543,6 +559,7 @@ def probe_video(
     url: str,
     *,
     cookies_file: Optional[Path] | object = _USE_SETTINGS,
+    cookies_mode: str | None = None,
     cookies_from_browser: Optional[str] = None,
     format_selector: Optional[str] | object = _USE_SETTINGS,
     ttl_sec: Optional[float] = None,
@@ -559,8 +576,9 @@ def probe_video(
     if not _is_probe_url(clean_url):
         return ProbeResult(ok=False, reason="请输入有效的视频链接", cached=False)
 
+    mode = cookies_mode or getattr(settings, "cookies_mode", "when_needed")
     browser = None
-    if cookies_from_browser is not None:
+    if cookies_from_browser is not None and mode != "off":
         browser = str(cookies_from_browser).strip().lower()
         if browser not in BROWSER_COOKIE_SOURCES:
             return ProbeResult(ok=False, reason="不支持的浏览器 Cookie 来源", cached=False)
@@ -583,7 +601,7 @@ def probe_video(
         getattr(settings, "download_proxy", None)
         if proxy is _USE_SETTINGS else proxy
     )
-    use_cache = browser is None
+    use_cache = browser is None and not effective_cookies
 
     cache_key = (
         clean_url,
@@ -610,7 +628,7 @@ def probe_video(
         "noplaylist": True,
         "quiet": True,
         "no_warnings": False,
-        "logger": logger,
+        "logger": policy.SafeLogger(),
         "js_runtimes": {"deno": {}, "node": {}},
         "skip_download": True,
         "simulate": True,
@@ -622,28 +640,21 @@ def probe_video(
 
     if browser:
         ydl_opts["cookiesfrombrowser"] = (browser,)
-    elif effective_cookies:
-        ydl_opts["cookiefile"] = str(effective_cookies)
 
     try:
-        with YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(clean_url, download=False)
-    except YtDlpDownloadError as e:
-        message = str(e)
-        res = ProbeResult(
-            ok=False,
-            reason=_probe_failure_reason(message),
-            detail=_probe_error_detail(message, browser=browser is not None),
-            cached=False,
-        )
-    except Exception as e:
-        message = str(e)
-        res = ProbeResult(
-            ok=False,
-            reason="链接探测失败",
-            detail=_probe_error_detail(message, browser=browser is not None),
-            cached=False,
-        )
+        with policy.pin_cookie(effective_cookies, mode) as source:
+            info = policy.extract(YoutubeDL, ydl_opts, clean_url, download=False,
+                                  source=source, mode=mode)
+    except Exception as exc:
+        message = str(exc)
+        code = policy.failure_code(message)
+        reason = _probe_failure_reason(message) if isinstance(exc, YtDlpDownloadError) else "链接探测失败"
+        detail = _probe_error_detail(message, browser=browser is not None)
+        if effective_cookies:
+            detail = policy.MESSAGES.get(code, "探测失败，请检查网络与 Cookie 设置")
+        if isinstance(exc, policy.CookieFileError):
+            code, detail = exc.code, str(exc)
+        res = ProbeResult(ok=False, reason=reason, error_code=code, detail=detail)
     else:
         language = _sniff_language(info)
         formats_count = _count_formats(info)
@@ -737,7 +748,8 @@ def _resolve_output_path(info: dict, out_dir: Path) -> Optional[Path]:
         return Path(fp)
 
     # 3) 兜底：按固定基名在目录里找
-    candidates = sorted(out_dir.glob(f"{SOURCE_VIDEO_STEM}.*"))
+    candidates = sorted(p for p in out_dir.glob(f"{SOURCE_VIDEO_STEM}.*")
+                        if p.suffix not in {".part", ".ytdl", ".tmp"})
     # 优先合并目标容器
     target = out_dir / f"{SOURCE_VIDEO_STEM}.{settings.merge_output_format}"
     if target.exists():
@@ -788,6 +800,8 @@ def _probe_error_detail(message: str, *, browser: bool = False) -> str:
     """返回探测错误摘要；浏览器登录态错误不暴露本地 profile 信息。"""
     if browser:
         return "无法读取所选浏览器登录态，请确认后端与浏览器在同一台可信机器且浏览器配置可访问"
+    if any(token in message.lower() for token in ("cookie", "authorization", "password", "proxy", "@")):
+        return "探测失败，请检查下载与网络设置"
     return _clip_error(message)
 
 

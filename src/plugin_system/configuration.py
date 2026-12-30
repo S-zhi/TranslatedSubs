@@ -49,6 +49,9 @@ def validate_fields(
                     key.lower() in secret_keys for key, _ in parse_qsl(parsed.query)
                 ):
                     raise ValueError(f"插件配置 URL 不得包含凭据: {key}")
-                if parsed.scheme not in {"http", "https", "socks5", "socks5h"} or not parsed.hostname:
+                schemes = {"http", "https", "socks5", "socks5h"}
+                if key == "proxy":
+                    schemes.update({"socks4", "socks4a"})
+                if parsed.scheme not in schemes or not parsed.hostname:
                     raise ValueError(f"插件配置 URL 无效: {key}")
     return result

@@ -43,6 +43,7 @@ from src.store.plugin_instance_store import PluginInstanceConflict
 from src.handler import (
     audio_settings,
     business_settings,
+    download_settings,
     health,
     model_settings,
     plugin_settings,
@@ -178,6 +179,7 @@ def create_app(debug: bool | None = None) -> FastAPI:
     app.include_router(plugin_settings.router)
     app.include_router(audio_settings.router)
     app.include_router(business_settings.router)
+    app.include_router(download_settings.router)
 
     # SPA 路由需要在静态目录挂载前显式回退到 index.html，否则直接打开
     # /tasks、/preview 等深链接时 StaticFiles 会按目录查找并返回 404。

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from typing import Sequence
 
 import uvicorn
@@ -51,6 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
+    os.environ["SUBTRANS_HTTP_HOST"] = args.host
     target = "src.handler.app:create_debug_app" if args.debug else "src.handler.app:app"
     uvicorn.run(
         target,

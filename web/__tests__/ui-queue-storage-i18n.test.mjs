@@ -189,6 +189,9 @@ test("ui-queue 与 ui-storage 在切换为英文及切回中文时动态重绘�
       resourceStatus: "MISSING",
       downgradeReason: "DISK_FAILURE",
       downgradeErrno: 5,
+      canResumeDownload: true,
+      downloadSettings: "latest",
+      proxyFromInstance: true,
       error: "boom",
       errorCode: "rate_limited",
       origin: "web",
@@ -260,7 +263,8 @@ test("ui-queue 与 ui-storage 在切换为英文及切回中文时动态重绘�
     assert.match(failedRow.querySelector(".qrow__dyn").querySelector(".qrow__error").innerHTML, /call frequency limit/i);
     assert.deepEqual(
       failedRow.querySelector(".qrow__meta").children.map((c) => c.textContent),
-      ["English → Chinese (China)", "bilingual comparison", "Burned-in subtitles", "Dubbing failed", "whisper small"],
+      ["English → Chinese (China)", "bilingual comparison", "Burned-in subtitles", "Dubbing failed", "whisper small",
+        "Resumable download", "Use latest download settings", "Proxy set by the plugin instance"],
     );
     assert.equal(failedRow.querySelector(".qrow__actions").children[1].title, "Try again");
 
@@ -278,6 +282,8 @@ test("ui-queue 与 ui-storage 在切换为英文及切回中文时动态重绘�
 
     // Switch back to zh-CN -> re-renders original Chinese text cleanly
     setLocale("zh-CN", { persist: false });
+    assert.deepEqual(failedRow.querySelector(".qrow__meta").children.slice(-3).map(c => c.textContent),
+      ["可继续下载", "使用最新下载设置", "代理来自插件实例配置"]);
     assert.match(failedRow.querySelector(".qrow__badge").innerHTML, /失败/);
     assert.equal(activeRow.querySelector(".progress-line__step").textContent, "生成配音 (进度流已超时)");
     assert.equal(domBySelector.get("#statTotalSub").textContent, "源视频 1.0 KB · 共 1 个已完成任务");

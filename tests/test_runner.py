@@ -711,6 +711,30 @@ def test_import_runner_has_no_db_side_effects_until_get_store(tmp_path):
     assert db_path.is_file()
 
 
+def test_cancel_download_removes_fragments(store, tmp_path, monkeypatch):
+    tid = _make_task(store)
+    store.update(tid, status="DOWNLOADING", current_step="DOWNLOADING")
+    monkeypatch.setattr(runner, "task_dir", lambda _: tmp_path)
+    paths = [tmp_path / ("source.mp4." + suffix) for suffix in ("part", "ytdl")]
+    for path in paths:
+        path.write_bytes(b"partial")
+    assert runner.cancel_pipeline(tid)
+    assert not any(path.exists() for path in paths)
+
+
+def test_transcription_failure_does_not_get_download_code(store, monkeypatch):
+    from src.plugin_system import PluginError
+    tid = _make_task(store)
+
+    def transcribe(params, on_event, **kwargs):
+        on_event(PipelineEvent("TRANSCRIBING", 50, "TRANSCRIBING"))
+        raise PluginError("execution_error", "transcribe", "builtin.whisper", "403 login network")
+
+    monkeypatch.setattr(runner, "run_pipeline", transcribe)
+    runner._run(tid)
+    assert store.get(tid).error_code == "execution_error"
+
+
 @pytest.mark.parametrize("claimed", [True, False])
 def test_restart_reconciles_running_reburn_without_journal(store, monkeypatch, tmp_path, claimed):
     from src.service import subtitle_reburn

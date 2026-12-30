@@ -188,6 +188,12 @@ class AssetResolver:
             actual = None
         if actual == expected:
             return True
+        if actual and purpose == "download" and plugin_id in {"builtin.ytdlp", "builtin.cobalt"}:
+            # Pre-upgrade metadata included transport settings in the digest.
+            legacy_json = json.dumps(dict(config), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            if actual == dict(expected, config_sha256=hashlib.sha256(legacy_json.encode()).hexdigest()):
+                cls.write_plugin_cache_metadata(task_id, expected)
+                return True
         if actual is None and legacy_cache and legacy_compatible:
             cls.write_plugin_cache_metadata(task_id, expected)
             return True
@@ -209,6 +215,10 @@ class AssetResolver:
         output_names: tuple[str, ...],
         upstream_purposes: Optional[dict[str, str]] = None,
     ) -> dict:
+        # Changing transport or authentication cannot invalidate published media.
+        if purpose == "download" and plugin_id in {"builtin.ytdlp", "builtin.cobalt"}:
+            config = {k: v for k, v in config.items()
+                      if k not in {"proxy", "cookies_mode", "cookies_ref", "proxy_from_instance"}}
         config_json = json.dumps(dict(config), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         return {
             "schema_version": cls._PLUGIN_META_SCHEMA,
@@ -300,7 +310,7 @@ class AssetResolver:
         if not directory.is_dir():
             return ArtifactStatus(ResourceState.DELETED, None, "源视频文件缺失，资源已删除")
         candidates = sorted(
-            p for p in directory.glob(f"{SOURCE_VIDEO_STEM}.*") if not p.name.endswith(".part")
+            p for p in directory.glob(f"{SOURCE_VIDEO_STEM}.*") if p.suffix not in {".part", ".ytdl", ".tmp"}
         )
         if not candidates:
             return ArtifactStatus(ResourceState.DELETED, None, "源视频文件缺失，资源已删除")
@@ -334,7 +344,7 @@ class AssetResolver:
 
         # yt-dlp 下载中会留下 source.<ext>.part；它不是可恢复流水线的完整源视频。
         source_paths = sorted(
-            p for p in d.glob(f"{SOURCE_VIDEO_STEM}.*") if not p.name.endswith(".part")
+            p for p in d.glob(f"{SOURCE_VIDEO_STEM}.*") if p.suffix not in {".part", ".ytdl", ".tmp"}
         )
         if not source_paths:
             return ResourceState.DELETED, None, "源视频文件缺失，资源已删除"

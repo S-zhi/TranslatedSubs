@@ -15,6 +15,7 @@ import { initProbe } from "./ui-probe.js";
 import { initStorage } from "./ui-storage.js";
 import { initDrive } from "./ui-drive.js";
 import { initTranslationSettings } from "./ui-translation-settings.js";
+import { initDownloadSettings } from "./ui-download-settings.js";
 import { initAudioSettings } from "./ui-audio-settings.js";
 import { initLocalModels } from "./ui-local-models.js";
 import { initAdvancedSettings } from "./ui-advanced-settings.js";
@@ -64,6 +65,7 @@ if (!desktopMode) {
   initDrive();
   initTranslationSettings();
   initAudioSettings();
+  initDownloadSettings();
   initLocalModels();
   initSupportedSitesView();
   initWorkbench();

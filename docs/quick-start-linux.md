@@ -256,7 +256,7 @@ sudo systemctl start subtitles-ai
 | readiness 提示缺密钥 | 在 Web 工作台设置页或配置 API 检查对应模型/业务设置；保存后无需重启 |
 | `data_directory`/`database_directory` 不可写 | 检查 `/var/lib/subtitles-ai` 的属主和权限 |
 | 硬字幕不可用 | 运行 `ffmpeg -hide_banner -filters \| grep ' subtitles '`，或任务改选软字幕 |
-| 视频 URL 下载失败或 YouTube 返回 403 | 先按[本地快速启动的下载检查](./local-quick-start.md#youtube-下载检查)核对 yt-dlp、EJS 和 Deno/Node.js，再检查代理出口及登录权限；浏览器 cookies 探测不会自动为后续下载提供 cookies |
+| 视频 URL 下载失败或 YouTube 返回 403 | 先按[本地快速启动的下载检查](./local-quick-start.md#youtube-下载检查)核对 yt-dlp、EJS 和 Deno/Node.js，再检查代理出口及登录权限；单次浏览器探测不会保存 Cookie，可在[下载与网络](./local-quick-start.md#下载与网络)导入文件并使用最新设置重试 |
 | 浏览器无法访问 | 检查 `systemctl status`、监听地址、安全组和防火墙 |
 | 接口返回 401 | 自托管工作台请检查网关认证。云端试用请从展示页重新打开当前试用 |
 

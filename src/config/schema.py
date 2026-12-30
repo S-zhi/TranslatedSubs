@@ -85,6 +85,10 @@ BUSINESS_DEFAULTS: dict[str, Any] = {
     "cobalt_api_key": None,
     "api_token": None,
     "cookies_file": None,
+    "cookies_mode": "when_needed",
+    "cookies_browser": None,
+    "cookies_source": None,
+    "cookies_updated_at": None,
     "download_proxy": None,
     "local_whisper_model": "tiny",
     "local_whisper_device": "cpu",
@@ -129,6 +133,7 @@ BUSINESS_MINIMUMS = {
 }
 
 BUSINESS_ENUMS = {
+    "cookies_mode": {"when_needed", "always", "off"},
     "download_quality": {"best", "1080p", "720p", "480p", "360p", "audio_only"},
     "vocal_separation_backend": {"demucs"},
     "vocal_separation_model": {"htdemucs", "mdx_q"},
@@ -176,6 +181,16 @@ def validate_business_value(key: str, value: Any, *, allow_reset: bool = False) 
         if allow_reset or key in SECRET_KEYS or default is None or key == "retention_days":
             return
         raise ValueError(f"business setting may not be null: {key}")
+    if key == "cookies_updated_at":
+        if type(value) is not int or value < 0:
+            raise ValueError("invalid cookie timestamp")
+        return
+    if key == "cookies_source" and value not in ("file", "browser", "external"):
+        raise ValueError("invalid cookie source")
+    if key == "cookies_browser" and value not in (
+        "chrome", "chromium", "edge", "firefox", "brave", "vivaldi", "opera", "safari"
+    ):
+        raise ValueError("invalid browser")
     if key in SECRET_KEYS or default is None:
         if not isinstance(value, str):
             raise ValueError(f"invalid business setting type: {key}")

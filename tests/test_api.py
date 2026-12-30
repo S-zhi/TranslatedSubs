@@ -3188,3 +3188,108 @@ def test_download_subtitle_ass_respects_mono_mode_original_locale_and_freshness(
     assert soft_ass.status_code == 200
     assert "; stale persisted ass" not in soft_ass.text
     assert "你好（新版）" in soft_ass.text
+
+
+@pytest.mark.parametrize("choice", ["latest", None])
+def test_retry_refreshes_only_download_and_resumes(client, monkeypatch, caplog, choice):
+    import json
+    from src.core import downloader
+    from src.config import storage
+    from src.handler import download_settings
+    from src.service import runner
+    from src.service.task_webhook import build_webhook_payload
+    from test_download_settings import BASE, DATA, SECRET, upload
+    from test_downloader import make_fake_ydl
+
+    monkeypatch.setattr(storage, "settings", tasks_routes.settings)
+    monkeypatch.setattr(download_settings, "settings", tasks_routes.settings)
+    task = client.post("/api/tasks", json=_payload(needSubtitle=False, quality="720p")).json()
+    tid, url = task["id"], task["url"]
+    directory = client._tmp / tid
+    part = directory / "source.mp4.part"
+    side = directory / "source.mp4.ytdl"
+    calls = []
+    caplog.set_level("INFO")
+
+    def extract(url, download, options):
+        calls.append(options)
+        if len(calls) == 1:
+            part.write_bytes(b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom" + b"media" * 100)
+            side.write_text("{}")
+            (directory / "source.mp4").write_bytes(b"bad")
+            (directory / "download.tmp").write_bytes(b"bad")
+            raise RuntimeError("connection lost")
+        if len(calls) == 2:
+            raise RuntimeError("Sign in")
+        if len(calls) == 3:
+            path = pathlib.Path(options["cookiefile"])
+            assert path.read_bytes() == DATA
+            assert path != pathlib.Path(download_settings.settings.cookies_file)
+            assert part.exists() and side.exists()
+            options["logger"].warning(SECRET)
+            raise RuntimeError(f"HTTP 403 {SECRET} {path}")
+        part.rename(directory / "source.mp4")
+        side.unlink()
+        return {"filepath": str(directory / "source.mp4")}
+
+    monkeypatch.setattr(downloader, "YoutubeDL", make_fake_ydl(extract))
+    runner._run(tid)
+    rec = client._store.get(tid)
+    assert rec.error_code == "download_network" and rec.current_step == "DOWNLOADING"
+    assert to_out(rec).canResumeDownload
+    assert not (directory / "source.mp4").exists() and not (directory / "download.tmp").exists()
+    assert upload(client).status_code == 200
+    proxy = "http://localhost:1080"
+    assert client.put(BASE + "/proxy", json={"proxy": proxy}).status_code == 200
+    for key in (url, "https://other.test"):
+        downloader._probe_cache[(key, "", "", "", "")] = (0, None)
+    endpoint = f"/api/tasks/{tid}/retry"
+    response = client.post(endpoint, **({"json": {"downloadSettings": choice}} if choice else {}))
+    assert response.status_code == 200 and response.json()["downloadSettings"] == "latest"
+    assert client.post(endpoint).status_code == 409
+    assert [k[0] for k in downloader._probe_cache] == ["https://other.test"]
+    downloader.clear_probe_cache()
+    new = client._store.get(tid)
+    expected = json.loads(rec.plugin_plan_json)
+    expected["slots"]["download"]["config"].update(
+        proxy=proxy, cookies_mode="when_needed", cookies_ref="settings:cookies_file",
+    )
+    assert json.loads(new.plugin_plan_json) == expected
+    assert new.runtime_config_json == rec.runtime_config_json
+    runner._run(tid)
+    failed = client._store.get(tid)
+    assert failed.error_code == "download_forbidden"
+    assert calls[1]["proxy"] == calls[2]["proxy"] == proxy and "cookiefile" not in calls[1]
+    assert not pathlib.Path(calls[2]["cookiefile"]).exists()
+    public = caplog.text + to_out(failed).model_dump_json() + json.dumps(
+        build_webhook_payload(failed, data_dir=client._tmp))
+    assert SECRET not in public and calls[2]["cookiefile"] not in public
+    assert download_settings.settings.cookies_file not in public
+    assert client.delete(BASE + "/cookies").status_code == 200
+    assert client.post(endpoint, json={"downloadSettings": "original"}).status_code == 200
+    assert client._store.get(tid).plugin_plan_json == new.plugin_plan_json
+    runner._run(tid)
+    assert client._store.get(tid).status == "SUCCESS"
+    assert len(calls) == 4 and "cookiefile" not in calls[-1]
+    assert "原 Cookie 已删除/停用" in caplog.text
+
+
+def test_retry_instance_proxy_and_default_after_transcription(client):
+    from src.config import update_runtime_settings
+    import json
+
+    provider = get_config_provider()
+    proxy = "http://instance:1080"
+    provider.mutate(lambda doc: doc["plugins"]["byId"]["default_download"]["config"].update(proxy=proxy))
+    tid = client.post("/api/tasks", json=_payload()).json()["id"]
+    endpoint = f"/api/tasks/{tid}/retry"
+    update_runtime_settings({"download_proxy": "http://global:8080", "cookies_mode": "always"})
+    rec = client._store.update(tid, status="FAILED", current_step="TRANSCRIBING")
+    assert client.post(endpoint, json={"downloadSettings": "unknown"}).status_code == 422
+    assert client.post(endpoint).json()["downloadSettings"] == "original"
+    assert client._store.get(tid).plugin_plan_json == rec.plugin_plan_json
+    client._store.update(tid, status="CANCELLED", current_step="DOWNLOADING")
+    result = client.post(endpoint).json()
+    assert result["downloadSettings"] == "latest" and result["proxyFromInstance"]
+    config = json.loads(client._store.get(tid).plugin_plan_json)["slots"]["download"]["config"]
+    assert config["proxy"] == proxy and config["cookies_mode"] == "always"

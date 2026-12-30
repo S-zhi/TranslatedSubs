@@ -665,7 +665,7 @@ def test_probe_truncates_long_error_detail(monkeypatch):
 
 
 def test_probe_passes_cookies_file(monkeypatch, tmp_path):
-    """显式 cookies_file 应写入 cookiefile；settings.cookies_file 优先取本次参数。"""
+    """显式 Cookie 在 always 模式下通过私有副本交给 yt-dlp。"""
     captured = {}
     cookies = tmp_path / "cookies.txt"
     cookies.write_text("# Netscape")
@@ -675,8 +675,9 @@ def test_probe_passes_cookies_file(monkeypatch, tmp_path):
         return {"title": "T", "url": "https://x"}
 
     monkeypatch.setattr(downloader, "YoutubeDL", make_fake_ydl(on_extract))
-    probe_video("https://x/v", cookies_file=cookies)
-    assert captured["opts"]["cookiefile"] == str(cookies)
+    probe_video("https://x/v", cookies_file=cookies, cookies_mode="always")
+    assert captured["opts"]["cookiefile"] != str(cookies)
+    assert not Path(captured["opts"]["cookiefile"]).exists()
 
 
 def test_probe_explicit_none_and_frozen_transport_settings(monkeypatch):
@@ -1034,3 +1035,161 @@ def test_probe_video_extracts_supported_contents(monkeypatch):
     assert "1080p" in result.available_qualities
     assert "audio_only" in result.available_qualities
     assert len(result.formats) == 2
+
+
+@pytest.mark.parametrize("operation", ["probe", "download"])
+@pytest.mark.parametrize("mode,failure,expected,code", [
+    ("when_needed", None, [False], None),
+    ("when_needed", "Sign in to confirm you're not a bot", [False, True], None),
+    ("when_needed", "age-restricted", [False, True], None),
+    ("when_needed", "members-only", [False, True], None),
+    ("when_needed", "429 login required", [False], "download_rate_limited"),
+    ("when_needed", "connection timed out", [False], "download_network"),
+    ("when_needed", "HTTP 403", [False], "download_forbidden"),
+    ("off", "private video", [False], "download_login_required"),
+    ("always", None, [True], None),
+])
+def test_cookie_policy(operation, mode, failure, expected, code, task_path, monkeypatch, caplog):
+    from test_download_settings import DATA, SECRET
+    cookie = task_path.parent / "managed.txt"
+    cookie.write_bytes(DATA)
+    seen = []
+
+    def extract(url, download, opts):
+        path = Path(opts["cookiefile"]) if "cookiefile" in opts else None
+        seen.append(path)
+        if path:
+            assert path != cookie and path.stat().st_mode & 0o777 == 0o600
+            assert path.read_bytes() == DATA
+            path.write_bytes(b"changed by SDK")
+        if failure and not path:
+            cookie.unlink()
+            raise YtDlpDownloadError(f"{failure} {SECRET} {cookie}")
+        if download:
+            output = task_path / "source.mp4"
+            output.write_bytes(b"complete")
+            return {"filepath": str(output)}
+        return {"formats": [{}]}
+
+    monkeypatch.setattr(downloader, "YoutubeDL", make_fake_ydl(extract))
+    options = dict(cookies_mode=mode, cookies_file=cookie)
+    if operation == "probe":
+        result = probe_video("https://example.test/v", **options)
+        assert result.error_code == code and result.ok == (not code)
+        assert SECRET not in str(result) and str(cookie) not in str(result)
+    elif code:
+        with pytest.raises(DownloadError) as exc:
+            download_video("https://example.test/v", "task1", **options)
+        assert exc.value.code == code
+        assert SECRET not in str(exc.value)
+    else:
+        download_video("https://example.test/v", "task1", **options)
+    assert list(map(bool, seen)) == expected
+    assert all(not p.exists() for p in seen if p)
+    assert not cookie.exists() if failure else cookie.read_bytes() == DATA
+    assert SECRET not in caplog.text and str(cookie) not in caplog.text
+
+
+@pytest.mark.parametrize("change", ["same", "format", "missing", "corrupt", "range"])
+def test_resume_and_restart(change, task_path, monkeypatch, caplog):
+    caplog.set_level("INFO")
+    part = task_path / "source.mp4.part"
+    side = task_path / "source.mp4.ytdl"
+    seen = []
+
+    def extract(url, download, opts):
+        assert opts["continuedl"] and not opts.get("overwrites")
+        seen.append(part.exists() and side.exists())
+        if len(seen) == 1:
+            part.write_bytes(b"partial")
+            side.write_text("{}")
+            raise YtDlpDownloadError("network disconnected")
+        if len(seen) == 2 and change in ("corrupt", "range"):
+            raise YtDlpDownloadError("corrupt fragment" if change == "corrupt" else "HTTP 416")
+        output = task_path / "source.mp4"
+        output.write_bytes(b"complete")
+        return {"filepath": str(output)}
+
+    monkeypatch.setattr(downloader, "YoutubeDL", make_fake_ydl(extract))
+    with pytest.raises(DownloadError):
+        download_video("https://example.test/v", "task1", format_selector="best")
+    if change == "missing":
+        (task_path / "download-partial.json").unlink()
+    download_video("https://example.test/v", "task1", format_selector="worst" if change == "format" else "best")
+    assert seen == ([False, True, False] if change in ("corrupt", "range")
+                    else [False, change == "same"])
+    assert ("从已保留分片继续下载" if change == "same" else "丢弃分片") in caplog.text
+
+
+def test_active_download_pins_proxy_and_credentials(task_path, monkeypatch):
+    from src.config import update_runtime_settings
+    from test_download_settings import DATA
+
+    cookie = task_path.parent / "active.txt"
+    cookie.write_bytes(DATA)
+    update_runtime_settings(dict(cookies_file=str(cookie), download_proxy="http://original:80"))
+    attempts = []
+
+    def extract(url, download, opts):
+        attempts.append(opts)
+        if len(attempts) == 1:
+            replacement = cookie.with_suffix(".new")
+            replacement.write_bytes(DATA.replace(b"IMPORT", b"SECOND"))
+            replacement.replace(cookie)
+            update_runtime_settings(dict(cookies_mode="off", download_proxy="http://changed:90"))
+            raise RuntimeError("auth_required")
+        assert Path(opts["cookiefile"]).read_bytes() == DATA
+        raise RuntimeError("bot_check")
+
+    monkeypatch.setattr(downloader, "YoutubeDL", make_fake_ydl(extract))
+    with pytest.raises(DownloadError) as exc:
+        download_video("https://example.test/v", "task1")
+    assert exc.value.code == "download_login_required"
+    assert [opts.get("proxy") for opts in attempts] == ["http://original:80"] * 2
+    assert "cookiefile" not in attempts[0] and not Path(attempts[1]["cookiefile"]).exists()
+    assert b"SECOND" in cookie.read_bytes()
+
+
+def test_anonymous_success_does_not_materialize_cookie_copy(monkeypatch, tmp_path):
+    from test_download_settings import DATA
+    from src.core import download_policy
+
+    path = tmp_path / "configured.txt"
+    path.write_bytes(DATA)
+    monkeypatch.setattr(download_policy.tempfile, "NamedTemporaryFile",
+                        lambda **kw: pytest.fail("unexpected Cookie copy"))
+    monkeypatch.setattr(downloader, "YoutubeDL", make_fake_ydl(lambda *_: {"formats": [{}]}))
+    assert probe_video("https://example.test/v", cookies_file=path).ok
+
+
+@pytest.mark.parametrize("message,code", [
+    ("Sign in", "download_login_required"), ("HTTP Error 403", "download_forbidden"),
+    ("Too Many Requests", "download_rate_limited"), ("unable to resolve", "download_network"),
+])
+def test_probe_hides_underlying_cookie_failure(tmp_path, monkeypatch, message, code):
+    from test_download_settings import DATA, SECRET
+    cookie = tmp_path / "configured.txt"
+    cookie.write_bytes(DATA)
+
+    def fail(url, download, options):
+        raise YtDlpDownloadError(f"{message} {SECRET} {cookie}")
+
+    monkeypatch.setattr(downloader, "YoutubeDL", make_fake_ydl(fail))
+    result = probe_video("https://example.test/v", cookies_file=cookie, cookies_mode="always")
+    assert result.error_code == code
+    assert SECRET not in str(result) and str(cookie) not in str(result)
+
+
+def test_cookie_warning_is_not_a_login_challenge(task_path, monkeypatch):
+    from test_download_settings import DATA
+    path = task_path.parent / "cookies.txt"
+    path.write_bytes(DATA)
+    attempts = []
+
+    def fail(url, download, options):
+        attempts.append(options)
+        raise RuntimeError("cookie parser warning")
+
+    monkeypatch.setattr(downloader, "YoutubeDL", make_fake_ydl(fail))
+    assert not probe_video("https://example.test/v", cookies_file=path).ok
+    assert len(attempts) == 1 and "cookiefile" not in attempts[0]

@@ -92,7 +92,8 @@ def _safe_url(value: str, path: str) -> None:
             )
         )
         valid = (
-            parsed.scheme.lower() in {"http", "https", "socks5", "socks5h"}
+            (parsed.scheme.lower() in {"http", "https", "socks5", "socks5h"}
+             or (path.endswith(".proxy") and parsed.scheme.lower() in {"socks4", "socks4a"}))
             and bool(parsed.hostname)
             and not any(character.isspace() for character in value)
         )

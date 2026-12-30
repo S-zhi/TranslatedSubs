@@ -239,6 +239,7 @@ class ProbeResult:
     formats: tuple[ProbeFormat, ...] = ()
     thumbnail: str | None = None
     uploader: str | None = None
+    error_code: str | None = None
 
 
 Request: TypeAlias = (

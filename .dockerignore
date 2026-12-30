@@ -11,3 +11,5 @@ tests
 docs
 drive-service
 web/__tests__
+
+/config/cookies/

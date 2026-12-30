@@ -66,3 +66,20 @@ def url_contains_credentials(url: str | None) -> bool:
         )
     except (ValueError, TypeError, AttributeError):
         return True
+
+
+def valid_download_proxy(value: object) -> bool:
+    """Download proxies are bare endpoints. Never accept userinfo or query strings."""
+    if not isinstance(value, str) or not value or len(value) > 4096:
+        return False
+    try:
+        parsed = urlsplit(value)
+        return (
+            parsed.scheme in {"http", "https", "socks4", "socks4a", "socks5"}
+            and bool(parsed.hostname) and parsed.port != 0
+            and not url_contains_credentials(value)
+            and parsed.path in ("", "/") and not parsed.query and not parsed.fragment
+            and not re.search(r"[\s\\\x00-\x1f\x7f]", value)
+        )
+    except ValueError:
+        return False

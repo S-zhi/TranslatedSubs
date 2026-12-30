@@ -118,7 +118,7 @@ def validate_cobalt_config(
     allowed = set(COBALT_CONFIG_SCHEMA)
     if purpose == "download":
         allowed.update(YTDLP_CONFIG_KEYS)
-        allowed.add("credential_ref")
+        allowed.update({"credential_ref", "cookies_mode"})
     if set(config) - allowed:
         raise ValueError("cobalt configuration contains unsupported fields")
     # Instance updates replace the complete override map. A partial schema only
@@ -139,6 +139,7 @@ def validate_cobalt_config(
         raise ValueError("cobalt credential reference does not match the access mode")
     return {
         **{key: config[key] for key in YTDLP_CONFIG_KEYS},
+        **({"cookies_mode": config["cookies_mode"]} if "cookies_mode" in config else {}),
         **validated,
         "credential_ref": expected_ref,
     }

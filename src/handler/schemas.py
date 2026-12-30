@@ -129,6 +129,8 @@ class TaskProbeIn(BaseModel):
 class TaskProbeOut(BaseModel):
     """视频链接探针的响应体。"""
 
+    errorCode: Optional[str] = None
+
     ok: bool
     title: Optional[str] = None
     extractor: Optional[str] = None
@@ -214,6 +216,33 @@ class ProbeRecordsClearOut(BaseModel):
     deleted: int
 
 
+class RetryOptions(BaseModel):
+    downloadSettings: Literal["latest", "original"] | None = None
+
+
+def _download_details(rec):
+    from src.service.asset_resolver import task_dir
+    from src.core.download_policy import fragments
+    import json
+
+    if rec.source_type != "url":
+        return {}
+    directory = task_dir(rec.id)
+    details = {}
+    try:
+        if rec.status == "FAILED" and (directory / "download-partial.json").is_file():
+            details["canResumeDownload"] = bool(fragments(directory))
+        if rec.plugin_plan_json:
+            config = json.loads(rec.plugin_plan_json)["slots"]["download"]["config"]
+            details["proxyFromInstance"] = config.get("proxy_from_instance") is True
+        record = json.loads((directory / "retry-settings.json").read_text())
+        if record["mode"] in ("original", "latest"):
+            details["downloadSettings"] = record["mode"]
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        pass
+    return details
+
+
 class TaskOut(BaseModel):
     """任务对象的响应形态。"""
 
@@ -235,6 +264,9 @@ class TaskOut(BaseModel):
     error: Optional[str]
     errorCode: Optional[str] = None
     outputs: Optional[dict]
+    downloadSettings: Literal["latest", "original"] | None = None
+    proxyFromInstance: bool = False
+    canResumeDownload: bool = False
     resourceStatus: str  # AVAILABLE | MISSING — 任务产物文件是否在盘
     downgradeReason: Optional[str] = None
     downgradeErrno: Optional[int] = None
@@ -268,6 +300,7 @@ def to_out(rec: TaskRecord) -> TaskOut:
         if bool(getattr(rec, "tts_enabled", 0)) and getattr(rec, "tts_status", "") == "SUCCESS":
             outputs["dubbedVideo"] = f"/api/tasks/{rec.id}/dubbed"
     return TaskOut(
+        **_download_details(rec),
         id=rec.id,
         url=rec.url,
         title=rec.title,

@@ -477,7 +477,10 @@ class PipelineContext:
         except Exception:
             invocation_context.finish()
             if purpose == "download":
-                self._collect_new_download_files(preexisting_download_files)
+                self._collect_new_download_files(
+                    preexisting_download_files,
+                    preserve_parts=plugin_id in {"builtin.ytdlp", "builtin.cobalt"},
+                )
             # A failed call must not leave artifacts that a later run can mistake
             # for published output. Preserve already completed purposes.
             failed_paths = output_paths | (self._unpublished - previously_unpublished)
@@ -488,9 +491,11 @@ class PipelineContext:
             self._pending_purposes.discard(purpose)
             raise
 
-    def _collect_new_download_files(self, preexisting: set[Path]) -> None:
+    def _collect_new_download_files(self, preexisting: set[Path], *, preserve_parts=False) -> None:
         for pattern in ("source.*", "*.part", "*.ytdl", "*.tmp"):
             for path in self.directory.glob(pattern):
+                if preserve_parts and path.suffix in {".part", ".ytdl"}:
+                    continue
                 resolved = path.resolve()
                 if resolved not in preexisting:
                     self._unpublished.add(path)

@@ -26,6 +26,8 @@ _DOWNLOAD = {
     "quality": _string("画质"), "format_selector": _string("下载格式"),
     "proxy": _string("代理地址", nullable=True, format="url"),
     "socket_timeout": _integer("连接超时（秒）", default=30),
+    "cookies_mode": _string("Cookie 策略", enum=["always", "off", "when_needed"]),
+    "proxy_from_instance": {"type": "boolean", "label": "代理来自插件实例配置"},
     "cookies_ref": _string("Cookie 引用", nullable=True),
     "merge_output_format": _string("封装格式"),
     "retries": _integer("重试次数", 0, 100, 5),

@@ -921,12 +921,16 @@ def _run(task_id: str) -> None:
                 return value
             raise PluginError("credential_missing", "transcribe", "builtin.whisper", "credential is unavailable")
         if ref == "settings:cookies_file":
+            # The task scope contains the old mode. Revocation always wins.
+            from src.config.config_repository import read_config_snapshot
+            if read_config_snapshot().values["business"].get("cookies_mode") == "off":
+                return ""
             value = getattr(settings, "cookies_file", None)
             if isinstance(value, (str, os.PathLike)):
                 path = os.fspath(value)
                 if path:
                     return path
-            raise PluginError("credential_missing", "download", "builtin.ytdlp", "credential is unavailable")
+            return ""
         prefix = "translation_engine:"
         suffix = ":api_key"
         if isinstance(ref, str) and ref.startswith(prefix) and ref.endswith(suffix):

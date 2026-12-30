@@ -40,6 +40,7 @@ logger = logging.getLogger(__name__)
 _HEIGHTS = frozenset({"4320", "2160", "1440", "1080", "720", "480", "360", "240", "144"})
 _EXPLICIT_ERRORS = frozenset({"invalid_input", "credential_missing", "dependency_missing"})
 _FALLBACK_CODES = _EXPLICIT_ERRORS | {
+    "download_network", "download_forbidden", "download_login_required", "download_rate_limited",
     "execution_error", "invalid_result", "cleanup_error", "plugin_unavailable", "version_mismatch",
 }
 
@@ -269,6 +270,8 @@ class CobaltSession(BuiltinSessionBase):
     def _run_fallback(self, request, cobalt_error: CobaltError):
         self._context.check_cancelled()
         legacy = {key: self._config[key] for key in YTDLP_CONFIG_KEYS}
+        if "cookies_mode" in self._config:
+            legacy["cookies_mode"] = self._config["cookies_mode"]
         try:
             child = YtDlpFactory().create_session(legacy, self._context)
             with self._closing(child, "yt-dlp"):
@@ -308,7 +311,7 @@ class CobaltSession(BuiltinSessionBase):
                 logger.warning("Download probe failed; provider=yt-dlp (Cobalt fallback)")
                 return ProbeResult(
                     ok=False, extractor="yt-dlp (Cobalt fallback)", webpage_url=request.url,
-                    reason="Cobalt and yt-dlp probe failed",
+                    reason="Cobalt and yt-dlp probe failed", error_code=result.error_code,
                     detail=(
                         f"Cobalt failed: {cobalt_error.message}; yt-dlp could not probe this source. "
                         "Check source access, cookies, and the frozen yt-dlp configuration."

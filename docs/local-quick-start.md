@@ -69,6 +69,17 @@ curl http://127.0.0.1:8000/api/health/ready
 
 然后访问 <http://127.0.0.1:8000/>。MCP 配置也保存在 `config.local.json`；参见 [MCP Server 文档](./mcp-server.md)。
 
+### 下载与网络
+
+在 Web「其他设置 → 下载与网络」或 macOS「设置 → 下载与网络」导入不超过 5 MB 的 Netscape 格式 `cookies.txt`，核对站点及条数后确认。仅用于有权访问的内容。应用只在后端机器保存一份副本。远程部署时请先确认信任该服务器和访问控制，并使用 HTTPS。容器、远程监听、共享试用不提供浏览器读取。仅本机可主动确认读取或重新读取，不会自动同步。单次探测参数 `cookiesFromBrowser` 仍独立受 `allow_cookies_from_browser` 控制。
+
+- 默认 `when_needed` 先匿名探测或下载，遇登录或身份验证要求才携带 Cookie 再试一次。403 也可能与地区和网络有关，429 请等待后再试。`always` 从第一次请求开始携带，`off` 停用并保留副本。
+- 已有 `cookies_file` 显示为外部文件，导入后切换到托管副本。删除只清除引用和托管副本。默认目录为 `dataDir` 同级的 `config/cookies/`，目录权限 0700，文件权限 0600。以服务账户运行，确保该目录可写。Docker 使用独立的 `translatedsubs-config` 卷。请勿将副本放入任务目录、日志、版本控制或共享备份。
+- 下载代理支持 HTTP、HTTPS、SOCKS4、SOCKS4a、SOCKS5，不支持账号密码。点击「测试代理」只用当前输入访问 YouTube 的 `generate_204`，成功后需单独保存。HTTPX 和 httpx-socks 随基础依赖安装，运行 `uv run python -c "import httpx, httpx_socks"` 验证。
+- URL 任务下载失败或取消后点重试，默认更新 Cookie 策略、引用和代理，并清除该链接的探测缓存。插件实例指定的代理优先。沿用原计划仍会检查 Cookie 是否已停用或删除。正在下载的任务使用自己的临时副本。yt-dlp 尝试续传匹配的分片，取消、删除或中断恢复可清理分片。cobalt 仅在回退到 yt-dlp 时支持此行为。
+
+接口沿用工作台鉴权，以下设置路径均相对 `/api/settings/download`。GET 根路径查看脱敏状态。导入先 POST `/cookies/preview`，确认后 PUT `/cookies/file`，均为 multipart 字段 `file`。POST `/cookies/browser` 提交浏览器名 `browser` 和 `confirm: true`。PATCH `/cookies` 接受 `mode` 或兼容字段 `enabled`，DELETE 同路径清除。PUT `/proxy` 接受 `proxy` 地址或 null，POST `/proxy/test` 只测试。POST `/api/tasks/{id}/retry` 可选传 `{"downloadSettings":"latest"}` 或 `{"downloadSettings":"original"}`。省略时仅下载阶段失败或取消的 URL 任务默认 latest，其他任务沿用原设置。
+
 ### 任务视频下载
 
 验证字幕制作时，在工作台选择一段有英文对白的本地视频，选择英语转简体中文，使用默认样式开始处理。完成后下载成片，确认画面中有中文字幕。硬烧录使用创建任务时选定的字幕样式。选择软字幕时，播放器可以开关字幕轨，硬烧录样式不影响封装。

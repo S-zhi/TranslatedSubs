@@ -520,7 +520,7 @@ def test_explicit_fallback_uses_real_ytdlp_adapter_with_frozen_download_options(
     cookies = tmp_path / "fallback-cookies.txt"
     cookies.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
     workbench.runtime(
-        cookies_file=str(cookies), download_retries=2, download_concurrent_fragments=3,
+        cookies_file=str(cookies), cookies_mode="always", download_retries=2, download_concurrent_fragments=3,
         download_proxy=None, merge_output_format="mp4", probe_cache_ttl_sec=0,
     )
     instance = workbench.instance(fallback_policy="ytdlp", socket_timeout=7)
@@ -588,7 +588,8 @@ def test_explicit_fallback_uses_real_ytdlp_adapter_with_frozen_download_options(
         assert url == _SOURCE_URL
         assert options["format"] == "bv*[height<=720]+ba/b[height<=720]"
         assert options["socket_timeout"] == 7
-        assert options["cookiefile"] == str(cookies)
+        assert options["cookiefile"] != str(cookies)
+        assert not Path(options["cookiefile"]).exists()
         assert options.get("proxy") is None
     download_options = sdk_calls[-1][2]
     assert download_options["retries"] == 2

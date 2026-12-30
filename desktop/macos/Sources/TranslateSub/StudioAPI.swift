@@ -70,12 +70,12 @@ extension BackendClient {
     }
 
     func sendJSON<T: Decodable>(_ type: T.Type, path: String, method: String = "GET",
-                                body: Data? = nil) async throws -> T {
+                                body: Data? = nil, contentType: String = "application/json") async throws -> T {
         let url = try studioURL(path)
         var req = request(url: url, method: method)
         if let body {
             req.httpBody = body
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(contentType, forHTTPHeaderField: "Content-Type")
         }
         let session = studioSession()
         defer { session.invalidateAndCancel() }
@@ -189,9 +189,9 @@ extension BackendClient {
         _ = try await sendJSON(StudioTask.self, path: "api/tasks/\(id)/cancel", method: "POST")
     }
 
-    func retryTask(_ id: String) async throws {
+    func retryTask(_ id: String, settings: DownloadRetry? = nil) async throws {
         guard BridgeCommand.validTaskID(id) else { throw DesktopError.invalidMessage }
-        _ = try await sendJSON(StudioTask.self, path: "api/tasks/\(id)/retry", method: "POST")
+        _ = try await sendJSON(StudioTask.self, path: "api/tasks/\(id)/retry", method: "POST", body: settings?.requestBody())
     }
 
     func retryModels() async throws {
