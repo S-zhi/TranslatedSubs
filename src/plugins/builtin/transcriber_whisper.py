@@ -27,7 +27,9 @@ _REQUIRED_CONFIG_KEYS = frozenset({
     "backend", "model", "service_url", "credential_ref", "timeout_seconds",
     "device", "compute_type", "download_root", "beam_size",
 })
-_OPTIONAL_CONFIG_KEYS = frozenset({"word_timestamps", "cpu_threads"})
+_OPTIONAL_CONFIG_KEYS = frozenset({
+    "word_timestamps", "cpu_threads", "auto_segment", "request_word_timestamps",
+})
 _ALLOWED_CONFIG_KEYS = _REQUIRED_CONFIG_KEYS | _OPTIONAL_CONFIG_KEYS
 _LOCAL_BACKENDS = {"local", "local_whisper", "whisper", "faster_whisper"}
 _HTTP_BACKENDS = {"http", "custom", "custom_http"}
@@ -119,6 +121,7 @@ class WhisperSession(BuiltinSessionBase):
                 model_name=model_name,
                 backend=self._config["backend"],
                 service=service,
+                auto_segment=self._config.get("auto_segment", False),
                 cancel_check=self._core_cancel_check,
                 on_progress=lambda progress: self._on_progress(progress.percent),
             )
@@ -175,8 +178,9 @@ class WhisperSession(BuiltinSessionBase):
             raise ValueError("transcription config contains unsupported fields")
         if not _REQUIRED_CONFIG_KEYS.issubset(self._config):
             raise ValueError("transcription config is incomplete")
-        if "word_timestamps" in self._config and not isinstance(self._config["word_timestamps"], bool):
-            raise ValueError("transcription word_timestamps must be a boolean")
+        for key in ("word_timestamps", "auto_segment", "request_word_timestamps"):
+            if key in self._config and not isinstance(self._config[key], bool):
+                raise ValueError(f"transcription {key} must be a boolean")
         if "cpu_threads" in self._config:
             cpu_threads = self._config["cpu_threads"]
             if type(cpu_threads) is not int or not 0 <= cpu_threads <= 512:
@@ -262,6 +266,7 @@ class WhisperSession(BuiltinSessionBase):
                 url=self._config["service_url"],
                 api_key=secret,
                 timeout=self._config["timeout_seconds"],
+                request_word_timestamps=self._config.get("request_word_timestamps", False),
             )
         return transcriber.LocalWhisperTranscriber(
             model_name=self._config["model"],

@@ -306,6 +306,9 @@ export function collectTaskPayload(form) {
     originalVoiceMode: form.elements.originalVoiceMode.value,
     pluginInstances: collectTaskPluginInstances(form),
   };
+  if (payload.needSubtitle && form.elements.autoSegment) {
+    payload.autoSegment = form.elements.autoSegment.checked;
+  }
   const subtitleStyle = ($("#subtitleStyle")?.value ?? form.elements?.subtitleStyle?.value ?? "").trim();
   if (payload.needSubtitle && subtitleStyle) {
     payload.subtitleStyle = subtitleStyle;

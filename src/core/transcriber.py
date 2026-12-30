@@ -23,6 +23,7 @@ import httpx
 
 from src.config import settings, ensure_task_dir, ORIGINAL_SRT
 from src.core.srt_utils import Subtitle, decode_srt_bytes, find_valid_timing, parse_timestamp, write_srt
+from src.core.subtitle_segmenter import Segment, parse_words, segment_by_rules
 from src.service.model_manager import model_manager
 
 logger = logging.getLogger(__name__)
@@ -158,7 +159,11 @@ class HttpTranscriber:
     可选 ``language``、``language_probability``、``duration``。
     """
 
-    def __init__(self, *, url: str, api_key: Optional[str] = None, timeout: int = 1800):
+    def __init__(
+        self, *, url: str, api_key: Optional[str] = None, timeout: int = 1800,
+        request_word_timestamps: bool = False,
+    ):
+        self.request_word_timestamps = request_word_timestamps
         self.url = url
         self.api_key = api_key
         self.timeout = timeout
@@ -179,6 +184,8 @@ class HttpTranscriber:
             "language": request.language,
             "model": request.model_name,
         }
+        if self.request_word_timestamps:
+            payload["word_timestamps"] = True
         audio_str = str(request.audio_path)
         try:
             if audio_str.startswith(("http://", "https://")):
@@ -466,6 +473,8 @@ class LocalWhisperTranscriber:
             engine = self._get_model(selected_model)
             normalized = []
             if model_manager.is_hf(selected_model):
+                if request.word_timestamps:
+                    logger.info("task=%s Hugging Face only provides chunk timestamps", request.task_id)
                 kwargs = {"return_timestamps": True, "generate_kwargs": {"task": "transcribe"}}
                 if request.language:
                     kwargs["generate_kwargs"]["language"] = request.language
@@ -507,7 +516,17 @@ class LocalWhisperTranscriber:
                     _do_cancel_check(cancel_check)
                     text = (getattr(segment, "text", "") or "").strip()
                     if text:
-                        normalized.append({"text": text, "start": float(segment.start), "end": float(segment.end)})
+                        item = {"text": text, "start": float(segment.start), "end": float(segment.end)}
+                        if use_word_timestamps and getattr(segment, "words", None):
+                            try:
+                                item["words"] = [
+                                    {"word": w.word, "start": float(w.start), "end": float(w.end)}
+                                    for w in segment.words
+                                ]
+                            except (AttributeError, TypeError, ValueError, OverflowError):
+                                logger.warning("task=%s segment=%d invalid Whisper words",
+                                               request.task_id, len(normalized) + 1)
+                        normalized.append(item)
                     if on_progress is not None:
                         raw_end = getattr(segment, "end", None)
                         seg_end = (
@@ -587,6 +606,7 @@ def transcribe(
     model_name: Optional[str] = None,
     backend: Optional[str] = None,
     word_timestamps: Optional[bool] = None,
+    auto_segment: bool = False,
     cancel_check: Optional[Callable[[], None]] = None,
     service: Optional[TranscriberService] = None,
 ) -> TranscribeResult:
@@ -601,6 +621,7 @@ def transcribe(
         on_progress: 可选进度回调。
         language: 源语言代码；None / "" / "auto" 表示自动检测。
         model_name: Whisper 模型名，如 "tiny.en" / "small"。
+        auto_segment: 写入原文前按词级时间戳断句，本地 Whisper 自动请求词时间。
         service: 可选的进程内 TranscriberService；传入时优先于业务配置选择。
     """
     lang = None if language in (None, "", "auto") else language
@@ -646,6 +667,8 @@ def transcribe(
     if on_progress is not None:
         _emit_progress(1.0, "starting")
 
+    if auto_segment and isinstance(service, LocalWhisperTranscriber):
+        word_timestamps = True
     response = service.transcribe(
         TranscribeRequest(
             audio_path=audio_str,
@@ -675,8 +698,9 @@ def transcribe(
 
     # 解析 segments → Subtitle 列表
     segments = _extract_segments(output)
-    subs: List[Subtitle] = []
-    for i, seg in enumerate(segments, start=1):
+    originals = []
+    raw_words = []
+    for seg in segments:
         text = (seg.get("text") or "").strip()
         if text:
             try:
@@ -688,10 +712,30 @@ def transcribe(
                 raise TranscribeError("识别服务返回结构无法解析", code="invalid_response")
             if end <= start:
                 raise TranscribeError("结束时间必须大于开始时间", code="invalid_response")
-            subs.append(Subtitle(index=i, start=start, end=end, text=text))
+            originals.append(Segment(text, start, end))
+            if auto_segment:
+                raw_words.append(seg.get("words"))
 
-    if not subs:
+    if not originals:
         raise TranscribeError("识别服务返回空字幕列表", code="empty_response")
+    detected = response_language or lang or "unknown"
+    cues = originals
+    if auto_segment:
+        try:
+            for original, raw in zip(originals, raw_words):
+                original.words = parse_words(raw)
+            cues, fallbacks = segment_by_rules(originals, detected)
+            for index, reason in fallbacks.items():
+                logger.warning("自动断句降级 task=%s segment=%d reason=%s", task_id, index, reason)
+            logger.info("自动断句 task=%s before=%d after=%d fallback=%d",
+                        task_id, len(originals), len(cues), len(fallbacks))
+        except Exception:
+            logger.exception("自动断句失败，保留原分段 task=%s", task_id)
+            cues = originals
+    subs = [
+        Subtitle(index=i, start=cue.start, end=cue.end, text=cue.text)
+        for i, cue in enumerate(cues, 1)
+    ]
     try:
         write_srt(subs, srt_path)
     except ValueError as exc:
@@ -699,7 +743,6 @@ def transcribe(
     if on_progress is not None:
         _safe_callback(on_progress, 100.0, "succeeded")
 
-    detected = response_language or lang or "unknown"
     duration = response_duration if response_duration is not None else (subs[-1].end if subs else None)
     result = TranscribeResult(
         srt_path=srt_path,

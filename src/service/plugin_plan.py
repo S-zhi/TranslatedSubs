@@ -40,6 +40,7 @@ _SLOT_CONFIG_KEYS = {
     "transcribe": {
         "backend", "model", "service_url", "credential_ref", "timeout_seconds",
         "device", "compute_type", "download_root", "beam_size", "word_timestamps",
+        "auto_segment", "request_word_timestamps",
         "cpu_threads",
     },
     "translate": {
@@ -128,9 +129,10 @@ def validate_plugin_plan(value: object) -> dict[str, Any]:
         for key in ("base_url", "service_url", "proxy"):
             if key in config and url_contains_credentials(config[key]):
                 raise ValueError(f"plugin plan contains a sensitive {key} value")
-        if purpose == "transcribe" and "word_timestamps" in config:
-            if not isinstance(config["word_timestamps"], bool):
-                raise ValueError("invalid transcription word_timestamps in plugin plan")
+        if purpose == "transcribe":
+            for key in ("word_timestamps", "auto_segment", "request_word_timestamps"):
+                if key in config and not isinstance(config[key], bool):
+                    raise ValueError(f"invalid transcription {key} in plugin plan")
         if purpose == "transcribe" and "cpu_threads" in config:
             cpu_threads = config["cpu_threads"]
             if type(cpu_threads) is not int or not 0 <= cpu_threads <= 512:
@@ -266,6 +268,7 @@ def resolve_plugin_plan(
     tts_voice: str,
     original_voice_mode: str,
     subtitle_style: str | None = None,
+    auto_segment: bool = True,
     settings: Any = None,
     engines: Any = None,
     plugin_defaults: Mapping[str, Any] | None = None,
@@ -343,6 +346,9 @@ def resolve_plugin_plan(
                 "beam_size": int(_setting(settings, "local_whisper_beam_size", 5)),
             }, resolved_plugin_defaults,
         )
+
+        if slots["transcribe"]["plugin_id"] == "builtin.whisper":
+            slots["transcribe"]["config"]["auto_segment"] = auto_segment
 
         builtin_translation = resolved_plugin_defaults["translate"]["plugin_id"] == "builtin.translation_engine"
         if engines is None and builtin_translation:
@@ -468,6 +474,7 @@ def ensure_plan(
         model=record.model,
         engine=record.engine,
         need_subtitle=bool(record.need_subtitle),
+        auto_segment=False,  # Recovery of historical tasks without a frozen plan.
         quality=record.quality,
         tts_enabled=bool(record.tts_enabled),
         tts_voice=record.tts_voice,

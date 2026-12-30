@@ -153,3 +153,13 @@ node --test web/__tests__/plugins-api.test.mjs web/__tests__/ui-plugin-settings.
 ```
 
 这些契约与回归测试不等同于真实模型/云服务验收；Whisper、Demucs、Kokoro 的真实推理及云服务/网站下载仍需另行验证。真实下载测试需显式启用 `SUBTRANS_LIVE_TEST=1`。相关实现入口为 `src/handler/plugin_settings.py`、`src/service/plugin_selection.py`、`src/service/plugin_preflight.py` 和 `src/service/subtitle_reburn.py`。
+
+## 转写与自动断句
+
+新建任务默认开启「自动断句」。在任务创建页的高级设置中取消勾选，或在 `POST /api/tasks` 的 JSON、`POST /api/tasks/upload` 的表单中传入 `autoSegment=false`，即可沿用模型原分段。开关保存在内置 Whisper 转写插槽的 `auto_segment` 中。重试复用冻结计划和匹配的缓存，旧计划没有该字段时按关闭处理。
+
+开启时，本地 faster-whisper 会请求词级时间戳，即使模型卡关闭了「生成词级时间戳」。这可能增加转写耗时。转写完成后，在写入 `original.srt` 和翻译前，按句末标点和至少 0.8 秒的停顿切分。每条最多 6 秒，中文、日文和韩文最多 32 字符，其他语言通常为 84 字符。超限时优先在逗号等标点处切分，单个超长词保持完整。规则不会跨原分段合并，也不会重新处理已有字幕。
+
+英文句点按原分段文本判断。例如，`example.com` 即使被识别为两个带前导空格的词也不会在句点处断开，`Visit us. Com here` 则在 `us.` 后断开。常见缩写、单个大写字母缩写和小数点不触发断句。
+
+HTTP 转写默认沿用原请求。响应中每段可附带 `words` 数组，每项包含 `word`（保留前导空格）、`start` 和 `end`（秒）。仅当服务支持时，在转写插件实例中开启 `request_word_timestamps`，此时 JSON 或 multipart 请求会附加 `word_timestamps=true`。Hugging Face 分块结果、旧版 HTTP 响应及词数据缺失、时间无效或文本不一致的分段保留原样。服务日志按任务 ID 和分段序号记录原因。词数据不另存文件。

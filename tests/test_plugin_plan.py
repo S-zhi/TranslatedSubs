@@ -117,6 +117,7 @@ def test_resolver_snapshots_effective_defaults_and_never_persists_secrets(monkey
         "compute_type": "int8",
         "download_root": None,
         "beam_size": 7,
+        "auto_segment": True,
     }
     assert plan["slots"]["translate"]["plugin_id"] == "env.translator"
     serialized = json.dumps(plan)
@@ -439,6 +440,7 @@ def test_transcribe_cpu_threads_optional_validation_and_ensure_plan():
     )
     plan = parse_plugin_plan(updated.plugin_plan_json)
     assert plan["slots"]["transcribe"]["config"]["cpu_threads"] == 6
+    assert plan["slots"]["transcribe"]["config"]["auto_segment"] is False
 
 
 def test_plugin_plan_and_schema_support_whisper_device_and_burn_encoder():
@@ -573,3 +575,16 @@ def test_render_subtitle_slot_carries_optional_subtitle_style():
                 },
             }
         )
+
+
+def test_auto_segment_frozen_and_legacy_plan_unchanged():
+    assert _resolve()["slots"]["transcribe"]["config"]["auto_segment"] is True
+    plan = _resolve(auto_segment=False)
+    config = plan["slots"]["transcribe"]["config"]
+    assert config.pop("auto_segment") is False
+    assert validate_plugin_plan(plan) == plan
+    for key in ("auto_segment", "request_word_timestamps"):
+        config[key] = "false"
+        with pytest.raises(ValueError, match=key):
+            validate_plugin_plan(plan)
+        del config[key]
