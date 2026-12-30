@@ -10,7 +10,7 @@ import { toast } from "./toast.js";
 import { createEditorPlayerController } from "./ui-editor-player.js";
 import { createEditorSearchController } from "./ui-editor-search.js";
 import { createVirtualSubList } from "./ui-editor-virtual.js";
-import { createEditorHistory, snapshot } from "./ui-editor-history.js";
+import { createEditorHistory, firstChangedRow, snapshot } from "./ui-editor-history.js";
 import { planSplit } from "./ui-editor-split.js";
 
 const history = createEditorHistory();
@@ -85,6 +85,9 @@ export function initEditor() {
   subsEl = $("#editorSubs");
   undoBtn = $("#editorUndo");
   redoBtn = $("#editorRedo");
+  const isMac = /mac/i.test(globalThis.navigator?.userAgentData?.platform || globalThis.navigator?.platform);
+  if (undoBtn) undoBtn.title = isMac ? "⌘Z" : "Ctrl+Z";
+  if (redoBtn) redoBtn.title = isMac ? "⇧⌘Z" : "Ctrl+Shift+Z";
   addBtn = $("#editorAdd");
   saveBtn = $("#editorSave");
   reburnBtn = $("#editorReburn");
@@ -1093,18 +1096,23 @@ function restoreHistory(direction) {
   commitAllMountedInputs();
   const target = history[direction]();
   if (!target) return;
+  const changed = firstChangedRow(currentDoc, target);
   caret = null;
   Object.assign(currentDoc, target);
-  const scrollTop = subsEl.scrollTop;
   renderSubs();
-  if (scrollTop && entryCount()) {
-    subsEl.scrollTop = scrollTop;
-    virtualList.updateViewport();
-  }
   updateSubHeaderSummary();
   playerCtrl?.syncEntries();
   searchCtrl?.refresh({ preserveCursor: true, navigate: false });
   syncDirty();
+
+  // If the last row disappeared, show its nearest surviving neighbour.
+  const index = Math.min(changed, entryCount() - 1);
+  if (index < 0) return;
+  const row = virtualList.scrollToIndex(index, { block: "center" });
+  if (row) {
+    row.classList.add("is-history-change");
+    setTimeout(() => row.classList.remove("is-history-change"), 1200);
+  }
 }
 
 function markDirty(coalesceKey = null) {

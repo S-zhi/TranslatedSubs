@@ -7,16 +7,27 @@ export function snapshot(doc) {
   ]));
 }
 
+function sameEntry(entry, other) {
+  return entry === other || (entry && other && entry.index === other.index
+    && entry.start === other.start && entry.end === other.end && entry.text === other.text);
+}
+
+export function firstChangedRow(before, after) {
+  const count = Math.max(...tracks.map(locale => Math.max(
+    before[locale]?.length || 0, after[locale]?.length || 0,
+  )));
+  for (let i = 0; i < count; i++) {
+    if (tracks.some(locale => !sameEntry(before[locale]?.[i], after[locale]?.[i]))) return i;
+  }
+  return -1;
+}
+
 function sameContent(a, b) {
   if (a === b) return true;
   return tracks.every(locale => {
     const left = a?.[locale] || [];
     const right = b?.[locale] || [];
-    return left.length === right.length && left.every((entry, i) => {
-      const other = right[i];
-      return entry === other || (entry && other && entry.index === other.index
-        && entry.start === other.start && entry.end === other.end && entry.text === other.text);
-    });
+    return left.length === right.length && left.every((entry, i) => sameEntry(entry, right[i]));
   });
 }
 

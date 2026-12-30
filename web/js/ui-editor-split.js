@@ -7,8 +7,9 @@ export function graphemes(text) {
 }
 
 // Offsets are UTF-16 indices, like textarea.selectionStart and String.slice.
-export function chooseTextCut(text, ratio = 0.5) {
-  if (text.includes("\n")) {
+export function chooseTextCut(text, ratio = 0.5, mode = "middle") {
+  const multiline = text.includes("\n");
+  if (mode === "middle" && multiline) {
     const lines = text.split("\n");
     const half = Math.ceil(lines.length / 2);
     const cut = lines.slice(0, half).join("\n").length;
@@ -32,7 +33,16 @@ export function chooseTextCut(text, ratio = 0.5) {
       bestPunctuation = i;
     }
   }
-  const boundary = bestSpace ?? bestPunctuation ?? Math.max(first + 1, Math.min(last, Math.round(target)));
+  const fallback = Math.max(first + 1, Math.min(last, Math.round(target)));
+  let boundary = bestSpace ?? bestPunctuation ?? fallback;
+  if (/\p{Script=Han}/u.test(text) && bestPunctuation !== null && nearer(bestSpace, bestPunctuation)) {
+    boundary = bestPunctuation;
+  }
+  // A newline alone shouldn't override the ratio in unspaced text.
+  if (multiline && bestPunctuation === null && !/[^\S\r\n]/u.test(text)) {
+    const wordChar = c => /^[\p{L}\p{N}]/u.test(c) && !/^\p{Script=Han}/u.test(c);
+    if (!wordChar(chars[fallback - 1]) || !wordChar(chars[fallback])) boundary = fallback;
+  }
   const cut = chars.slice(0, boundary).join("").length;
   return { cut, left: text.slice(0, cut).trimEnd(), right: text.slice(cut).trimStart() };
 }
@@ -77,7 +87,7 @@ export function planSplit({ doc, locales, index, mode = "middle", playhead, care
     const text = doc[locale][index].text || "";
     const split = mode === "caret" && locale === caret.locale
       ? { cut: caret.offset, left: text.slice(0, caret.offset), right: text.slice(caret.offset) }
-      : chooseTextCut(text, ratio);
+      : chooseTextCut(text, ratio, mode);
     cuts[locale] = split.cut;
     parts[locale] = [split.left, split.right];
     if (split.singleChar) singleChar = true;

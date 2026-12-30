@@ -68,3 +68,32 @@ test("short subtitles are rejected, exactly 400ms and a missing track are suppor
   doc.translated[0].end = 1.4;
   assert.deepEqual(plan({ doc }).parts, { translated: ["字", ""] });
 });
+
+test("mixed Chinese compares punctuation with spaces, while English keeps word boundaries", () => {
+  const text = "GitHub 项目今天发布了新的版本，接下来我们看看…";
+  assert.equal(chooseTextCut(text).left, "GitHub 项目今天发布了新的版本，");
+  assert.equal(chooseTextCut("你好，今天学习 GitHub 项目").left, "你好，今天学习");
+  assert.equal(chooseTextCut("Read example.com today").left, "Read example.com");
+});
+
+test("playhead splits multiline tracks near the time ratio without breaking words or graphemes", () => {
+  const doc = {
+    original: [entry("one two three\nfour five six")],
+    translated: [entry("甲乙👨‍👩‍👧‍👦e\u0301丙\n丁戊己庚辛壬")],
+  };
+  const result = plan({ doc, mode: "playhead", playhead: 1.5 });
+  assert.equal(result.cutTime, 1.5);
+  assert.deepEqual(result.parts.original, ["one two", "three\nfour five six"]);
+  assert.deepEqual(result.parts.translated, ["甲乙👨‍👩‍👧‍👦", "e\u0301丙\n丁戊己庚辛壬"]);
+});
+
+test("caret ratio applies to a multiline second track including punctuation", () => {
+  const doc = {
+    original: [entry("a\nb👩‍💻")],
+    translated: [entry("第一行\n今天见面，再见")],
+  };
+  const result = plan({ doc, mode: "caret", caret: { locale: "original", offset: 3 } });
+  assert.equal(result.cutTime, 2.5);
+  assert.deepEqual(result.parts.original, ["a\nb", "👩‍💻"]);
+  assert.deepEqual(result.parts.translated, ["第一行\n今天见面，", "再见"]);
+});

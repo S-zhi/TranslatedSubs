@@ -252,3 +252,57 @@ test("scrolling away retains the cursor, undo invalidates it, and unmount commit
   await key({ key: "y" });
   assert.equal(read()[0][0], "pending");
 });
+
+test("history tooltips use platform shortcuts", async t => {
+  let platform = "Win32";
+  t.mock.getter(globalThis, "navigator", () => ({ platform }));
+  const { nodes } = await setup(t);
+  assert.equal(nodes.Undo.title, "Ctrl+Z");
+  assert.equal(nodes.Redo.title, "Ctrl+Shift+Z");
+  platform = "MacIntel";
+  initEditor();
+  await tick();
+  assert.equal(nodes.Undo.title, "⌘Z");
+  assert.equal(nodes.Redo.title, "⇧⌘Z");
+});
+
+test("undo and redo mount, locate and briefly highlight a distant translated row", async t => {
+  const { nodes, rows, key } = await setup(t, 2000);
+  const scroll = async top => {
+    nodes.Subs.scrollTop = top;
+    await nodes.Subs.dispatch("scroll");
+  };
+  await scroll(100000);
+  const row = rows()[7];
+  const index = row.dataset.index;
+  const input = row.querySelector('[data-locale="translated"]');
+  const original = input.value;
+  input.value = "修改";
+  await input.dispatch("input");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const redo of [false, true]) {
+    await scroll(0);
+    assert.ok(!rows().some(r => r.dataset.index === index));
+    await key({ shiftKey: redo });
+    assert.ok(nodes.Subs.scrollTop > 0);
+    const restored = rows().find(r => r.dataset.index === index);
+    assert.equal(restored.querySelector('[data-locale="translated"]').value, redo ? "修改" : original);
+    assert.ok(restored.classList.contains("is-history-change"));
+    t.mock.timers.tick(1500);
+    assert.ok(!restored.classList.contains("is-history-change"));
+  }
+});
+
+test("redoing a last-row deletion highlights the nearest remaining row", async t => {
+  const { rows, op, key } = await setup(t, 2);
+  await op("delete", 1);
+  await key();
+  assert.ok(rows()[1].classList.contains("is-history-change"));
+  await key({ shiftKey: true });
+  assert.equal(rows().length, 1);
+  assert.ok(rows()[0].classList.contains("is-history-change"));
+  await op("delete");
+  await key();
+  await key({ shiftKey: true });
+  assert.equal(rows().length, 0);
+});
