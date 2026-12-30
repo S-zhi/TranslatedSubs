@@ -167,9 +167,9 @@ function syncMeta(row, t, { force = false } = {}) {
   row.dataset.metaSig = sig;
   renderMetaTags(row, t);
   const meta = row.querySelector(".qrow__meta");
-  if (t.canResumeDownload) meta?.append(tag("可继续下载"));
-  if (t.downloadSettings) meta?.append(tag(t.downloadSettings === "latest" ? "使用最新下载设置" : "沿用原任务设置"));
-  if (t.proxyFromInstance) meta?.append(tag("代理来自插件实例配置"));
+  if (t.canResumeDownload) meta?.append(tag(translate("可继续下载")));
+  if (t.downloadSettings) meta?.append(tag(translate(t.downloadSettings === "latest" ? "使用最新下载设置" : "沿用原任务设置")));
+  if (t.proxyFromInstance) meta?.append(tag(translate("代理来自插件实例配置")));
 }
 
 function updateRow(row, t, { forceLocaleRefresh = false } = {}) {
@@ -292,13 +292,14 @@ function fillError(dyn, t) {
   if (!box) return;
   const hint = errorHint(t.error, t.errorCode);
   box.innerHTML =
-    `<b>${escapeHtml(t.error || translate("处理失败"))}</b>` +
+    `<b>${escapeHtml(translate(t.error || "处理失败"))}</b>` +
     (hint ? `<div class="qrow__hint">${hint}</div>` : "");
   appendDownloadLink(box, t.errorCode);
 }
 
 export function errorHint(msg, code) {
-  if (downloadHint(code)) return downloadHint(code);
+  const hint = downloadHint(code);
+  if (hint) return hint;
   if (code === "unauthorized" || code === "missing_api_key")
     return translate("API Key 无效或未设置，请检查设置页中的业务配置或翻译引擎设置");
   if (code === "rate_limited")
@@ -416,10 +417,10 @@ export function chooseRetrySettings() {
   const dialog = document.createElement("dialog");
   dialog.className = "download-retry";
   dialog.innerHTML = `<form method="dialog">
-    <h3>重试下载</h3>
-    <button class="btn btn--primary" value="latest" autofocus>使用最新下载设置</button>
-    <button class="btn btn--ghost" value="original">沿用原任务设置</button>
-    <button class="btn btn--ghost" value="">取消</button>
+    <h3>${escapeHtml(translate("重试下载"))}</h3>
+    <button class="btn btn--primary" value="latest" autofocus>${escapeHtml(translate("使用最新下载设置"))}</button>
+    <button class="btn btn--ghost" value="original">${escapeHtml(translate("沿用原任务设置"))}</button>
+    <button class="btn btn--ghost" value="">${escapeHtml(translate("取消"))}</button>
   </form>`;
   document.body.append(dialog);
   return new Promise(resolve => {
@@ -439,7 +440,8 @@ async function retry(t) {
     await retryTask(t.id, mode);
     toast(translate("已重新加入队列"), "ph-arrow-clockwise");
   } catch (e) {
-    toast(e.message || translate("重试失败"), "ph-warning-circle");
+    const message = e.detail === "下载代理地址无效或含有不支持的凭据" ? translate(e.detail) : e.message;
+    toast(message || translate("重试失败"), "ph-warning-circle");
   }
 }
 

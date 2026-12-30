@@ -175,3 +175,93 @@ test("preview view strings and templates translate in every supported locale", (
     }
   }
 });
+
+test("download settings, backend messages and retry copy are complete in all locales", () => {
+  const keys = [
+    "下载与网络",
+    "用于链接探测和新下载。正在运行的下载不受影响。",
+    "Cookies",
+    "使用方式",
+    "仅在需要时重试（推荐）",
+    "始终携带",
+    "停用",
+    "导入 cookies.txt",
+    "支持 Netscape 格式，最大 5 MB。仅为您有权访问的内容导入登录信息。副本保存在运行后端的设备上。",
+    "浏览器",
+    "读取浏览器",
+    "重新读取",
+    "下载代理",
+    "支持 HTTP、HTTPS、SOCKS4、SOCKS4a 和 SOCKS5，不支持用户名和密码。测试仅通过填写的代理连接 YouTube，不会保存。",
+    "测试代理",
+    "保存代理",
+    "清除",
+    "前往下载与网络设置",
+    "可继续下载",
+    "使用最新下载设置",
+    "沿用原任务设置",
+    "代理来自插件实例配置",
+    "重试下载",
+    "浏览器 · ⟦1⟧",
+    "⟦1⟧ 条 · ⟦2⟧",
+    "导入文件",
+    "后台配置的外部文件",
+    "文件不可读或格式无效",
+    "处理中…",
+    "设置已更新",
+    "操作失败，请重试",
+    "下载设置操作失败",
+    "确认保存并替换当前 Cookie？",
+    "读取 ⟦1⟧ 登录信息并保存副本？仅用于您有权访问的内容。",
+    "删除应用副本或解除外部引用？不会删除浏览器登录信息或外部文件。",
+    "连接成功 · ⟦1⟧ ms",
+    "连接超时",
+    "代理需要认证，暂不支持用户名或密码",
+    "代理地址无效",
+    "连接失败，请检查代理",
+    "站点要求登录或验证，请检查 Cookie 设置。",
+    "站点拒绝访问（403），请检查访问权限、地区限制或代理。",
+    "请求过于频繁（429），请等待后再试。",
+    "网络连接失败，请检查网络或代理设置。",
+    "此链接需要登录或身份验证，请检查 Cookie 设置",
+    "站点拒绝访问（403），请检查访问权限、地区或网络设置",
+    "容器、远程或共享环境不可读取浏览器，请导入 cookies.txt",
+    "请检查请求字段和文件格式",
+    "文件超过 5 MB",
+    "Cookie 文件为空",
+    "请导入 Netscape 格式的 cookies.txt",
+    "未找到 Cookie 条目",
+    "请填写 HTTP 或 SOCKS 代理地址",
+    "暂不支持包含用户名或密码的代理",
+    "无法保存 Cookie，请检查目录权限",
+    "请选择支持的浏览器并确认读取",
+    "此环境不可读取浏览器，请导入 cookies.txt",
+    "无法读取或解密浏览器数据，请检查权限或改用导入 cookies.txt",
+    "请选择 Cookie 使用方式",
+    "已解除引用，文件删除失败，请检查权限",
+    "Cookie 文件不可读，请检查权限",
+    "Cookie 文件不可读或格式无效",
+    "视频下载失败",
+    "下载过程中出错",
+    "探测失败，请检查网络与 Cookie 设置",
+    "探测失败，请检查下载与网络设置",
+    "下载代理地址无效或含有不支持的凭据",
+    "Cookie 策略",
+    "请求过于频繁（429），请等待后再试",
+    "网络连接失败，请检查网络或代理设置",
+    "文件为空",
+    "链接探测失败",
+    "该链接可能需要登录态或 cookies",
+    "yt-dlp 无法解析这个链接",
+  ];
+  for (const locale of Object.keys(LOCALIZED_TEXT)) {
+    for (const key of keys) {
+      const catalog = key.includes("⟦") ? LOCALIZED_TEMPLATES : LOCALIZED_TEXT;
+      const target = catalog[locale][key];
+      assert.ok(target?.trim(), `${locale}: ${key}`);
+      assert.doesNotMatch(target, /\p{Script=Han}/u, `${locale}: ${key}`);
+      const source = key.replaceAll("⟦1⟧", "42").replaceAll("⟦2⟧", "example.test (42)");
+      assert.equal(translate(source, locale), target.replaceAll("⟦1⟧", "42").replaceAll("⟦2⟧", "example.test (42)"));
+      assert.equal(translate(source, "zh-CN"), source);
+    }
+  }
+});

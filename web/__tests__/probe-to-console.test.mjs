@@ -430,3 +430,30 @@ test("console consumes probe prefill, skips redundant probe on submit, and handl
   assert.equal(dom.urlInput.value, "https://example.com/ja-video");
   assert.equal(probeCalls, 0);
 });
+
+test("failed probes render localized download hints, actions and history details", async () => {
+  const { setLocale, translate } = await import("../js/i18n.js");
+  const original = globalThis.document;
+  const doc = new MockDocument();
+  doc.documentElement = {};
+  doc.getElementById = () => null;
+  globalThis.document = doc;
+  const result = {
+    ok: false, url: "https://example.com/fail", errorCode: "download_rate_limited",
+    reason: "链接探测失败", detail: "请求过于频繁（429），请等待后再试", createdAt: Date.now(),
+  };
+  try {
+    setLocale("fr", { persist: false });
+    const box = new MockElement();
+    renderResult(box, result, result.url);
+    const body = box.children[1];
+    assert.equal(body.children[1].textContent, translate("请求过于频繁（429），请等待后再试。"));
+    assert.equal(body.children[2].textContent, translate("前往下载与网络设置"));
+    const summary = renderHistoryItem(result, {}).children[2];
+    assert.equal(summary.textContent, translate(result.reason));
+    assert.equal(summary.children.at(-1).textContent, translate(result.detail));
+  } finally {
+    setLocale("zh-CN", { persist: false });
+    globalThis.document = original;
+  }
+});

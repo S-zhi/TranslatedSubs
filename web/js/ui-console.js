@@ -1,4 +1,5 @@
-import { appendDownloadLink, downloadHint } from "./ui-download-settings.js";
+import { setTranslatedText } from "./i18n.js";
+import { appendDownloadLink, downloadHintSource } from "./ui-download-settings.js";
 /* 任务控制台：参数初始化 + URL 校验 + 提交 */
 
 import { desktopTaskPayload } from "./desktop.js";
@@ -674,14 +675,14 @@ export function initConsole({ desktop = null } = {}) {
     // 更新 URL 提示区域及错误样式。
     bar.classList.toggle("is-error", isError);
     hint.classList.toggle("is-error", isError);
-    hint.textContent = message;
+    setTranslatedText(hint, message);
   }
 
   function setProbeState(status, message, isError = false, result = null) {
     // 更新当前探针状态并刷新按钮与提示。
     probeState.status = status;
     probeState.result = result;
-    setUrlHint(downloadHint(result?.errorCode) || message, isError);
+    setUrlHint(downloadHintSource(result?.errorCode) || message, isError);
     if (isError) appendDownloadLink(hint, result?.errorCode);
     syncSubmitDisabled();
   }

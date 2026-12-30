@@ -125,6 +125,16 @@ export function translate(source, selectedLocale = locale) {
   return source;
 }
 
+// Keep the original for subsequent locale changes even when rendering synchronously.
+export function setTranslatedText(element, source) {
+  element.textContent = translate(source);
+  const node = element.firstChild;
+  if (node?.nodeType === 3) {
+    originals.set(node, source);
+    lastRendered.set(node, node.nodeValue);
+  }
+}
+
 function languageOption(option) {
   if (!option.parentElement?.matches("#sourceLang, #targetLang")) return null;
   if (option.value === "auto") return translate("自动检测");
