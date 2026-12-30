@@ -181,11 +181,12 @@ def _style_line(
     margin_h: int,
     margin_v: int,
 ) -> tuple[str, int]:
-    font_size = max(14, round(base_dim * float(spec["font_ratio"])))
+    font_size = max(spec.get("minimum", 14), round(base_dim * float(spec["font_ratio"])))
+    family = spec.get("family", _ASS_FONT_NAME)
     outline = round(float(spec["outline"]) * scale, 2)
     shadow = round(float(spec["shadow"]) * scale, 2)
     line = (
-        f"Style: {name},{_ASS_FONT_NAME},{font_size},"
+        f"Style: {name},{family},{font_size},"
         f"{spec['primary_colour']},&H000000FF,{spec['outline_colour']},{spec['back_colour']},"
         f"{spec['bold']},0,0,0,100,100,0,0,{spec['border_style']},"
         f"{outline:.2f},{shadow:.2f},2,{margin_h},{margin_h},{margin_v},1"
@@ -197,6 +198,9 @@ def build_ass(
     subtitles: Sequence[Subtitle],
     *,
     style: str | None = None,
+    style_snapshot: dict | None = None,
+    font_id: str | None = None,
+    coverage: dict | None = None,
     play_res_x: int = DEFAULT_PLAY_RES_X,
     play_res_y: int = DEFAULT_PLAY_RES_Y,
     margin: int | None = None,
@@ -210,7 +214,16 @@ def build_ass(
     base_dim = min(res_x, res_y)
     scale = max(0.5, base_dim / float(DEFAULT_PLAY_RES_Y))
 
-    _, preset = resolve_ass_style(style)
+    custom = None
+    if style_snapshot is not None:
+        from src.core.subtitle_style import validate_snapshot
+        snapshot = validate_snapshot(style_snapshot)
+        chosen = snapshot["selection"]
+        preset = snapshot["metrics"]
+        if chosen.get("style", snapshot["template"]) != snapshot["template"]:
+            custom = chosen["style"]
+    else:
+        _, preset = resolve_ass_style(style)
     base_margin_v = (
         max(0, int(margin))
         if margin is not None
@@ -258,6 +271,10 @@ def build_ass(
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
+
+    if custom:
+        from src.core.custom_ass import render
+        return render(header, subtitles, snapshot, font_id, res_x, res_y, is_bilingual, coverage)
 
     events: list[str] = []
     for sub in subtitles:

@@ -292,6 +292,7 @@ class _CreationPrep:
     """create 前奏的中间结果：选实例、runtime 快照、plan JSON、生效的模型三元组。"""
 
     plugin_plan_json: str
+    style_fields: dict
     runtime_config_json: str | None
     runtime_snapshot: dict[str, Any] | None
     model: str
@@ -384,6 +385,18 @@ def _prepare_creation(
     if pre_plan_check is not None:
         pre_plan_check()
 
+    from src.core.subtitle_style import freeze, preset, style_fields
+    snapshot = None
+    if need_subtitle:
+        business = (runtime_snapshot or {}).get("business")
+        if business is None:
+            business = config_snapshot.values["business"] if config_snapshot else {}
+        try:
+            chosen = preset(subtitle_style) if subtitle_style else business.get("default_subtitle_style")
+            snapshot = freeze(chosen if chosen is not None else preset())
+        except ValueError as exc:
+            raise error_422("无效的字幕样式") from exc
+    subtitle_style = snapshot["selection"].get("preset") if snapshot else None
     plugin_plan_json = _resolve_creation_plan(
         source_type=source_type,
         source_lang=source_lang,
@@ -410,7 +423,16 @@ def _prepare_creation(
         plugin_manager=plugin_manager,
         instance_selection=instance_selection,
     )
+    if snapshot:
+        plan = parse_plugin_plan(plugin_plan_json)
+        slot = plan["slots"].get("render.subtitle")
+        if slot and slot["plugin_id"] == "builtin.ffmpeg_render":
+            slot["config"]["styleSnapshot"] = snapshot
+            plugin_plan_json = serialize_plugin_plan(plan)
+        elif slot and snapshot["selection"]["kind"] == "custom" and burn == "hard":
+            raise error_422("渲染插件不支持自定义字幕样式")
     return _CreationPrep(
+        style_fields=style_fields(snapshot) if snapshot else {},
         plugin_plan_json=plugin_plan_json,
         runtime_config_json=runtime_config_json,
         runtime_snapshot=runtime_snapshot,
@@ -479,7 +501,7 @@ def create_url_task(
         tts_enabled=body.ttsEnabled,
         tts_voice=(prep.runtime_snapshot or {}).get("tts", {}).get("voice") or prep.tts_voice,
         original_voice_mode=body.originalVoiceMode,
-        subtitle_style=subtitle_style,
+        **prep.style_fields,
         plugin_plan_json=prep.plugin_plan_json,
         runtime_config_json=prep.runtime_config_json,
         webhook_url=getattr(body, "webhookUrl", None),
@@ -588,7 +610,7 @@ def create_upload_task(
         tts_enabled=tts_enabled,
         tts_voice=tts_voice,
         original_voice_mode=original_voice_mode,
-        subtitle_style=normalized_style,
+        **prep.style_fields,
         plugin_plan_json=prep.plugin_plan_json,
         runtime_config_json=prep.runtime_config_json,
     )

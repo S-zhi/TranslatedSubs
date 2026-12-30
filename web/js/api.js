@@ -907,9 +907,40 @@ const RealApi = {
     return res.json();
   },
 
+  async subtitleFont(id, weight, fingerprint) {
+    const url = `/api/settings/subtitle-styles/fonts/${encodeURIComponent(id)}/${weight}?v=${encodeURIComponent(fingerprint)}`;
+    const res = await request(this.base, url, { requestTimeoutMs: 60000 });
+    if (!res.ok) throw new Error("字幕字体不可用");
+    return res.arrayBuffer();
+  },
+
+  async subtitleStyles() {
+    const res = await request(this.base, "/api/settings/subtitle-styles");
+    if (!res.ok) throw await readError(res, "样式加载失败");
+    return res.json();
+  },
+
+  async taskStyle(id, update) {
+    const res = await request(this.base, `/api/tasks/${encodeURIComponent(id)}/subtitle-style`,
+      update ? { method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(update) } : {});
+    if (!res.ok) throw await readError(res, update ? "样式保存失败" : "样式加载失败");
+    return res.json();
+  },
+
+  async setDefaultStyle(selection, revision) {
+    const res = await request(this.base, "/api/settings/runtime", {
+      method: "PATCH", headers: { "Content-Type": "application/json", "If-Match": String(revision) },
+      body: JSON.stringify({ default_subtitle_style: selection }),
+    });
+    if (!res.ok) throw await readError(res, "样式保存失败");
+    return res.json();
+  },
+
   // 基于当前 translated.srt 重新烧录成品；mode 可选覆盖任务设置
   async reburnSubtitles(id, payload = {}) {
     const res = await request(this.base, `/api/tasks/${id}/subtitles/burn`, {
+      requestTimeoutMs: 60 * 60 * 1000,
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),

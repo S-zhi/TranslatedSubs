@@ -118,6 +118,7 @@ class SubtitleMcpTools:
         target_lang: str = "zh-CN",
         mode: Literal["mono", "bilingual"] = "mono",
         burn: Literal["hard", "soft"] = "hard",
+        subtitle_style: Literal["classic_bilingual", "dark_box", "mobile_large"] | None = None,
         model: str = "local:tiny",
         need_subtitle: bool = True,
         engine: str | None = None,
@@ -180,6 +181,8 @@ class SubtitleMcpTools:
                 "engine": selected_engine,
                 "needSubtitle": need_subtitle,
             }
+            if need_subtitle and subtitle_style:
+                payload["subtitleStyle"] = subtitle_style
             if quality is not None:
                 payload["quality"] = quality.strip()
             data = await self.api.create_task(payload)
@@ -488,6 +491,7 @@ def register_tools(server: Any, api: BusinessApiClient | None = None) -> Subtitl
                 ),
             ),
         ] = "hard",
+        subtitle_style: Literal["classic_bilingual", "dark_box", "mobile_large"] | None = None,
         model: Annotated[
             str,
             Field(description="语音识别模型名称，默认 local:tiny。"),
@@ -522,6 +526,7 @@ def register_tools(server: Any, api: BusinessApiClient | None = None) -> Subtitl
             target_lang=target_lang,
             mode=mode,
             burn=burn,
+            subtitle_style=subtitle_style,
             model=model,
             need_subtitle=need_subtitle,
             engine=engine,

@@ -2,6 +2,8 @@
  * 数据走 Api.getSubtitles / saveSubtitlesBatch / reburnSubtitles。
  */
 
+import { createStylePanel } from "./ui-subtitle-style.js";
+import { translate } from "./i18n.js";
 import { LANG_LABEL } from "./constants.js";
 import { $, el, escapeHtml } from "./utils.js";
 import { state, subscribe, setEditorDirty } from "./store.js";
@@ -37,6 +39,7 @@ let readinessPromise = null;
 let loadSeq = 0;
 let initSeq = 0;
 let dirty = false;
+let stylePanel = null;
 let unsubscribeStore = null;
 const savingTaskIds = new Set();
 const reburningTaskIds = new Set();
@@ -64,6 +67,7 @@ export function initEditor() {
   currentVersion = null;
   selectedBurnMode = null;
   styleTaskId = null;
+  stylePanel = null;
   hardBurnSupported = null;
   readinessPromise = null;
   savingTaskIds.clear();
@@ -124,6 +128,15 @@ export function initEditor() {
     trackSelect: $("#editorPlayerTrack"),
     isActiveView: () => state.view === "editor",
     getEntries: combinedEntries,
+    getCues: () => currentDoc?.translated || [],
+    getPreview: () => stylePanel?.preview,
+    fullscreenBtn: $("#styleFullscreen"),
+    sourceMissing(missing) {
+      const hint = $("#styleSourceHint");
+      if (hint) hint.textContent = missing ? "源视频不可用，仅可预览示例，无法重烧。" : "";
+      stylePanel?.setMissing(missing);
+      syncActionControls();
+    },
     onActiveChange: (nextIndex, { follow } = {}) => {
       const prev = activePlayIndex;
       activePlayIndex = nextIndex;
@@ -203,6 +216,9 @@ export function initEditor() {
   versionSelect?.addEventListener("change", () => onVersionChange());
   burnModeSelect?.addEventListener("change", () => {
     selectedBurnMode = normalizeBurnMode(burnModeSelect.value, defaultTaskBurnMode());
+    syncActionControls();
+    playerCtrl?.showSource();
+    playerCtrl?.syncEntries();
   });
   railToggle.addEventListener("click", toggleRail);
   setRailCollapsed(readRailCollapsed());
@@ -246,6 +262,7 @@ function resetEditorSelection() {
   currentVersion = null;
   selectedBurnMode = null;
   styleTaskId = null;
+  stylePanel = null;
   activePlayIndex = -1;
   activeLoopIndex = -1;
   searchMatchSet = new Set();
@@ -345,6 +362,8 @@ function selectTask(id) {
   activeLoopIndex = -1;
   searchMatchSet = new Set();
   currentSearchIndex = -1;
+  stylePanel = null;
+  playerCtrl?.reset();
   currentDoc = null; // 强制重拉
   resetHistory();
   if (versionInput) versionInput.value = "";
@@ -361,6 +380,11 @@ function syncStyleSelectForTask(taskId) {
   const taskStyle = task?.subtitleStyle || "";
   const hasOption = Array.from(styleSelect.options || []).some((opt) => opt.value === taskStyle);
   styleSelect.value = hasOption ? taskStyle : "";
+  const hint = $("#styleSourceHint");
+  if (hint) hint.textContent = "";
+  const current = () => currentTaskId === taskId && stylePanel === panel;
+  const panel = createStylePanel(task, styleSelect, playerCtrl, syncDirty, current);
+  stylePanel = panel;
 }
 
 /* ---------- 数据加载 ---------- */
@@ -426,7 +450,7 @@ async function onVersionChange() {
   const prevVersion = currentVersion;
   const nextVersion = (versionSelect.value || "").trim() || null;
   if (nextVersion === prevVersion) return;
-  if (dirty && !confirm("当前修改尚未保存，切换版本会丢失。确定继续？")) {
+  if (!history.isSaved(currentDoc) && !confirm("当前修改尚未保存，切换版本会丢失。确定继续？")) {
     versionSelect.value = prevVersion || "";
     return;
   }
@@ -946,12 +970,12 @@ export function normalizeBurnMode(mode, fallback = "hard") {
 
 export function buildReburnConfirmMessage({ dirty: isDirty = false, mode = "hard", hardBurnSupported: canHardBurn = null } = {}) {
   const normalizedMode = normalizeBurnMode(mode);
-  const modeLabel = normalizedMode === "soft" ? "软字幕" : "硬字幕";
+  const modeLabel = translate(normalizedMode === "soft" ? "软字幕" : "硬字幕");
   const base = isDirty
     ? `检测到未保存的字幕修改，是否先保存覆盖当前字幕再以${modeLabel}重新烧录？`
     : `将基于当前 translated.srt 以${modeLabel}重新烧录并生成成品视频。确定继续？`;
   if (normalizedMode === "hard" && canHardBurn === false) {
-    return `${base}\n提示：当前环境 FFmpeg 未检测到 libass（subtitles 滤镜），硬字幕烧录可能失败，建议切换为软字幕。`;
+    return translate(base) + "\n" + translate("提示：当前环境 FFmpeg 未检测到 libass（subtitles 滤镜），硬字幕烧录可能失败，建议切换为软字幕。");
   }
   return base;
 }
@@ -977,9 +1001,10 @@ function syncActionControls() {
   if (undoBtn) undoBtn.disabled = isSaving || isReburning || !history.canUndo();
   if (redoBtn) redoBtn.disabled = isSaving || isReburning || !history.canRedo();
   if (saveBtn) saveBtn.disabled = isSaving || isReburning;
-  if (reburnBtn) reburnBtn.disabled = isSaving || isReburning;
+  stylePanel?.setMode(selectedBurnMode || defaultTaskBurnMode(), isReburning || isSaving);
+  if (reburnBtn) reburnBtn.disabled = isSaving || isReburning || !!stylePanel?.blocked;
   if (burnModeSelect) burnModeSelect.disabled = isReburning;
-  if (styleSelect) styleSelect.disabled = isReburning;
+  if (styleSelect && !stylePanel) styleSelect.disabled = isReburning || selectedBurnMode === "soft";
 }
 
 function updateBurnModeControlHint() {
@@ -1078,6 +1103,7 @@ function resetHistory() {
 }
 
 function handleHistoryKey(event) {
+  if (event.target?.closest?.("#stylePanel")) return;
   if (state.view !== "editor" || event.altKey || !(event.metaKey || event.ctrlKey)) return;
   if (event.isComposing || event.keyCode === 229) return;
   for (const target of [event.target, document.activeElement]) {
@@ -1116,6 +1142,7 @@ function restoreHistory(direction) {
 }
 
 function markDirty(coalesceKey = null) {
+  playerCtrl?.syncEntries();
   if (!coalesceKey) {
     caret = null;
     history.breakCoalescing();
@@ -1133,10 +1160,10 @@ function syncDirty() {
 }
 
 function clearDirty() {
-  dirty = false;
+  dirty = !!stylePanel?.dirty();
   saveBtn?.classList.remove("btn--accent");
   saveBtn?.classList.add("btn--ghost");
-  setEditorDirty(false);
+  setEditorDirty(dirty);
 }
 
 async function saveDocument({
@@ -1249,6 +1276,8 @@ export async function onReburn() {
     defaultTaskBurnMode(targetTaskId, targetDoc),
   );
 
+  const panel = mode === "hard" ? stylePanel : null;
+  if (stylePanel?.blocked) return;
   reburningTaskIds.add(targetTaskId);
   syncActionControls();
   try {
@@ -1259,7 +1288,7 @@ export async function onReburn() {
       if (!validateAllRows("存在非法时间，请修正后再重新烧录", targetDoc)) return;
     }
 
-    const shouldSave = dirty;
+    const shouldSave = !history.isSaved(targetDoc);
     const targetVersion = currentVersion;
     const selectedStyle = (styleSelect?.value || "").trim();
     const confirmMsg = buildReburnConfirmMessage({
@@ -1267,7 +1296,8 @@ export async function onReburn() {
       mode,
       hardBurnSupported,
     });
-    if (!confirm(confirmMsg)) return;
+    const styleMessage = panel ? "\n" + translate("保存并使用样式：⟦1⟧").replace("⟦1⟧", translate(panel.label)) : "";
+    if (!confirm(translate(confirmMsg) + styleMessage)) return;
     if (opInitSeq !== initSeq || !isActiveDocument(targetTaskId, targetDoc, targetLoadSeq)) return;
 
     if (shouldSave) {
@@ -1285,16 +1315,37 @@ export async function onReburn() {
 
     if (opInitSeq !== initSeq || !isEditableTask(targetTaskId)) return;
     const payload = { mode };
-    if (selectedStyle) {
+    if (panel) {
+      if (!isActiveDocument(targetTaskId, targetDoc, targetLoadSeq)) return;
+      try { payload.expectedStyleRevision = await panel.save(); }
+      catch (e) {
+        if (panel === stylePanel) {
+          if (shouldSave) toast("字幕已保存，样式保存失败，未重烧。");
+          else toast(e.status === 409 ? "样式已更改，请重新加载" : "样式保存失败");
+        }
+        return;
+      }
+      if (panel !== stylePanel || !isActiveDocument(targetTaskId, targetDoc, targetLoadSeq)
+          || !history.isSaved(targetDoc) || panel.dirty()) return;
+    } else if (mode === "hard" && selectedStyle) {
       payload.subtitleStyle = selectedStyle;
     }
     const res = await Api.reburnSubtitles(targetTaskId, payload);
+    if (opInitSeq === initSeq && isActiveDocument(targetTaskId, targetDoc, targetLoadSeq)) {
+      stylePanel?.published(payload.expectedStyleRevision ?? null);
+      targetDoc.burn = mode;
+      if (playerCtrl?.getState().videoKind === "video") {
+        void playerCtrl.loadTask(state.tasks.find(t => t.id === targetTaskId));
+      }
+    }
     if (opInitSeq === initSeq) {
       toast(`已重新烧录 ${res.outputPath}（${res.mode}）`, "ph-fire");
     }
   } catch (e) {
     if (opInitSeq === initSeq) {
-      toast(e.message || "重新烧录失败", "ph-warning-circle");
+      const reason = typeof e.detail === "string" ? translate(e.detail) : "";
+      const message = panel ? translate("重烧失败，已保留样式和旧成片。") + reason : e.message || "重新烧录失败";
+      toast(message, "ph-warning-circle");
     }
   } finally {
     if (opInitSeq === initSeq) {

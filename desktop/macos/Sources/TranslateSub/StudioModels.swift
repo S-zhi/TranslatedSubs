@@ -20,6 +20,15 @@ struct StudioTask: Decodable, Identifiable, Equatable {
     let mode: String
     let burn: String
     let needSubtitle: Bool
+    let subtitleStyle: String?
+    let subtitleStyleLabel: String?
+    let subtitleStyleRevision: Int?
+    let renderedStyleRevision: Int?
+
+    var styleSummary: String {
+        let name = subtitleStyleLabel ?? subtitleStyle ?? "跟随任务设置"
+        return "字幕样式 · " + name
+    }
 
     var displayTitle: String {
         if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return title }

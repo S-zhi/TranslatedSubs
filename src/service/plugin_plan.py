@@ -48,7 +48,7 @@ _SLOT_CONFIG_KEYS = {
         "batch_size", "local_batch_size", "timeout_seconds", "concurrency",
     },
     "tts": {"voice", "target_lang", "bilingual", "speed", "model_id", "output_format"},
-    "render.subtitle": {"mode", "style"},
+    "render.subtitle": {"mode", "style", "styleSnapshot", "styleFingerprint"},
     "render.dub_mux": {"original_voice_mode"},
 }
 
@@ -106,6 +106,10 @@ def validate_plugin_plan(value: object) -> dict[str, Any]:
         if not isinstance(config, dict) or set(config) - _SLOT_CONFIG_KEYS[purpose]:
             raise ValueError(f"invalid configuration keys in slot: {purpose}")
         for key, item in config.items():
+            if purpose == "render.subtitle" and key == "styleSnapshot":
+                from src.core.subtitle_style import validate_snapshot
+                validate_snapshot(item)
+                continue
             if item is not None and not isinstance(item, (str, int, float, bool)):
                 raise ValueError(f"plugin configuration must use JSON scalar values: {purpose}.{key}")
             if isinstance(item, float) and not math.isfinite(item):

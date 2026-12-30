@@ -61,6 +61,10 @@ class FFmpegRenderSession(BuiltinSessionBase):
             raise self._error("invalid_input", "render request identity does not match invocation")
         if valid_subtitle:
             expected_config: dict[str, object] = {"mode": request.mode}
+            if request.style_snapshot is not None:
+                expected_config["styleSnapshot"] = request.style_snapshot
+            if request.style_fingerprint is not None:
+                expected_config["styleFingerprint"] = request.style_fingerprint
             if request.style is not None or "style" in self._config:
                 expected_config["style"] = request.style
         else:
@@ -128,10 +132,14 @@ class FFmpegRenderSession(BuiltinSessionBase):
                 )
                 if "cancel_check" in burn_params or has_var_kw:
                     burn_kwargs["cancel_check"] = self._check_cancelled
-                if request.style is not None:
+                if request.style_snapshot and ("style_snapshot" in burn_params or has_var_kw):
+                    burn_kwargs["style_snapshot"] = request.style_snapshot
+                if request.style is not None and ("style" in burn_params or has_var_kw):
                     burn_kwargs["style"] = request.style
                 if request.bilingual is not None and ("bilingual" in burn_params or has_var_kw):
                     burn_kwargs["bilingual"] = request.bilingual
+                if "verify_output" in burn_params and request.output_video.name.startswith(".reburn-"):
+                    burn_kwargs["verify_output"] = request.mode == "soft" or request.style_snapshot is not None
                 if "persist_ass" in burn_params or has_var_kw:
                     burn_kwargs["persist_ass"] = (
                         request.output_video.name == output_video_filename(request.mode)
@@ -146,7 +154,7 @@ class FFmpegRenderSession(BuiltinSessionBase):
                 output = Path(result.output_path).resolve()
                 if output != request.output_video.resolve() or not self._nonempty(output):
                     raise self._error("invalid_result", "subtitle renderer produced an invalid output")
-                return SubtitleRenderResult(video_path=output)
+                return SubtitleRenderResult(video_path=output, ass_text=getattr(result, "ass_text", None))
             mixed = self._mix_audio(request)
             self._mux_video(request, mixed)
             self._check_cancelled()

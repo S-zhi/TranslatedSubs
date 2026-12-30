@@ -1,5 +1,6 @@
 /* 字幕编辑器音画联动播放器与纯计算辅助函数。 */
 
+import { activeCues, contentRect, paint } from "./subtitle-preview.js";
 import { Api, USE_MOCK } from "./api.js";
 import { isVideoKnownMissing, checkVideoAvailability } from "./ui-preview.js";
 
@@ -101,6 +102,10 @@ export function createEditorPlayerController({
   trackSelect,
   isActiveView = () => true,
   getEntries = () => [],
+  getCues = () => [],
+  getPreview = () => null,
+  sourceMissing = () => {},
+  fullscreenBtn,
   onActiveChange = () => {},
   onLoopChange = () => {},
 } = {}) {
@@ -114,6 +119,65 @@ export function createEditorPlayerController({
   let rafScheduled = false;
   let listenersBound = false;
   let keydownHandler = null;
+  let overlay, observer, lastPaint;
+  function redraw(force = true) {
+    const v = videoEl;
+    if (!v?.videoWidth || !overlay || videoKind !== "source") return;
+    const cues = activeCues(getCues(), v.currentTime);
+    const signature = JSON.stringify(cues);
+    if (!force && signature === lastPaint) return;
+    lastPaint = signature;
+    const rect = contentRect(v.getBoundingClientRect(), stageEl.getBoundingClientRect(),
+      v.videoWidth, v.videoHeight);
+    rect.left -= stageEl.clientLeft;
+    rect.top -= stageEl.clientTop;
+    const bilingual = currentTask.mode === "bilingual";
+    const preview = getPreview();
+    paint(overlay, rect, cues, bilingual, preview);
+    const warning = document.querySelector?.("#styleLayoutHint");
+    if (warning) {
+      const ambiguous = bilingual && cues.some(c => c.text.trim().split(/\r?\n/).filter(s => s.trim()).length !== 2);
+      warning.textContent = !preview ? "" : overlay.scrollHeight > overlay.clientHeight
+        ? "字幕超出画面，请减小字号或底部边距" : ambiguous ? "双语字幕无法拆为两行，保留原顺序" : "";
+    }
+  }
+
+  function switchTrack(kind) {
+    if (!currentTask || (videoKind === kind && videoEl)) return;
+    const previous = videoEl && {
+      time: videoEl.currentTime, playing: !videoEl.paused, rate: videoEl.playbackRate,
+      volume: videoEl.volume, muted: videoEl.muted,
+    };
+    videoKind = kind;
+    void loadTask(currentTask, previous);
+  }
+
+  function releaseVideo() {
+    observer?.disconnect();
+    const warning = document.querySelector?.("#styleLayoutHint");
+    if (warning) warning.textContent = "";
+    videoEl?.pause?.();
+    overlay = videoEl = lastPaint = null;
+  }
+
+  function toggleExpanded() {
+    stageEl.classList.toggle("is-expanded");
+    if (stageEl.classList.contains("is-expanded")) {
+      const exit = document.createElement("button");
+      exit.className = "btn exit-preview";
+      exit.textContent = "退出全屏";
+      exit.onclick = toggleExpanded;
+      stageEl.append(exit);
+    } else stageEl.querySelector(".exit-preview")?.remove();
+    redraw();
+  }
+  if (fullscreenBtn) fullscreenBtn.onclick = async () => {
+    if (!videoEl) return;
+    if (stageEl.requestFullscreen) {
+      try { await stageEl.requestFullscreen(); return; } catch { /* page fallback */ }
+    }
+    toggleExpanded();
+  };
 
   function renderButtons() {
     if (followBtn) {
@@ -148,7 +212,8 @@ export function createEditorPlayerController({
   }
 
   function setStatusMessage(icon, text) {
-    videoEl = null;
+    releaseVideo();
+    if (videoKind === "source" && icon === "ph-video-camera-slash") sourceMissing(true);
     if (stageEl) {
       stageEl.replaceChildren();
       const box = document.createElement("div");
@@ -175,6 +240,7 @@ export function createEditorPlayerController({
       videoEl.currentTime = restartAt;
       return;
     }
+    redraw(false);
     const nextIdx = findActiveIndex(entries, videoEl.currentTime);
     if (nextIdx !== activeIndex) {
       setActiveIndex(nextIdx, { follow: followEnabled });
@@ -191,7 +257,9 @@ export function createEditorPlayerController({
     requestAnimationFrame(() => processTimeUpdate());
   }
 
-  async function loadTask(task) {
+  async function loadTask(task, previous = null) {
+    releaseVideo();
+    stageEl?.classList.remove("is-expanded");
     currentTask = task || null;
     const seq = ++loadSeq;
     activeIndex = -1;
@@ -220,6 +288,11 @@ export function createEditorPlayerController({
       setStatusMessage("ph-flask", "示例模式：无真实视频可试听");
       return;
     }
+    if (videoKind === "video" && fullscreenBtn) {
+      void checkVideoAvailability(Api.downloadUrl(task.id, "source")).then(available => {
+        if (seq === loadSeq && task.id === currentTask?.id) sourceMissing(!available);
+      });
+    }
     if (isVideoKnownMissing(task, videoKind)) {
       setStatusMessage("ph-video-camera-slash", "视频文件不可用");
       return;
@@ -236,6 +309,35 @@ export function createEditorPlayerController({
 
     const video = document.createElement("video");
     video.controls = true;
+    video.playsInline = true;
+    if (fullscreenBtn) video.controlsList?.add("nofullscreen");
+    video.addEventListener("loadedmetadata", () => {
+      if (seq !== loadSeq) return;
+      stageEl?.classList.toggle("is-portrait", video.videoHeight > video.videoWidth);
+      if (videoKind === "source") sourceMissing(false);
+      if (previous) {
+        video.currentTime = previous.time;
+        video.playbackRate = previous.rate;
+        video.volume = previous.volume;
+        video.muted = previous.muted;
+        if (previous.playing) Promise.resolve(video.play()).catch(() => {});
+      }
+      redraw();
+    });
+    video.addEventListener("seeking", processTimeUpdate);
+    video.addEventListener("resize", redraw);
+    video.addEventListener("pause", processTimeUpdate);
+    let running = false;
+    function frame() {
+      if (seq !== loadSeq || video.paused || videoEl !== video) { running = false; return; }
+      running = true;
+      redraw(false);
+      if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(frame);
+      else if (globalThis.requestAnimationFrame) requestAnimationFrame(frame);
+    }
+    video.addEventListener("play", () => {
+      if (videoKind === "source" && !running && video.getBoundingClientRect) frame();
+    });
     video.preload = "metadata";
     video.className = "editor-player__video";
     video.addEventListener("timeupdate", scheduleTimeUpdate);
@@ -249,7 +351,16 @@ export function createEditorPlayerController({
     }, { once: true });
     video.src = url;
     videoEl = video;
-    if (stageEl) stageEl.replaceChildren(video);
+    if (stageEl) {
+      overlay = document.createElement("div");
+      overlay.setAttribute("aria-hidden", "true");
+      stageEl.replaceChildren(video, overlay);
+      if (globalThis.ResizeObserver) {
+        observer = new ResizeObserver(redraw);
+        observer.observe(video);
+        observer.observe(stageEl);
+      }
+    }
     renderButtons();
   }
 
@@ -317,10 +428,11 @@ export function createEditorPlayerController({
     followBtn?.addEventListener("click", () => toggleFollow());
     loopBtn?.addEventListener("click", () => toggleLoop(activeIndex));
     trackSelect?.addEventListener("change", () => {
-      videoKind = trackSelect.value === "source" ? "source" : "video";
-      if (currentTask) void loadTask(currentTask);
+      switchTrack(trackSelect.value === "source" ? "source" : "video");
     });
     if (typeof document.addEventListener === "function") {
+      document.addEventListener("fullscreenchange", redraw);
+      globalThis.window?.addEventListener?.("orientationchange", redraw);
       keydownHandler = (event) => {
         if (!isActiveView() || !currentTask) return;
         if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -337,6 +449,7 @@ export function createEditorPlayerController({
           event.preventDefault?.();
           stepEntry(1);
         } else if (event.key === "Escape") {
+          if (stageEl?.classList.contains("is-expanded")) toggleExpanded();
           if (loopIndex >= 0) {
             loopIndex = -1;
             onLoopChange(-1);
@@ -362,7 +475,11 @@ export function createEditorPlayerController({
     getCurrentTime() {
       return videoEl?.currentTime ?? null;
     },
+    showSource() {
+      if (videoKind !== "source") switchTrack("source");
+    },
     syncEntries() {
+      redraw();
       const next = videoEl ? findActiveIndex(getEntries(), videoEl.currentTime) : activeIndex;
       if (next !== activeIndex) setActiveIndex(next, { follow: false });
       else renderCaption(activeIndex);
@@ -378,7 +495,8 @@ export function createEditorPlayerController({
     reset() {
       loadSeq += 1;
       currentTask = null;
-      videoEl = null;
+      releaseVideo();
+      stageEl?.classList.remove("is-expanded");
       activeIndex = -1;
       loopIndex = -1;
       if (panelEl) panelEl.hidden = true;
@@ -388,6 +506,8 @@ export function createEditorPlayerController({
       this.reset();
       if (keydownHandler && typeof document !== "undefined" && typeof document.removeEventListener === "function") {
         document.removeEventListener("keydown", keydownHandler);
+        document.removeEventListener("fullscreenchange", redraw);
+        globalThis.window?.removeEventListener?.("orientationchange", redraw);
         keydownHandler = null;
       }
       listenersBound = false;

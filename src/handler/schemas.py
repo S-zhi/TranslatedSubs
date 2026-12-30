@@ -278,6 +278,9 @@ class TaskOut(BaseModel):
     ttsStatus: str = "DISABLED"
     ttsError: Optional[str] = None
     subtitleStyle: Optional[str] = None
+    subtitleStyleLabel: Optional[str] = None
+    subtitleStyleRevision: int = 0
+    renderedStyleRevision: Optional[int] = None
     createdAt: int
     updatedAt: int
 
@@ -290,6 +293,7 @@ def to_out(rec: TaskRecord) -> TaskOut:
     - SUCCESS 但 resource_status == MISSING：None（产物已被清理，不再暴露失效链接）
     - SUCCESS + AVAILABLE：按 need_subtitle 拼出 video / subtitle 链接
     """
+    from src.core.subtitle_style import summary
     need_subtitle = bool(rec.need_subtitle)
     resource_status = rec.resource_status or RESOURCE_STATUS_AVAILABLE
     outputs = None
@@ -330,6 +334,9 @@ def to_out(rec: TaskRecord) -> TaskOut:
         ttsStatus=getattr(rec, "tts_status", "DISABLED"),
         ttsError=getattr(rec, "tts_error", None),
         subtitleStyle=getattr(rec, "subtitle_style", None),
+        subtitleStyleLabel=summary(rec) if need_subtitle else None,
+        subtitleStyleRevision=getattr(rec, "subtitle_style_revision", 0),
+        renderedStyleRevision=getattr(rec, "rendered_style_revision", None),
         createdAt=rec.created_at,
         updatedAt=rec.updated_at,
     )

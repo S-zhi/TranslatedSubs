@@ -3113,14 +3113,14 @@ def test_task_subtitle_style_persisted_and_ass_export_downloadable(client, monke
     assert "Hello" in ass_resp.text
     assert "你好" in ass_resp.text
 
-    # 任务目录存在 subtitles.ass 时可通过 /file 浏览下载且优先返回落盘文件
+    # 任务目录存在 subtitles.ass 时可通过 /file 浏览下载且独立下载原始文件
     (task_dir / "subtitles.ass").write_text("[Script Info]\n; persisted ass\n", encoding="utf-8")
     file_resp = client.get(f"/api/tasks/{tid}/file", params={"path": "subtitles.ass"})
     assert file_resp.status_code == 200
     assert "; persisted ass" in file_resp.text
     ass_persisted_resp = client.get(f"/api/tasks/{tid}/subtitle?format=ass")
     assert ass_persisted_resp.status_code == 200
-    assert "; persisted ass" in ass_persisted_resp.text
+    assert ass_persisted_resp.text == ass_resp.text
 
     bad_fmt = client.get(f"/api/tasks/{tid}/subtitle?format=ssa")
     assert bad_fmt.status_code == 422
@@ -3293,3 +3293,55 @@ def test_retry_instance_proxy_and_default_after_transcription(client):
     assert result["downloadSettings"] == "latest" and result["proxyFromInstance"]
     config = json.loads(client._store.get(tid).plugin_plan_json)["slots"]["download"]["config"]
     assert config["proxy"] == proxy and config["cookies_mode"] == "always"
+
+
+def test_style_frozen_for_url_upload_and_dynamic_export(client, monkeypatch):
+    import json
+    from src.core import subtitle_fonts
+    from src.handler import subtitle_editor
+
+    monkeypatch.setattr(subtitle_editor, "task_dir", lambda tid: client._tmp / tid)
+    monkeypatch.setattr(subtitle_fonts, "available_fonts", lambda: {"noto-sans-cjk-sc": "verified"})
+    monkeypatch.setattr(subtitle_fonts, "glyph_coverage", lambda *_: {"Noto Sans CJK SC": set(range(128))})
+    settings = "/api/settings/runtime"
+    catalog = client.get("/api/settings/subtitle-styles").json()
+    style = catalog["templates"][0]["style"]
+    style["primary"]["size720"] = 56
+    custom = {"kind": "custom", "style": style}
+    assert client.patch(settings, json={"default_subtitle_style": custom}).status_code == 200
+    assert client.post("/api/tasks", json=_payload(subtitleStyle="bad")).status_code == 422
+    created = client.post("/api/tasks", json=_payload())
+    assert created.status_code == 201
+    tid = created.json()["id"]
+    upload = client.post("/api/tasks/upload", data={
+        "sourceLang": "en", "targetLang": "zh-CN", "model": "local:tiny", "engine": "deepseek",
+    }, files={"file": ("test.mp4", b"VIDEO", "video/mp4")})
+    assert upload.status_code == 201
+    explicit = client.post("/api/tasks", json=_payload(url="https://example.com/b", subtitleStyle="classic_bilingual"))
+    assert explicit.json()["subtitleStyle"] == "classic_bilingual"
+    assert client.patch(settings, json={"default_subtitle_style": None}).status_code == 200
+    for task_id in [tid, upload.json()["id"]]:
+        rec = client._store.get(task_id)
+        snapshot = json.loads(rec.subtitle_style_json)
+        assert rec.subtitle_style_revision == 1 and snapshot["selection"] == custom
+        assert json.loads(rec.plugin_plan_json)["slots"]["render.subtitle"]["config"]["styleSnapshot"] == snapshot
+    endpoint = f"/api/tasks/{tid}/subtitle-style"
+    body = {"expectedRevision": 1, "selection": {"kind": "preset", "preset": "mobile_large"}}
+    assert client.put(endpoint, json=body).status_code == 409
+    client._store.update(tid, status="SUCCESS")
+    directory = client._tmp / tid
+    directory.mkdir(exist_ok=True)
+    srt = directory / "translated.srt"
+    srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n")
+    stamp = srt.stat().st_mtime_ns
+    url = f"/api/tasks/{tid}/subtitle?format=ass"
+    assert ",56," in client.get(url).text
+    (directory / "subtitles.ass").write_text("stale")
+    assert client.put(endpoint, json=body).json()["revision"] == 2
+    assert client.put(endpoint, json=body).status_code == 409
+    body["expectedRevision"] = 2
+    assert client.put(endpoint, json=body).json()["revision"] == 2
+    assert not (directory / "subtitles.ass").exists()
+    assert srt.stat().st_mtime_ns == stamp
+    assert "Primary,Sans,49," in client.get(url).text
+    assert client.get(endpoint).json()["selection"] == body["selection"]

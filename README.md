@@ -62,7 +62,7 @@
 | --- | --- |
 | SRT | [原文](./site/public/media/learn/flower-original.srt) · [仅译文](./site/public/media/learn/flower-zh.srt) · [双语](./site/public/media/learn/flower-translated.srt) |
 | WebVTT | [原文](./site/public/media/learn/flower-original.vtt) · [双语](./site/public/media/learn/flower-translated.vtt) |
-| ASS（通过 API 导出） | [双语样式字幕](./site/public/media/learn/flower-translated.ass) |
+| ASS（编辑器或 API 导出） | [双语样式字幕](./site/public/media/learn/flower-translated.ass) |
 | MP4 | [可开关软字幕](./site/public/media/learn/flower-soft.mp4) · [经典影院双语](./site/public/media/learn/flower-final.mp4) · [黑底沉浸框](./site/public/media/learn/flower-dark.mp4) · [移动端大字](./site/public/media/learn/flower-large.mp4) |
 
 ## 宣传视频
@@ -72,6 +72,8 @@ https://github.com/user-attachments/assets/82191676-d7cf-45a3-b30a-22bf60ba1179
 ## 快速开始
 
 在 macOS 或 Linux 上准备好 Git、Python 3.10–3.12、uv、FFmpeg（含 FFprobe 和 libass），并启动 Redis。[Windows 用户请看 PowerShell 步骤](./docs/zh/README.md#windows-构建)。
+
+硬字幕还需可用的 Noto 字体。见[样式编辑、实时预览、字体验证与 API](./docs/subtitle-styles.md)。
 
 ```sh
 git clone https://github.com/S-zhi/TranslatedSubs.git

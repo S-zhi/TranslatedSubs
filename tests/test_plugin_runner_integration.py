@@ -536,6 +536,9 @@ def test_legacy_custom_translator_without_model_migrates_and_retries(
     assert retried.status == "SUCCESS"
     assert retried.runtime_config_json == migrated.runtime_config_json
     assert retried.plugin_plan_json == saved_plan
+    # A soft execution copy never depends on dormant hard subtitle settings.
+    assert "styleSnapshot" in plan["slots"]["render.subtitle"]["config"]
+    plan["slots"]["render.subtitle"]["config"] = {"mode": "soft"}
     assert observed == [plan, plan]
 
 

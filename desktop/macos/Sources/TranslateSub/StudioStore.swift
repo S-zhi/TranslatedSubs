@@ -15,6 +15,8 @@ final class StudioStore: ObservableObject {
     @Published private(set) var tasks: [StudioTask] = []
     @Published private(set) var status: StudioStatus?
     @Published private(set) var update: StudioUpdate?
+    @Published var subtitlePreset = ""
+    @Published private(set) var subtitleStyles: SubtitleStyleCatalog?
     @Published var link = ""
     @Published private(set) var file: URL?
     @Published private(set) var isSubmitting = false
@@ -133,8 +135,11 @@ final class StudioStore: ObservableObject {
             do {
                 async let status = client.fetchStatus()
                 async let tasks = client.fetchTasks()
+                async let styles = try? client.fetchSubtitleStyles()
                 let result = try await (status, tasks)
+                let catalog = await styles
                 guard !Task.isCancelled, self.generation == current, self.revision == version else { return }
+                if let catalog { self.subtitleStyles = catalog }
                 self.applyStatus(result.0)
                 self.tasks = result.1
                 // Only a refresh started after the POST can release an accepted job.
@@ -150,6 +155,7 @@ final class StudioStore: ObservableObject {
     func submit() {
         guard canSubmit, let client else { return }
         let input: StudioInput = file.map { .file($0) } ?? .link(link.trimmingCharacters(in: .whitespacesAndNewlines))
+        let preset = subtitlePreset
         isSubmitting = true
         let current = generation
         submitting = Task { [weak self] in
@@ -174,7 +180,7 @@ final class StudioStore: ObservableObject {
                     self.errorMessage = fresh.models.error ?? "本地模型尚未就绪，请查看模型准备状态后重试。"
                     return
                 }
-                let task = try await client.submit(input)
+                let task = try await client.submit(input, preset: preset)
                 guard !Task.isCancelled, self.generation == current else { return }
                 self.revision += 1
                 self.tasks.removeAll { $0.id == task.id }
@@ -213,11 +219,11 @@ final class StudioStore: ObservableObject {
         refresh()
     }
 
-    func submitReburn(_ id: String) async throws {
+    func submitReburn(_ id: String, styleRevision: Int?) async throws {
         subtitleOperations[id] = .submitting
         do {
             guard let client else { throw DesktopError.invalidResponse }
-            try await client.reburn(id)
+            try await client.reburn(id, revision: styleRevision)
             endSubtitleOperation(id, accepted: true)
         } catch {
             endSubtitleOperation(id)

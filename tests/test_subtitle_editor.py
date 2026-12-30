@@ -1129,3 +1129,28 @@ def test_explicit_foreground_burn_has_no_background_status(client, monkeypatch):
         "ok": True, "taskId": tid, "mode": "hard", "outputPath": "output_hard.mp4",
     }
     assert client.get(url + "/status").json() == {"state": None}
+
+
+def test_save_style_then_failed_reburn_and_stale_revision(client, monkeypatch):
+    from src.core import subtitle_burner
+
+    task_id = client._tid
+    directory = client._tmp / task_id
+    output = directory / "output_hard.mp4"
+    output.write_bytes(b"old-video")
+    (directory / "source.mp4").write_bytes(b"source")
+    style_path = f"/api/tasks/{task_id}/subtitle-style"
+    burn = f"/api/tasks/{task_id}/subtitles/burn"
+    choice = {"kind": "preset", "preset": "dark_box"}
+    assert client.put(style_path, json={"selection": choice, "expectedRevision": 0}).json()["revision"] == 1
+    assert client.post(burn, json={"expectedStyleRevision": 0}).status_code == 409
+
+    def fail(*args, **kwargs):
+        assert kwargs["style_snapshot"]["selection"] == choice
+        raise subtitle_burner.BurnError("test failure")
+
+    monkeypatch.setattr(subtitle_burner, "burn_subtitles", fail)
+    assert client.post(burn, json={"expectedStyleRevision": 1}).status_code == 400
+    assert client.get(style_path).json()["selection"] == choice
+    assert output.read_bytes() == b"old-video"
+    assert client._store.get(task_id).status == "SUCCESS"

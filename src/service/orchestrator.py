@@ -725,6 +725,8 @@ class SubtitleBurningHandler(PipelineHandler):
             translated_srt=context.resources.translated_srt_path,
             output_video=output, mode=params.burn,
             style=slot["config"].get("style"),
+            style_snapshot=slot["config"].get("styleSnapshot"),
+            style_fingerprint=slot["config"].get("styleFingerprint"),
             bilingual=params.mode == "bilingual",
         )
         result = context.invoke(
@@ -735,7 +737,7 @@ class SubtitleBurningHandler(PipelineHandler):
                 "source_video": "download" if params.source_type == "url" else "",
                 "translated_srt": "translate",
             },
-            legacy_compatible=context.legacy_cache and output.is_file(),
+            legacy_compatible=context.legacy_cache and not slot["config"].get("styleSnapshot") and output.is_file(),
         )
         if params.burn == "soft":
             remove_ass_artifact(context.directory)

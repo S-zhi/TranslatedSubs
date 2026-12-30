@@ -63,40 +63,21 @@ def restore_operation(store: TaskStore, record: TaskRecord, token: str) -> TaskR
 
 
 def _render_slot(record: TaskRecord, mode: str, subtitle_style: str | None = None) -> dict:
-    requested_style = (subtitle_style or "").strip() or None if subtitle_style is not None else None
-    if record.plugin_plan_json is None:
-        config: dict[str, str] = {"mode": mode}
-        effective_style = (
-            requested_style
-            if requested_style is not None
-            else getattr(record, "subtitle_style", None)
-        )
-        if effective_style is not None:
-            config["style"] = effective_style
-        return {
-            "plugin_id": "builtin.ffmpeg_render",
-            "implementation_version": "1",
-            "config": config,
-        }
+    from src.service.subtitle_style import render_slot
+
     try:
-        plan = parse_plugin_plan(record.plugin_plan_json)
-        slot = plan["slots"]["render.subtitle"]
+        if record.plugin_plan_json is None:
+            slot = {"plugin_id": "builtin.ffmpeg_render", "implementation_version": "1",
+                    "config": {"mode": mode}}
+        else:
+            slot = parse_plugin_plan(record.plugin_plan_json)["slots"]["render.subtitle"]
         if slot["config"].get("mode") not in {"hard", "soft"}:
-            raise ValueError("render mode is missing or invalid")
+            raise ValueError("invalid mode")
+        return render_slot(record, slot, mode, subtitle_style)
     except (ValueError, TypeError, KeyError) as exc:
         raise SubtitleOperationError(
-            "任务插件计划无效或缺少 render.subtitle 插槽，无法重新烧录",
-            status_code=400,
+            "任务插件计划无效或缺少 render.subtitle 插槽，无法重新烧录", status_code=400,
         ) from exc
-    config = {**slot["config"], "mode": mode}
-    effective_style = (
-        requested_style
-        if requested_style is not None
-        else (getattr(record, "subtitle_style", None) or config.get("style"))
-    )
-    if effective_style is not None:
-        config["style"] = effective_style
-    return {**slot, "config": config}
 
 
 def _business_snapshot(record: TaskRecord) -> dict:
@@ -112,6 +93,10 @@ def _business_snapshot(record: TaskRecord) -> dict:
                 not isinstance(business[name], str) or not business[name].strip()
             ):
                 raise ValueError("invalid FFmpeg configuration")
+        if os.environ.get("SUBTRANS_DESKTOP") == "1":
+            from src.config.config_repository import get_config_provider
+            from src.service.runner import _execution_business_settings
+            return _execution_business_settings(snapshot, get_config_provider().read())
         return business
     except (ValueError, KeyError, TypeError) as exc:
         raise SubtitleOperationError("任务运行配置快照无效，无法重新烧录", status_code=400) from exc
@@ -392,9 +377,13 @@ def _persist_ass_artifact(
     business: dict,
     *,
     bilingual: bool | None = None,
+    rendered_ass: str | None = None,
 ) -> None:
     """Persist subtitles.ass atomically after hard reburn commits; remove stale file on failure."""
     try:
+        if rendered_ass:
+            write_ass_artifact(directory, rendered_ass)
+            return
         subs = parse_srt(subtitle)
         if not subs:
             if remove_ass_artifact(directory):
@@ -515,6 +504,7 @@ def reburn_task(
     subtitle_style: str | None = None,
     *,
     background: bool = False,
+    expected_style_revision: int | None = None,
 ) -> Path | str:
     """Claim before dispatch. Return the selected mode for an accepted background job."""
     require_terminal_task(store, task_id)
@@ -545,14 +535,20 @@ def reburn_task(
             if selected_mode not in ("hard", "soft"):
                 raise SubtitleOperationError("非法的 burn 模式", status_code=400)
             is_bilingual = getattr(previous, "mode", None) == "bilingual"
-            slot = _render_slot(previous, selected_mode, subtitle_style=subtitle_style)
-            selected_style = slot["config"].get("style")
+            if selected_mode == "soft":
+                subtitle_style = None
+            elif expected_style_revision is not None and expected_style_revision != previous.subtitle_style_revision:
+                raise SubtitleOperationError("样式已更改，请重新加载")
             business = _business_snapshot(previous)
+            with settings_scope(business):
+                slot = _render_slot(previous, selected_mode, subtitle_style=subtitle_style)
+            selected_style = slot["config"].get("style")
             request = SubtitleRenderRequest(
                 stage="render", operation="subtitle", purpose="render.subtitle",
                 source_video=video.absolute(), translated_srt=subtitle.absolute(),
                 output_video=temporary, mode=selected_mode, style=selected_style,
-                bilingual=is_bilingual,
+                bilingual=is_bilingual, style_snapshot=slot["config"].get("styleSnapshot"),
+                style_fingerprint=slot["config"].get("styleFingerprint"),
             )
             # Journal the previous terminal state before accepting a background
             # job so a restart mid-render also restores access to the old video.
@@ -615,7 +611,7 @@ def _render_claimed(
         with temporary.open("xb"):
             pass
         with settings_scope(business):
-            get_plugin_manager().run(
+            result = get_plugin_manager().run(
                 slot["plugin_id"], slot["implementation_version"],
                 request, slot["config"], context,
             )
@@ -649,8 +645,14 @@ def _render_claimed(
             downgraded_at=None, output_dubbed_video=None,
             tts_status="PENDING" if previous.tts_enabled else "DISABLED", tts_error=None,
         )
+        revision = previous.subtitle_style_revision
         if persist_style:
-            finish_fields["subtitle_style"] = selected_style
+            from src.core.subtitle_style import effective, style_fields
+            snapshot = effective(previous, override=selected_style)
+            if snapshot != effective(previous):
+                revision += 1
+            finish_fields.update(style_fields(snapshot), subtitle_style_revision=revision)
+        finish_fields["rendered_style_revision"] = revision if selected_mode == "hard" else None
         finished = store.finish_operation(task_id, token, **finish_fields)
         if finished is None:
             raise PluginCancelled("字幕重新烧录提交时任务状态已改变")
@@ -673,7 +675,7 @@ def _render_claimed(
                 subtitle,
                 selected_style,
                 business,
-                bilingual=is_bilingual,
+                bilingual=is_bilingual, rendered_ass=getattr(result, "ass_text", None),
             )
         else:
             try:

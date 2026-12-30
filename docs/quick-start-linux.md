@@ -63,7 +63,7 @@ ffprobe -version
 ffmpeg -hide_banner -filters | grep ' subtitles '
 ```
 
-最后一条命令有输出，才表示可以使用硬字幕。没有输出时仍可运行服务，但任务需选择软字幕；也可以改装带 libass 的 FFmpeg。
+最后一条命令有输出说明滤镜可用。硬字幕还需安装 `sudo apt install fontconfig fonts-noto-cjk` 并[验证字体和 Python 依赖](./subtitle-styles.md)。没有输出时仍可运行服务，但任务需选择软字幕；也可以改装带 libass 的 FFmpeg。
 
 ## 2. 安装项目
 

@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import logging
+import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,6 +53,7 @@ class BurnResult:
     output_path: Path
     mode: str           # "hard" | "soft"
     filesize: Optional[int]
+    ass_text: str | None = None
 
 
 ProgressHook = Callable[[BurnProgress], None]
@@ -169,6 +171,8 @@ def burn_subtitles(
     output_path: Path | str | None = None,
     cancel_check: Optional[Callable[[], None]] = None,
     style: Optional[str] = None,
+    style_snapshot: dict | None = None,
+    verify_output: bool = False,
     bilingual: Optional[bool] = None,
     persist_ass: Optional[bool] = None,
 ) -> BurnResult:
@@ -238,9 +242,21 @@ def burn_subtitles(
         resolution = probe_resolution(video_path, settings.ffprobe_bin)
         play_res_x, play_res_y = resolution if resolution else (1280, 720)
         subs = parse_srt(srt_path)
+        font_id = None
+        coverage = None
+        if style_snapshot:
+            from src.core.subtitle_fonts import available_fonts, font_status, glyph_coverage
+            fonts = available_fonts(settings.ffmpeg_bin)
+            if not fonts:
+                raise BurnError("请安装 Noto CJK 字体并检查 FFmpeg/libass")
+            font_id = font_status(style_snapshot["selection"], fonts)["resolvedFontId"]
+            coverage = glyph_coverage(fonts, font_id)
+            if style_snapshot["selection"]["kind"] == "preset":
+                from src.core.subtitle_fonts import check_glyphs
+                check_glyphs(subs, coverage)
         ass_text = build_ass(
             subs,
-            style=style or DEFAULT_ASS_STYLE,
+            style=style or DEFAULT_ASS_STYLE, style_snapshot=style_snapshot, font_id=font_id, coverage=coverage,
             play_res_x=play_res_x,
             play_res_y=play_res_y,
             bilingual=bilingual,
@@ -322,6 +338,17 @@ def burn_subtitles(
     if _is_task_cancelled(task_id):
         raise BurnError("字幕烧录已取消")
 
+    if verify_output:
+        try:
+            result = subprocess.run([
+                settings.ffmpeg_bin, "-nostdin", "-v", "error", "-xerror", "-i", str(out_path),
+                "-map", "0:v:0", "-frames:v", "1", "-f", "framemd5", "-",
+            ], capture_output=True, timeout=30, check=True)
+            if not any(line.startswith(b"0,") for line in result.stdout.splitlines()):
+                raise BurnError("重烧视频无法解码")
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise BurnError("重烧视频无法解码") from exc
+
     should_persist_ass = (
         bool(persist_ass)
         if persist_ass is not None
@@ -336,7 +363,7 @@ def burn_subtitles(
     result = BurnResult(
         output_path=out_path,
         mode=mode,
-        filesize=out_path.stat().st_size,
+        filesize=out_path.stat().st_size, ass_text=ass_text,
     )
     logger.info(
         "烧录完成: task=%s file=%s (%.1f MB)",

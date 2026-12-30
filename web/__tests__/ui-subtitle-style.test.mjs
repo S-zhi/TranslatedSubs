@@ -213,3 +213,154 @@ test("editor initializes style preset from task and sends subtitleStyle on rebur
     state.tasks = [];
   }
 });
+
+test("style panel edits stay outside history, save before reburn and survive soft mode", async t => {
+  const styles = JSON.parse(fs.readFileSync(new URL("../../tests/fixtures/subtitle-styles-v1.json", import.meta.url)));
+  const catalog = {
+    revision: 5, defaultSelection: { kind: "preset", preset: "dark_box" },
+    templates: styles.slice(0, 3).map(style => ({ style, preset: style.basePreset, label: style.basePreset })),
+    limits: { size720: [16, 96, 1], opacity: [0, 100, 1], width720: [0, 12, 0.1], bottomPercent: [0, 30, 0.1] },
+    fonts: [{ id: styles[0].fontId, name: "Test" }], fallbackFontId: styles[0].fontId,
+  };
+  const nodes = Object.fromEntries([
+    "editorList","editorHint","editorRailToggle","editorTitle","editorSub","editorActions",
+    "editorVersionSelect","editorVersion","editorSubtitleStyle","editorSubs","editorAdd","editorSave",
+    "editorReburn","editorUndo","editorRedo","editorBurnMode","stylePanel","styleFields","styleHint","styleSample",
+  ].map(id => ["#" + id, makeElement("div", id)]));
+  nodes[".editor__rail"] = makeElement("aside");
+  nodes[".editor__rail"]._editorRoot = makeElement("div");
+  const previous = { document, confirm: globalThis.confirm, Option: globalThis.Option };
+  globalThis.document = {
+    querySelector(selector) { return nodes[selector] || null; },
+    createElement(tag) {
+      const node = makeElement(tag);
+      node.validity = { valid: true };
+      Object.defineProperty(node, "valueAsNumber", { get() { return Number(this.value); } });
+      return node;
+    },
+  };
+  globalThis.Option = class { constructor(text, value) { this.text = text; this.value = value; } };
+  globalThis.confirm = () => true;
+  const calls = [];
+  t.mock.method(Api, "getSubtitles", async taskId => ({
+    taskId, burn: "hard", hasTranslated: true, original: [],
+    translated: [{ id: "t", index: 1, start: 0, end: 1, text: "A\nB" }],
+  }));
+  t.mock.method(Api, "getRuntimeReadiness", async () => ({ capabilities: { hard_burn: true } }));
+  t.mock.method(Api, "subtitleStyles", async () => catalog);
+  t.mock.method(Api, "taskStyle", async (id, update) => {
+    if (update) {
+      calls.push(update);
+      return { revision: 2, selection: update.selection };
+    }
+    return { revision: 1, selection: catalog.defaultSelection };
+  });
+  t.mock.method(Api, "reburnSubtitles", async (id, payload) => {
+    calls.push(payload);
+    return { mode: "hard", outputPath: "video.mp4" };
+  });
+  try {
+    state.view = "editor";
+    state.tasks = [{ id: "task_p", status: "SUCCESS", mode: "bilingual", burn: "hard" }];
+    initEditor();
+    await new Promise(r => setTimeout(r, 0));
+    const fields = nodes["#styleFields"];
+    const size = fields.children.find(n => n.tagName === "LABEL").children.at(-1);
+    size.value = "60";
+    await size.dispatch("input");
+    assert.equal(state.editorDirty, true);
+    assert.equal(nodes["#editorUndo"].disabled, true);
+    assert.equal(calls.length, 0);
+    globalThis.confirm = () => false;
+    const select = nodes["#editorSubtitleStyle"];
+    select.value = "mobile_large";
+    select.onchange();
+    assert.equal(size.value, "60");
+    globalThis.confirm = () => true;
+    const mode = nodes["#editorBurnMode"];
+    mode.value = "soft";
+    await mode.dispatch("change");
+    assert.equal(fields.disabled, true);
+    mode.value = "hard";
+    await mode.dispatch("change");
+    assert.equal(fields.disabled, false);
+    assert.equal(size.value, "60");
+    await nodes["#editorReburn"].dispatch("click");
+    assert.equal(calls[0].expectedRevision, 1);
+    assert.equal(calls[0].selection.style.primary.size720, 60);
+    assert.deepEqual(calls[1], { mode: "hard", expectedStyleRevision: 2 });
+    assert.equal(state.editorDirty, false);
+  } finally {
+    state.view = "tasks";
+    state.tasks = [];
+    Object.assign(globalThis, previous);
+  }
+});
+
+test("creation distinguishes default from explicit classic and ignores soft overrides", () => {
+  const previous = globalThis.document;
+  const style = { value: "" };
+  const form = { elements: { mode: { value: "mono" }, burn: { value: "hard" },
+    needSubtitle: { value: "on" }, ttsEnabled: { checked: false },
+    ttsVoice: { value: "auto" }, originalVoiceMode: { value: "keep" } } };
+  globalThis.document = { querySelector: s => s === "#subtitleStyle" ? style : { value: "" } };
+  try {
+    assert.equal(Object.hasOwn(collectTaskPayload(form), "subtitleStyle"), false);
+    style.value = "classic_bilingual";
+    assert.equal(collectTaskPayload(form).subtitleStyle, style.value);
+    form.elements.burn.value = "soft";
+    assert.equal(Object.hasOwn(collectTaskPayload(form), "subtitleStyle"), false);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+test("setting, restoring and resetting the global default never write the task", async t => {
+  const { createStylePanel } = await import("../js/ui-subtitle-style.js");
+  const styles = JSON.parse(fs.readFileSync(new URL("../../tests/fixtures/subtitle-styles-v1.json", import.meta.url)));
+  const choice = preset => ({ kind: "preset", preset });
+  const catalog = { revision: 5, defaultSelection: choice("dark_box"),
+    templates: styles.slice(0, 3).map(style => ({ style, preset: style.basePreset })),
+    limits: { size720: [16, 96, 1], opacity: [0, 100, 1], width720: [0, 12, 0.1], bottomPercent: [0, 30, 0.1] },
+    fonts: [{ id: styles[0].fontId, name: "Test" }] };
+  const nodes = Object.fromEntries(["#stylePanel", "#styleFields", "#styleHint", "#styleSample"]
+    .map(id => [id, makeElement("div")]));
+  const previous = { document, confirm: globalThis.confirm, Option: globalThis.Option };
+  globalThis.document = { createElement: makeElement, querySelector: s => nodes[s], dispatchEvent() {} };
+  globalThis.Option = class {};
+  const updates = [];
+  t.mock.method(Api, "subtitleStyles", async () => catalog);
+  t.mock.method(Api, "taskStyle", async (id, body) => {
+    assert.equal(body, undefined);
+    return { revision: 2, selection: choice("classic_bilingual") };
+  });
+  t.mock.method(Api, "setDefaultStyle", async (value, revision) => {
+    updates.push([value, revision]);
+    catalog.defaultSelection = value ?? choice("classic_bilingual");
+    catalog.revision++;
+  });
+  try {
+    const select = makeElement("select");
+    const panel = createStylePanel({ id: "test", burn: "hard" }, select,
+      { syncEntries() {}, showSource() {} }, () => {}, () => true);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const click = title => nodes["#styleFields"].children.find(n => n.textContent === title).onclick();
+    await click("恢复默认");
+    assert.equal(select.value, "dark_box");
+    assert.equal(panel.dirty(), true);
+    await click("设为默认样式");
+    assert.equal(panel.dirty(), true);
+    globalThis.confirm = () => false;
+    await click("重置全局默认");
+    assert.deepEqual(updates, [[choice("dark_box"), 5]]);
+    globalThis.confirm = () => true;
+    await click("重置全局默认");
+    assert.deepEqual(updates[1], [null, 6]);
+    assert.equal(select.value, "dark_box");
+    await click("恢复默认");
+    assert.equal(select.value, "classic_bilingual");
+    assert.equal(panel.dirty(), false);
+  } finally {
+    Object.assign(globalThis, previous);
+  }
+});

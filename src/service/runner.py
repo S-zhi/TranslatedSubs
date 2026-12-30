@@ -771,6 +771,13 @@ def _run(task_id: str) -> None:
             else:
                 rec = ensure_plan(rec, store, snapshot_engine_store, settings)
         plugin_plan = parse_plugin_plan(rec.plugin_plan_json)
+        slot = plugin_plan["slots"].get("render.subtitle")
+        if slot:
+            from src.service.subtitle_style import render_slot
+            plugin_plan["slots"]["render.subtitle"] = render_slot(
+                rec, slot, rec.burn,
+                binary=_execution_business_settings(runtime_snapshot, config_bundle).get("ffmpeg_bin"),
+            )
     except Exception:
         code = "plugin_plan_migration_failed" if legacy_cache else "plugin_plan_invalid"
         logger.warning("任务插件计划不可用: task=%s code=%s", task_id, code)
@@ -878,6 +885,10 @@ def _run(task_id: str) -> None:
                 video = ev.outputs.get("video")
                 subtitle = ev.outputs.get("subtitle")
                 fields["output_video"] = artifact_name(video) if video else None
+                if video and rec.need_subtitle and ev.status == "SUCCESS":
+                    fields["rendered_style_revision"] = (
+                        rec.subtitle_style_revision if rec.burn == "hard" else None
+                    )
                 fields["output_subtitle"] = artifact_name(subtitle) if subtitle else None
                 dubbed = ev.outputs.get("dubbedVideo")
                 fields["output_dubbed_video"] = artifact_name(dubbed) if dubbed else None

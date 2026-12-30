@@ -202,17 +202,34 @@ def download_source(*, task_id: str, store: Any, task_dir: Callable[[str], Path]
     raise RuntimeError(message)
 
 
+def _published_video(record, path):
+    from src.service.subtitle_reburn import _read_publication_journal
+
+    if record.status != "BURNING" or not str(record.current_step).startswith("reburn:"):
+        return path
+    journal = _read_publication_journal(record.id, path.parent, record.current_step)
+    if journal and path.name in journal["files"]:
+        backup = journal["files"][path.name]
+        if not backup:
+            raise HTTPException(409, "成品视频尚未生成")
+        return path.parent / backup
+    return path
+
+
 def download_video(*, task_id: str, store: Any, resolve_video_fn: Callable[..., Path | None], mark_missing: Callable[..., None], asset_resolver: Any = AssetResolver, available_status: str, missing_downgrade_reason: Any = None) -> Path:
     rec = store.get(task_id)
     if rec is None:
         raise LookupError("任务不存在")
-    if rec.status != "SUCCESS":
+    reburning = rec.status == "BURNING" and str(rec.current_step).startswith("reburn:")
+    if rec.status != "SUCCESS" and not (reburning and rec.output_video):
         raise RuntimeError("成品视频尚未生成")
     path = resolve_video_fn(
         task_id,
         rec.burn,
         allow_source_fallback=not rec.need_subtitle,
     )
+    if reburning and path is not None:
+        path = _published_video(rec, path)
     if path is not None:
         state = asset_resolver.check_file_state(path)
         if state == ResourceState.AVAILABLE:
@@ -271,16 +288,6 @@ _SUBTITLE_LOCALE_FILES: dict[str, str] = {
     "translated": TRANSLATED_SRT,
     "original": ORIGINAL_SRT,
 }
-
-
-def _is_fresh_persisted_ass(ass_path: Path, srt_path: Path) -> bool:
-    """确认已落盘的 subtitles.ass 为普通文件且不早于当前源 SRT。"""
-    if ass_path.is_symlink() or not ass_path.is_file():
-        return False
-    try:
-        return ass_path.stat().st_mtime_ns >= srt_path.stat().st_mtime_ns
-    except OSError:
-        return False
 
 
 def download_subtitle(
@@ -359,7 +366,8 @@ def download_video_route(task_id: str, store: TaskStore = Depends(get_store)):
         available_status=RESOURCE_STATUS_AVAILABLE,
         missing_downgrade_reason=DOWNGRADE_REASON_DISK_FAILURE,
     )
-    return FileResponse(path, media_type="video/mp4", filename=path.name)
+    name = f"{task_id}.mp4" if path.name.startswith(".reburn-") else path.name
+    return FileResponse(path, media_type="video/mp4", filename=name)
 
 
 @router.head("/{task_id}/dubbed", status_code=204, dependencies=[Depends(require_api_token)])
@@ -415,46 +423,48 @@ def download_subtitle_route(
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
     if fmt == "ass":
-        from src.core.ass_utils import ASS_FILENAME, build_ass
+        from src.core.ass_utils import build_ass
+        from src.core.subtitle_style import effective
         from src.core.ffmpeg_utils import probe_resolution
 
         rec = store.get(task_id)
-        style = getattr(rec, "subtitle_style", None) if rec else None
+        try:
+            snapshot = effective(rec)
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise HTTPException(409, "任务样式损坏") from exc
         is_bilingual = (
             False
             if locale == "original"
             else (getattr(rec, "mode", None) == "bilingual")
         )
-        ass_path = compat.task_dir(task_id) / ASS_FILENAME
-        if (
-            locale == "translated"
-            and getattr(rec, "burn", None) == "hard"
-            and _is_fresh_persisted_ass(ass_path, path)
-        ):
-            return FileResponse(
-                ass_path,
-                media_type="text/plain; charset=utf-8",
-                filename=filename,
-            )
-
         _, source_path, _ = AssetResolver.resolve_source(task_id)
         resolution = (
             probe_resolution(source_path, compat.settings.ffprobe_bin)
             if source_path is not None
             else None
         )
+        if not resolution and rec.output_video:
+            output = compat.task_dir(task_id) / Path(rec.output_video).name
+            if output.is_file() and not output.is_symlink():
+                resolution = probe_resolution(output, compat.settings.ffprobe_bin)
         res_x, res_y = resolution if resolution else (1280, 720)
-        ass_text = build_ass(
-            parse_srt(path),
-            style=style,
-            play_res_x=res_x,
-            play_res_y=res_y,
-            bilingual=is_bilingual,
-        )
+        from src.core.subtitle_fonts import available_fonts, font_status, glyph_coverage
+        fonts = available_fonts()
+        chosen = snapshot["selection"]
+        font_id = font_status(chosen, fonts)["resolvedFontId"]
+        try:
+            coverage = glyph_coverage(fonts, font_id) if fonts and chosen["kind"] == "custom" else None
+            ass_text = build_ass(
+                parse_srt(path), style_snapshot=snapshot, font_id=font_id, coverage=coverage,
+                play_res_x=res_x, play_res_y=res_y, bilingual=is_bilingual,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         return Response(
             content=ass_text.encode("utf-8"),
             media_type="text/plain; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            headers={"X-Subtitle-Resolution": "measured" if resolution else "estimated",
+                     "Content-Disposition": f'attachment; filename="{filename}"'},
         )
     return FileResponse(path, media_type="application/x-subrip", filename=filename)
 
@@ -516,4 +526,8 @@ def get_task_file_route(task_id: str, path: str, store: TaskStore = Depends(get_
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except compat._task_artifacts.UnsupportedPreviewError as exc:
         raise HTTPException(status_code=415, detail=str(exc)) from exc
+    if file_path.name.startswith(".reburn-"):
+        raise HTTPException(404, "文件不存在")
+    if file_path.name in {"output_hard.mp4", "output_soft.mp4"}:
+        file_path = _published_video(compat._require(store, task_id), file_path)
     return FileResponse(file_path)

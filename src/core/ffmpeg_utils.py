@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import logging
 import re
 import shutil
@@ -46,8 +47,8 @@ def probe_resolution(path: Path | str, ffprobe_bin: str = "ffprobe") -> Optional
         ffprobe_bin,
         "-v", "error",
         "-select_streams", "v:0",
-        "-show_entries", "stream=width,height",
-        "-of", "csv=s=x:p=0",
+        "-show_entries", "stream=width,height,sample_aspect_ratio:stream_side_data=rotation:stream_tags=rotate",
+        "-of", "json",
         str(path),
     ]
     try:
@@ -56,6 +57,21 @@ def probe_resolution(path: Path | str, ffprobe_bin: str = "ffprobe") -> Optional
         return None
     if out.returncode != 0:
         return None
+    if (out.stdout or "").lstrip().startswith("{"):
+        try:
+            stream = json.loads(out.stdout)["streams"][0]
+            width, height = int(stream["width"]), int(stream["height"])
+            if min(width, height) <= 0:
+                return None
+            sar = stream.get("sample_aspect_ratio", "")
+            if re.fullmatch(r"[1-9]\d*:[1-9]\d*", sar):
+                x, y = map(int, sar.split(":"))
+                width = max(1, round(width * x / y))
+            rotation = next((item["rotation"] for item in stream.get("side_data_list", [])
+                             if "rotation" in item), stream.get("tags", {}).get("rotate", 0))
+            return (height, width) if int(rotation) % 180 == 90 else (width, height)
+        except (ValueError, TypeError, KeyError, IndexError):
+            return None
     for raw_line in (out.stdout or "").splitlines():
         line = raw_line.strip()
         if not line:
