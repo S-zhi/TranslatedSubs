@@ -10,7 +10,12 @@ import { toast } from "./toast.js";
 import { createEditorPlayerController } from "./ui-editor-player.js";
 import { createEditorSearchController } from "./ui-editor-search.js";
 import { createVirtualSubList } from "./ui-editor-virtual.js";
+import { createEditorHistory, firstChangedRow, snapshot } from "./ui-editor-history.js";
+import { planSplit } from "./ui-editor-split.js";
 
+const history = createEditorHistory();
+let caret = null;
+let undoBtn, redoBtn;
 let listEl, hintEl, titleEl, subEl, actionsEl, versionSelect, versionInput, burnModeSelect, styleSelect;
 let subsEl;
 let addBtn, saveBtn, reburnBtn;
@@ -31,7 +36,6 @@ let hardBurnSupported = null;
 let readinessPromise = null;
 let loadSeq = 0;
 let initSeq = 0;
-let editSeq = 0;
 let dirty = false;
 let unsubscribeStore = null;
 const savingTaskIds = new Set();
@@ -55,7 +59,6 @@ let currentSearchIndex = -1;
 export function initEditor() {
   initSeq += 1;
   loadSeq += 1;
-  editSeq = 0;
   currentTaskId = null;
   currentDoc = null;
   currentVersion = null;
@@ -80,11 +83,15 @@ export function initEditor() {
   burnModeSelect = $("#editorBurnMode");
   styleSelect = $("#editorSubtitleStyle");
   subsEl = $("#editorSubs");
+  undoBtn = $("#editorUndo");
+  redoBtn = $("#editorRedo");
+  const isMac = /mac/i.test(globalThis.navigator?.userAgentData?.platform || globalThis.navigator?.platform);
+  if (undoBtn) undoBtn.title = isMac ? "⌘Z" : "Ctrl+Z";
+  if (redoBtn) redoBtn.title = isMac ? "⇧⌘Z" : "Ctrl+Shift+Z";
   addBtn = $("#editorAdd");
   saveBtn = $("#editorSave");
   reburnBtn = $("#editorReburn");
-  clearDirty();
-  syncActionControls();
+  resetHistory();
 
   activePlayIndex = -1;
   activeLoopIndex = -1;
@@ -99,7 +106,10 @@ export function initEditor() {
     onMountRow: (row) => {
       row.querySelectorAll?.(".subrow__text")?.forEach((textArea) => resizeTextarea(textArea));
     },
-    beforeUnmount: commitRowInputs,
+    beforeUnmount(row, index) {
+      commitRowInputs(row, index);
+      if (row.contains?.(document.activeElement)) history.breakCoalescing();
+    },
   });
 
   playerCtrl = createEditorPlayerController({
@@ -181,6 +191,12 @@ export function initEditor() {
       playerCtrl?.syncEntries();
     },
   });
+  undoBtn?.addEventListener("click", () => restoreHistory("undo"));
+  redoBtn?.addEventListener("click", () => restoreHistory("redo"));
+  document.removeEventListener?.("click", closeSplitMenu);
+  document.addEventListener?.("click", closeSplitMenu);
+  document.removeEventListener?.("keydown", handleHistoryKey);
+  document.addEventListener?.("keydown", handleHistoryKey);
   addBtn.addEventListener("click", () => onAdd());
   saveBtn.addEventListener("click", () => onSave());
   reburnBtn.addEventListener("click", () => onReburn());
@@ -238,8 +254,7 @@ function resetEditorSelection() {
   searchCtrl?.reset?.();
   searchCtrl?.setVisible(false);
   playerCtrl?.reset?.();
-  clearDirty();
-  syncActionControls();
+  resetHistory();
 }
 
 function renderIfActive(detail) {
@@ -330,8 +345,8 @@ function selectTask(id) {
   activeLoopIndex = -1;
   searchMatchSet = new Set();
   currentSearchIndex = -1;
-  clearDirty();
   currentDoc = null; // 强制重拉
+  resetHistory();
   if (versionInput) versionInput.value = "";
   syncStyleSelectForTask(id);
   renderVersionOptions([], null);
@@ -397,6 +412,7 @@ async function ensureLoaded() {
       versions: Array.isArray(doc.versions) ? [...doc.versions] : [],
     };
     currentVersion = currentDoc.currentVersion;
+    resetHistory();
     renderMain();
   } catch (e) {
     if (seq !== loadSeq || taskId !== currentTaskId) return;
@@ -426,7 +442,7 @@ async function onVersionChange() {
       versions: Array.isArray(doc.versions) ? [...doc.versions] : [],
     };
     currentVersion = currentDoc.currentVersion;
-    clearDirty();
+    resetHistory();
     versionInput.value = "";
     renderMain();
   } catch (e) {
@@ -584,7 +600,7 @@ function isTimingInputEdited(input) {
   return false;
 }
 
-function commitTimingInputs(row, index, { forceMarkDirty = false } = {}) {
+function commitTimingInputs(row, index) {
   const startInput = row?.querySelector?.('[data-field="start"]');
   const endInput = row?.querySelector?.('[data-field="end"]');
   if (!startInput || !endInput) return false;
@@ -625,8 +641,8 @@ function commitTimingInputs(row, index, { forceMarkDirty = false } = {}) {
     endInput.dataset.initialValue = endInput.value;
   }
 
-  if (changed || forceMarkDirty) {
-    markDirty();
+  if (changed) {
+    markDirty(`${index}:timing`);
     playerCtrl?.syncEntries();
   }
   return changed;
@@ -634,21 +650,17 @@ function commitTimingInputs(row, index, { forceMarkDirty = false } = {}) {
 
 function commitRowInputs(row, index) {
   if (!row || !currentDoc || index < 0) return;
-  let textChanged = false;
   const textareas = row.querySelectorAll?.(".subrow__text") || [];
   textareas.forEach((textArea) => {
     const locale = textArea.dataset?.locale;
     const entry = locale ? entryAt(locale, index) : null;
     if (entry && textArea.value !== entry.text) {
       entriesFor(locale)[index] = { ...entry, text: textArea.value };
-      textChanged = true;
+      markDirty(`${index}:${locale}:text`);
+      playerCtrl?.syncEntries();
     }
   });
-  const timingChanged = commitTimingInputs(row, index);
-  if (textChanged && !timingChanged) {
-    markDirty();
-    playerCtrl?.syncEntries();
-  }
+  commitTimingInputs(row, index);
 }
 
 function commitAllMountedInputs() {
@@ -680,7 +692,14 @@ function buildRow(i, { forceHours = false } = {}) {
       <div class="subrow__ops">
         <button class="iconbtn" type="button" data-player-action="loop" title="单句循环试听" aria-label="单句循环试听第 ${i + 1} 条"><i class="ph ph-repeat"></i></button>
         <button class="iconbtn" type="button" data-op="merge-next" title="与下一条合并" aria-label="将第 ${i + 1} 条字幕与下一条合并"><i class="ph ph-arrows-in-line-vertical"></i></button>
-        <button class="iconbtn" type="button" data-op="split" title="从中间拆成两条" aria-label="将第 ${i + 1} 条字幕拆成两条"><i class="ph ph-scissors"></i></button>
+        <details class="subrow__split" name="editor-split">
+          <summary class="iconbtn" title="拆分" aria-label="拆分"><i class="ph ph-scissors"></i></summary>
+          <div class="subrow__menu">
+            <button type="button" data-op="split">从中间拆分</button>
+            <button type="button" data-op="split-playhead">按播放头拆分</button>
+            <button type="button" data-op="split-caret">按光标拆分</button>
+          </div>
+        </details>
         <button class="iconbtn iconbtn--danger" type="button" data-op="delete" title="删除该条" aria-label="删除第 ${i + 1} 条字幕"><i class="ph ph-trash"></i></button>
       </div>
     </div>
@@ -706,35 +725,41 @@ function buildRow(i, { forceHours = false } = {}) {
 
   row.querySelectorAll(".subrow__text").forEach((textArea) => {
     resizeTextarea(textArea);
+    const locale = textArea.dataset.locale;
+    const rememberCaret = () => {
+      caret = { index: rowIndex(row), locale, offset: textArea.selectionStart };
+    };
+    const updateText = event => {
+      resizeTextarea(textArea);
+      if (event?.isComposing || textArea._isComposing) return;
+      rememberCaret();
+      const idx = rowIndex(row);
+      const entry = entryAt(locale, idx);
+      if (!entry || entry.text === textArea.value) return;
+      entriesFor(locale)[idx] = { ...entry, text: textArea.value };
+      markDirty(`${idx}:${locale}:text`);
+      playerCtrl?.syncEntries();
+    };
+    for (const event of ["keyup", "mouseup", "select", "focus"]) {
+      textArea.addEventListener(event, rememberCaret);
+    }
+    textArea.addEventListener("blur", history.breakCoalescing);
     textArea.addEventListener("compositionstart", () => {
       textArea._isComposing = true;
     });
     textArea.addEventListener("compositionend", () => {
       textArea._isComposing = false;
-      const idx = rowIndex(row);
-      const locale = textArea.dataset.locale;
-      const entry = idx >= 0 ? entryAt(locale, idx) : null;
-      if (!entry) return;
-      entriesFor(locale)[idx] = { ...entry, text: textArea.value };
-      markDirty();
-      playerCtrl?.syncEntries();
+      updateText();
     });
-    textArea.addEventListener("input", () => {
-      resizeTextarea(textArea);
-      const idx = rowIndex(row);
-      const locale = textArea.dataset.locale;
-      const entry = idx >= 0 ? entryAt(locale, idx) : null;
-      if (!entry) return;
-      entriesFor(locale)[idx] = { ...entry, text: textArea.value };
-      markDirty();
-      playerCtrl?.syncEntries();
-    });
+    textArea.addEventListener("input", updateText);
   });
 
+  startInput.addEventListener("blur", history.breakCoalescing);
+  endInput.addEventListener("blur", history.breakCoalescing);
   const updateTiming = () => {
     const idx = rowIndex(row);
     if (idx < 0) return;
-    commitTimingInputs(row, idx, { forceMarkDirty: true });
+    commitTimingInputs(row, idx);
     if (startInput.classList.contains("is-invalid") || endInput.classList.contains("is-invalid")) {
       validateRow(row);
     }
@@ -757,8 +782,23 @@ function buildRow(i, { forceHours = false } = {}) {
     updateTiming();
   });
 
+  const menu = row.querySelector(".subrow__split");
+  menu?.addEventListener("mousedown", event => {
+    // Let time fields blur so their pending change is committed before splitting.
+    if (document.activeElement?.tagName !== "INPUT") event.preventDefault();
+  });
+  menu?.addEventListener("keydown", event => {
+    if (event.key === "Escape" && menu.open) {
+      event.stopPropagation();
+      menu.open = false;
+      menu.querySelector("summary").focus();
+    }
+  });
   row.querySelectorAll("[data-op]").forEach((btn) => {
-    btn.addEventListener("click", () => handleOp(btn.dataset.op, rowIndex(row)));
+    btn.addEventListener("click", () => {
+      if (menu) menu.open = false;
+      handleOp(btn.dataset.op, rowIndex(row));
+    });
   });
 
   row.querySelector('[data-player-action="play"]')?.addEventListener("click", () => {
@@ -806,6 +846,11 @@ export function validateRow(row) {
   return startOk && endOk && orderOk;
 }
 
+function closeSplitMenu(event) {
+  const menu = subsEl?.querySelector?.(".subrow__split[open]");
+  if (menu && !menu.contains(event.target)) menu.open = false;
+}
+
 function handleOp(op, idx) {
   const total = entryCount();
   if (idx < 0 || idx >= total) return;
@@ -846,25 +891,26 @@ function handleOp(op, idx) {
     searchCtrl?.refresh({ preserveCursor: true, navigate: false });
     return;
   }
-  if (op === "split") {
-    const a = entryAt("translated", idx) || entryAt("original", idx);
-    if (!a) return;
-    if (a.end - a.start < 0.4) {
-      toast("当前条目时长太短，无法再拆分", "ph-info");
+  if (op.startsWith("split")) {
+    const plan = planSplit({
+      doc: currentDoc, locales: editableLocales(), index: idx,
+      mode: op === "split" ? "middle" : op.slice("split-".length),
+      playhead: playerCtrl?.getCurrentTime(),
+      caret: caret?.index === idx ? caret : null,
+    });
+    if (!plan.ok) {
+      toast(plan.reason, "ph-info");
       return;
     }
-    const mid = (a.start + a.end) / 2;
     const nextId = "sub_" + Math.random().toString(36).slice(2, 10);
-    editableLocales().forEach((locale) => {
+    for (const [locale, [left, right]] of Object.entries(plan.parts)) {
       const list = entriesFor(locale);
       const entry = list[idx];
-      if (!entry) return;
-      const lines = (entry.text || "").split("\n");
-      const half = Math.max(1, Math.ceil(lines.length / 2));
-      const left = { ...entry, end: mid, text: lines.slice(0, half).join("\n") };
-      const right = { ...entry, id: nextId, start: mid, text: lines.slice(half).join("\n") };
-      list.splice(idx, 1, left, right);
-    });
+      list.splice(idx, 1,
+        { ...entry, end: plan.cutTime, text: left },
+        { ...entry, id: nextId, start: plan.cutTime, text: right });
+    }
+    if (plan.singleChar) toast("仅有一个字符，右侧字幕为空", "ph-info");
     markDirty();
     virtualList.applySplit(idx, entryCount());
     updateSubHeaderSummary();
@@ -928,6 +974,8 @@ function isActiveDocument(taskId, doc, expectedLoadSeq) {
 function syncActionControls() {
   const isSaving = Boolean(currentTaskId && savingTaskIds.has(currentTaskId));
   const isReburning = Boolean(currentTaskId && reburningTaskIds.has(currentTaskId));
+  if (undoBtn) undoBtn.disabled = isSaving || isReburning || !history.canUndo();
+  if (redoBtn) redoBtn.disabled = isSaving || isReburning || !history.canRedo();
   if (saveBtn) saveBtn.disabled = isSaving || isReburning;
   if (reburnBtn) reburnBtn.disabled = isSaving || isReburning;
   if (burnModeSelect) burnModeSelect.disabled = isReburning;
@@ -1022,8 +1070,62 @@ function validateAllRows(errorMessage, doc = currentDoc) {
   return true;
 }
 
-function markDirty() {
-  editSeq += 1;
+function resetHistory() {
+  caret = null;
+  history.reset(currentDoc);
+  clearDirty();
+  syncActionControls();
+}
+
+function handleHistoryKey(event) {
+  if (state.view !== "editor" || event.altKey || !(event.metaKey || event.ctrlKey)) return;
+  if (event.isComposing || event.keyCode === 229) return;
+  for (const target of [event.target, document.activeElement]) {
+    if (target?._isComposing || ["editorSearchInput", "editorSearchReplace", "editorVersion"].includes(target?.id)) return;
+  }
+  const key = event.key?.toLowerCase();
+  const redo = (key === "z" && event.shiftKey) || (key === "y" && event.ctrlKey && !event.shiftKey);
+  if (!redo && key !== "z") return;
+  event.preventDefault();
+  restoreHistory(redo ? "redo" : "undo");
+}
+
+function restoreHistory(direction) {
+  if (!currentDoc || document.activeElement?._isComposing
+    || savingTaskIds.has(currentTaskId) || reburningTaskIds.has(currentTaskId)) return;
+  commitAllMountedInputs();
+  const target = history[direction]();
+  if (!target) return;
+  const changed = firstChangedRow(currentDoc, target);
+  caret = null;
+  Object.assign(currentDoc, target);
+  renderSubs();
+  updateSubHeaderSummary();
+  playerCtrl?.syncEntries();
+  searchCtrl?.refresh({ preserveCursor: true, navigate: false });
+  syncDirty();
+
+  // If the last row disappeared, show its nearest surviving neighbour.
+  const index = Math.min(changed, entryCount() - 1);
+  if (index < 0) return;
+  const row = virtualList.scrollToIndex(index, { block: "center" });
+  if (row) {
+    row.classList.add("is-history-change");
+    setTimeout(() => row.classList.remove("is-history-change"), 1200);
+  }
+}
+
+function markDirty(coalesceKey = null) {
+  if (!coalesceKey) {
+    caret = null;
+    history.breakCoalescing();
+  }
+  if (history.recordChange(currentDoc, { coalesceKey })) syncDirty();
+}
+
+function syncDirty() {
+  syncActionControls();
+  if (history.isSaved(currentDoc)) return clearDirty();
   dirty = true;
   saveBtn?.classList.add("btn--accent");
   saveBtn?.classList.remove("btn--ghost");
@@ -1043,7 +1145,6 @@ async function saveDocument({
   overwrite = false,
   loadedVersion = null,
   expectedLoadSeq = loadSeq,
-  expectedEditSeq = editSeq,
   validate = true,
   allowDuringReburn = false,
 }) {
@@ -1055,6 +1156,8 @@ async function saveDocument({
   // 提交前再做一次全表校验（先校验已挂载行，再兜底未挂载数据）
   if (validate && !validateAllRows("存在非法时间，请修正后再保存", doc)) return false;
   const version = overwrite ? null : ((versionInput?.value || "").trim() || null);
+  history.breakCoalescing();
+  const submitted = snapshot(doc);
   const documents = locales.map((locale) => ({
     locale,
     entries: (doc[locale] || []).map((entry, i) => ({
@@ -1076,8 +1179,15 @@ async function saveDocument({
       ? res.count
       : (res?.items || []).reduce((sum, item) => sum + item.count, 0);
     const isSameDoc = isActiveDocument(taskId, doc, expectedLoadSeq);
-    if (isSameDoc && editSeq === expectedEditSeq) {
-      clearDirty();
+    if (isSameDoc) {
+      if (version || loadedVersion !== null) {
+        caret = null;
+        history.reset(submitted);
+        history.recordChange(doc);
+      } else {
+        history.markSaved(submitted);
+      }
+      syncDirty();
     }
     if (version) {
       doc.versions = Array.from(
@@ -1120,7 +1230,6 @@ export async function onSave({ overwrite = false } = {}) {
     overwrite,
     loadedVersion: currentVersion,
     expectedLoadSeq: loadSeq,
-    expectedEditSeq: editSeq,
     validate: true,
   });
 }
@@ -1152,7 +1261,6 @@ export async function onReburn() {
 
     const shouldSave = dirty;
     const targetVersion = currentVersion;
-    const targetEditSeq = editSeq;
     const selectedStyle = (styleSelect?.value || "").trim();
     const confirmMsg = buildReburnConfirmMessage({
       dirty: shouldSave,
@@ -1169,7 +1277,6 @@ export async function onReburn() {
         overwrite: true,
         loadedVersion: targetVersion,
         expectedLoadSeq: targetLoadSeq,
-        expectedEditSeq: targetEditSeq,
         validate: false,
         allowDuringReburn: true,
       });

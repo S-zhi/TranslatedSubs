@@ -359,8 +359,13 @@ export function createEditorPlayerController({
     togglePlayPause,
     toggleFollow,
     toggleLoop,
+    getCurrentTime() {
+      return videoEl?.currentTime ?? null;
+    },
     syncEntries() {
-      renderCaption(activeIndex);
+      const next = videoEl ? findActiveIndex(getEntries(), videoEl.currentTime) : activeIndex;
+      if (next !== activeIndex) setActiveIndex(next, { follow: false });
+      else renderCaption(activeIndex);
     },
     getState() {
       return {
