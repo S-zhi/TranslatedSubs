@@ -494,3 +494,56 @@ def test_subtitle_burning_handler_forwards_bilingual_mode_flag(tmp_path, monkeyp
     _, _, bi_mgr = _run(monkeypatch, bi_dir, _params(mode="bilingual", burn="hard"))
     bi_render = [req for _, _, req, _ in bi_mgr.requests if req.purpose == "render.subtitle"][0]
     assert bi_render.bilingual is True
+
+
+def test_segmented_original_drives_bilingual_translation_and_retry(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from src.core import transcriber, translator
+    from src.core.srt_utils import parse_srt
+
+    for module in (transcriber, translator):
+        monkeypatch.setattr(module, "ensure_task_dir", lambda _: tmp_path)
+    monkeypatch.setattr(orchestrator, "task_dir", lambda _: tmp_path)
+    monkeypatch.setattr("src.service.asset_resolver.task_dir", lambda _: tmp_path)
+    batches = []
+
+    def translate_batch(texts, *args, **kwargs):
+        batches.append(texts)
+        return ["你好。", "再见！"]
+
+    monkeypatch.setattr(translator, "translate_texts", translate_batch)
+    speech = {"text": "Hello. Bye!", "start": 0, "end": 2, "words": [
+        {"word": "Hello.", "start": 0, "end": 1},
+        {"word": " Bye!", "start": 1, "end": 2},
+    ]}
+    service = SimpleNamespace(transcribe=lambda *args, **kwargs: [speech])
+
+    class Manager(FakeManager):
+        def run(self, plugin_id, version, request, config, context):
+            if request.purpose == "transcribe":
+                self.calls.append("transcribe")
+                result = transcriber.transcribe(request.audio_path, context.task_id,
+                                                service=service, auto_segment=config["auto_segment"])
+                return TranscribeResult(result.srt_path, result.segment_count)
+            if request.purpose == "translate":
+                result = translator.translate_srt(request.original_srt, context.task_id,
+                                                  request.source_lang, request.target_lang, mode=request.mode)
+                return TranslateResult(result.srt_path, result.count, result.bilingual)
+            return super().run(plugin_id, version, request, config, context)
+
+    params = _params(mode="bilingual")
+    plan = _plan(params)
+    plan["slots"]["transcribe"]["config"]["auto_segment"] = True
+    manager = Manager()
+    for _ in range(2):
+        event = run_pipeline(params, lambda _: None, plugin_manager=manager, plugin_plan=plan,
+                             credential_resolver=lambda _: None)
+        assert event.status == "SUCCESS"
+    assert manager.calls.count("transcribe") == 1
+    assert batches == [["Hello.", "Bye!"]]
+    original = parse_srt(tmp_path / "original.srt")
+    translated = parse_srt(tmp_path / "translated.srt")
+    assert len(original) == len(translated) == 2
+    assert [(s.start, s.end) for s in original] == [(s.start, s.end) for s in translated]
+    assert [s.text for s in translated] == ["Hello.\n你好。", "Bye!\n再见！"]

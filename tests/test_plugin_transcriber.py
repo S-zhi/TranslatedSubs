@@ -333,3 +333,27 @@ def test_local_whisper_device_and_compute_type_passthrough_and_validation(tmp_pa
             bad_session.run(_request(task_dir, audio))
         assert exc_info.value.code == "invalid_input"
         bad_session.close()
+
+
+@pytest.mark.parametrize("options,expected", [({}, False), ({"auto_segment": True}, True),
+                                               ({"auto_segment": False}, False)])
+def test_auto_segment_config(tmp_path, monkeypatch, options, expected):
+    audio = tmp_path / "audio.wav"
+    audio.write_bytes(b"audio")
+    context = FakeContext(task_id="task", task_dir=tmp_path, purpose="transcribe")
+
+    def fake_transcribe(path, task_id, **kwargs):
+        assert kwargs["auto_segment"] is expected
+        assert kwargs["service"].request_word_timestamps is True
+        output = tmp_path / "original.srt"
+        output.write_text("one")
+        return transcriber.TranscribeResult(output, "en", None, 1, 1)
+
+    monkeypatch.setattr(transcriber, "transcribe", fake_transcribe)
+    config = _config(backend="http", request_word_timestamps=True, **options)
+    request = _request(tmp_path, audio, backend="http", model="small")
+    transcriber_whisper.factory.create_session(config, context).run(request)
+    for key in ("auto_segment", "request_word_timestamps"):
+        session = transcriber_whisper.factory.create_session({**config, key: 1}, context)
+        with pytest.raises(PluginError, match=key):
+            session.run(request)

@@ -136,6 +136,8 @@ def build_instance_plan(
         config = dict(old_slot["config"])
         config.update(instance["config"])
         if stage == "transcribe":
+            if instance["plugin_id"] == "builtin.whisper":
+                config["auto_segment"] = old_slot["config"].get("auto_segment", True)
             if str(config.get("backend")) in {"http", "custom", "custom_http"}:
                 config["backend"] = "http"
                 config["model"] = str(config.get("model") or selected.request_model).removeprefix("local:")

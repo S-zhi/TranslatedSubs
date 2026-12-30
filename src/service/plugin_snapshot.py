@@ -82,6 +82,10 @@ def validate_instance_plan(value: object) -> dict[str, Any]:
                 and url_contains_credentials(item)
             ):
                 raise ValueError("plugin plan URL contains credentials")
+        if purpose == "transcribe" and entry["plugin_id"] == "builtin.whisper":
+            for field in ("auto_segment", "request_word_timestamps"):
+                if field in config and not isinstance(config[field], bool):
+                    raise ValueError(f"invalid transcription {field} in plugin plan")
         if "credential_ref" in config:
             _reference(config["credential_ref"], purpose, config, entry["plugin_id"])
         if config.get("cookies_ref") not in {None, "settings:cookies_file"}:
