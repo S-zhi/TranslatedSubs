@@ -475,6 +475,16 @@ class TaskStore(SqliteStore):
             )
         return previous, token
 
+    def update_reburn_progress(self, task_id: str, token: str, progress: int) -> bool:
+        """Never let a late renderer update another operation's progress."""
+        with self._connect() as conn:
+            result = conn.execute(
+                "UPDATE tasks SET progress = ?, updated_at = ? WHERE id = ? "
+                "AND status = 'BURNING' AND current_step = ? AND is_cancelling = 0",
+                (progress, _now_ms(), task_id, token),
+            )
+            return result.rowcount == 1
+
     def finish_operation(self, task_id: str, token: str, **fields) -> TaskRecord | None:
         """Publish or restore a claimed operation only while it still owns the task."""
         if not isinstance(token, str) or token.partition(":")[0] not in {"reburn", "subtitle_edit"}:

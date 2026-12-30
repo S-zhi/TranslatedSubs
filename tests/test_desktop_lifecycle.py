@@ -378,3 +378,28 @@ def test_shutdown_reports_registry_failure_and_still_cancels_tasks(store):
         "snapshot_processes", "snapshot_processes",
     ]
     assert result["executor_shutdown_requested"] is True
+
+
+def test_desktop_shutdown_preserves_reburn_claim_until_recovery(store, real_runner, tmp_path, monkeypatch):
+    from src.service import subtitle_reburn
+
+    record = make_task(store, "SUCCESS")
+    previous, token = store.claim_operation(record.id)
+    directory = tmp_path / record.id
+    directory.mkdir()
+    monkeypatch.setattr(subtitle_reburn, "task_dir", lambda tid: directory)
+    output = directory / "output_hard.mp4"
+    output.write_bytes(b"old")
+    subtitle_reburn.SubtitlePublication(directory, (output,), record=previous, token=token)
+    output.unlink()
+    output.write_bytes(b"uncommitted")
+    (directory / "reburn-status.json").write_text('{"state":"running","mode":"hard"}')
+
+    result = lifecycle.shutdown_desktop_tasks(store, runner=real_runner)
+    assert result["errors"] == []
+    assert store.get(record.id).current_step == token
+    assert lifecycle.recover_desktop_tasks(store) == [record.id]
+    assert store.get(record.id).status == "SUCCESS"
+    assert output.read_bytes() == b"old"
+    assert subtitle_reburn.read_reburn_status(record.id)["state"] == "interrupted"
+    assert lifecycle.recover_desktop_tasks(store) == []

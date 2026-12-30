@@ -1019,3 +1019,113 @@ def test_save_subtitles_and_batch_invalidate_persisted_ass_export(client, tmp_pa
     assert "批量修改后的译文" in ass_after_batch.text
     assert "0:00:02.00,0:00:04.50" in ass_after_batch.text
     assert "单轨修改后的译文" not in ass_after_batch.text
+
+
+@pytest.mark.parametrize("mode", ["hard", "soft"])
+def test_background_reburn_status_and_exclusion(client, monkeypatch, mode):
+    import threading
+    import time
+    from src.core.subtitle_burner import BurnResult
+
+    tid = client._tid
+    directory = client._tmp / tid
+    (directory / "source.mp4").write_bytes(b"source")
+    client._store.update(tid, burn=mode, tts_enabled=1, output_dubbed_video="output_dubbed.mp4")
+    entered, release = threading.Event(), threading.Event()
+
+    def burn(*args, output_path, mode, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        output_path.write_bytes(b"\x00\x00\x00\x18ftypisomNEW-VIDEO")
+        return BurnResult(output_path=output_path, mode=mode, filesize=output_path.stat().st_size)
+
+    monkeypatch.setattr("src.core.subtitle_burner.burn_subtitles", burn)
+    url = f"/api/tasks/{tid}/subtitles/burn"
+    assert client.get(url + "/status").json() == {"state": None}
+    try:
+        response = client.post(url, json={"background": True})
+        assert response.status_code == 202
+        assert response.json() == {
+            "ok": True, "taskId": tid, "mode": mode, "outputPath": None, "background": True,
+        }
+        assert entered.wait(5)
+        assert client.get(url + "/status").json()["state"] == "running"
+        assert client.post(url, json={"background": True}).status_code == 409
+    finally:
+        release.set()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        result = client.get(url + "/status").json()
+        if result["state"] != "running":
+            break
+        time.sleep(0.01)
+    assert result["state"] == "succeeded", result
+    assert result["dubbedAffected"] is True
+    assert result["finishedAt"] >= result["startedAt"]
+    assert (directory / f"output_{mode}.mp4").read_bytes().endswith(b"NEW-VIDEO")
+
+
+def test_background_reburn_preflight(client):
+    url = f"/api/tasks/{client._tid}/subtitles/burn"
+    assert client.post(url, json={"background": True}).status_code == 409
+    assert client.get(url + "/status").json() == {"state": None}
+    assert client._store.get(client._tid).status == "SUCCESS"
+    assert client.get("/api/tasks/unknown/subtitles/burn/status").status_code == 404
+
+
+def test_failed_background_render_can_retry_without_saving(client, monkeypatch):
+    import time
+    from src.core.subtitle_burner import BurnError, BurnResult
+
+    tid = client._tid
+    directory = client._tmp / tid
+    (directory / "source.mp4").write_bytes(b"source")
+    output = directory / "output_hard.mp4"
+    output.write_bytes(b"old")
+    before = {p.name: p.read_bytes() for p in directory.glob("*.srt")}
+    url = f"/api/tasks/{tid}/subtitles/burn"
+
+    def burn(*args, output_path, mode, **kwargs):
+        if not retry:
+            raise BurnError("renderer unavailable")
+        output_path.write_bytes(b"\x00\x00\x00\x18ftypisomRETRY")
+        return BurnResult(output_path=output_path, mode=mode, filesize=output_path.stat().st_size)
+
+    monkeypatch.setattr("src.core.subtitle_burner.burn_subtitles", burn)
+    for retry in (False, True):
+        assert client.post(url, json={"background": True}).status_code == 202
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            status = client.get(url + "/status").json()
+            if status["state"] != "running":
+                break
+            time.sleep(0.01)
+        if retry:
+            assert status["state"] == "succeeded"
+            assert output.read_bytes().endswith(b"RETRY")
+        else:
+            assert status["state"] == "failed"
+            assert "renderer unavailable" in status["error"]
+            assert output.read_bytes() == b"old"
+        assert client._store.get(tid).status == "SUCCESS"
+        assert before == {p.name: p.read_bytes() for p in directory.glob("*.srt")}
+
+
+def test_explicit_foreground_burn_has_no_background_status(client, monkeypatch):
+    from src.core.subtitle_burner import BurnResult
+
+    tid = client._tid
+    (client._tmp / tid / "source.mp4").write_bytes(b"source")
+
+    def burn(*args, output_path, mode, **kwargs):
+        output_path.write_bytes(b"\x00\x00\x00\x18ftypisomSYNC")
+        return BurnResult(output_path=output_path, mode=mode, filesize=output_path.stat().st_size)
+
+    monkeypatch.setattr("src.core.subtitle_burner.burn_subtitles", burn)
+    url = f"/api/tasks/{tid}/subtitles/burn"
+    response = client.post(url, json={"background": False})
+    assert response.status_code == 200
+    assert response.json() == {
+        "ok": True, "taskId": tid, "mode": "hard", "outputPath": "output_hard.mp4",
+    }
+    assert client.get(url + "/status").json() == {"state": None}
