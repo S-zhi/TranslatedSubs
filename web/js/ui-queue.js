@@ -1,3 +1,4 @@
+import { appendDownloadLink, downloadHint } from "./ui-download-settings.js";
 /* 处理队列：横向任务单元；按 id 复用行节点，保证进度平滑、入场只触发一次。 */
 
 import { STEPS, STATUS_META, LANG_LABEL, TERMINAL } from "./constants.js";
@@ -161,10 +162,14 @@ function renderMetaTags(row, t) {
 }
 
 function syncMeta(row, t, { force = false } = {}) {
-  const sig = metaSignature(t, getLocale());
+  const sig = JSON.stringify([metaSignature(t, getLocale()), t.canResumeDownload, t.downloadSettings, t.proxyFromInstance]);
   if (!force && row.dataset.metaSig === sig) return;
   row.dataset.metaSig = sig;
   renderMetaTags(row, t);
+  const meta = row.querySelector(".qrow__meta");
+  if (t.canResumeDownload) meta?.append(tag("可继续下载"));
+  if (t.downloadSettings) meta?.append(tag(t.downloadSettings === "latest" ? "使用最新下载设置" : "沿用原任务设置"));
+  if (t.proxyFromInstance) meta?.append(tag("代理来自插件实例配置"));
 }
 
 function updateRow(row, t, { forceLocaleRefresh = false } = {}) {
@@ -289,9 +294,11 @@ function fillError(dyn, t) {
   box.innerHTML =
     `<b>${escapeHtml(t.error || translate("处理失败"))}</b>` +
     (hint ? `<div class="qrow__hint">${hint}</div>` : "");
+  appendDownloadLink(box, t.errorCode);
 }
 
 export function errorHint(msg, code) {
+  if (downloadHint(code)) return downloadHint(code);
   if (code === "unauthorized" || code === "missing_api_key")
     return translate("API Key 无效或未设置，请检查设置页中的业务配置或翻译引擎设置");
   if (code === "rate_limited")
@@ -405,9 +412,31 @@ async function cancel(t) {
   }
 }
 
+export function chooseRetrySettings() {
+  const dialog = document.createElement("dialog");
+  dialog.className = "download-retry";
+  dialog.innerHTML = `<form method="dialog">
+    <h3>重试下载</h3>
+    <button class="btn btn--primary" value="latest" autofocus>使用最新下载设置</button>
+    <button class="btn btn--ghost" value="original">沿用原任务设置</button>
+    <button class="btn btn--ghost" value="">取消</button>
+  </form>`;
+  document.body.append(dialog);
+  return new Promise(resolve => {
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      resolve(dialog.returnValue);
+    }, { once: true });
+    dialog.showModal();
+  });
+}
+
 async function retry(t) {
   try {
-    await retryTask(t.id);
+    const choose = t.sourceType === "url" && t.currentStep === "DOWNLOADING";
+    const mode = choose ? await chooseRetrySettings() : undefined;
+    if (choose && !mode) return;
+    await retryTask(t.id, mode);
     toast(translate("已重新加入队列"), "ph-arrow-clockwise");
   } catch (e) {
     toast(e.message || translate("重试失败"), "ph-warning-circle");

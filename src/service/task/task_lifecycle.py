@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import time
 from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from fastapi import Depends, File, Form, Header, HTTPException, Query, UploadFil
 
 from src.config import SOURCE_VIDEO_STEM, settings as default_settings
 from src.config.config import settings_scope
+from src.core.downloader import clear_probe_cache_for_url
 from src.handler.deps import get_probe_store, get_store, get_translation_engine_store, require_api_token
 from src.handler.schemas import (
     ErrorDetail,
@@ -26,6 +28,7 @@ from src.handler.schemas import (
     ProbeRecordOut,
     ProbeRecordsClearOut,
     TaskCreate,
+    RetryOptions,
     TaskOut,
     TaskProbeIn,
     TaskProbeOut,
@@ -735,8 +738,34 @@ def cancel_task(
         return to_out(store.get(task_id) or rec)
 
 
+def _refresh_download(plan):
+    from src.config.config_repository import read_config_snapshot
+    from src.config.endpoint import valid_download_proxy
+
+    snapshot = read_config_snapshot().values
+    business = snapshot["business"]
+    slot = plan["slots"].get("download")
+    if not slot or slot["plugin_id"] not in {"builtin.ytdlp", "builtin.cobalt"}:
+        return
+    config = slot["config"]
+    instance = snapshot.get("plugins", {}).get("byId", {}).get(slot.get("instance_id"), {})
+    if instance.get("plugin_id") == slot["plugin_id"] and "proxy" in instance.get("config", {}):
+        config.update(proxy=instance["config"]["proxy"], proxy_from_instance=True)
+    elif instance or not config.get("proxy_from_instance"):
+        config.pop("proxy_from_instance", None)
+        config["proxy"] = business.get("download_proxy") or None
+    if config.get("proxy") and not valid_download_proxy(config["proxy"]):
+        raise LifecycleConflictError("下载代理地址无效或含有不支持的凭据")
+    mode = business.get("cookies_mode", "when_needed")
+    config["cookies_mode"] = mode
+    config["cookies_ref"] = (
+        "settings:cookies_file" if mode != "off" and business.get("cookies_file") else None
+    )
+
+
 def retry_task(
     *,
+    download_settings: str | None = None,
     store: Any,
     task_id: str,
     enqueue_pipeline: Callable[[str], None],
@@ -751,9 +780,17 @@ def retry_task(
         original_step = rec.current_step
         original_error = rec.error
         # Leave NULL plans for Runner's first atomic legacy migration.
+        from src.service.asset_resolver import task_dir
+
+        is_url = getattr(rec, "source_type", None) == "url"
+        mode = download_settings or ("latest" if original_step == "DOWNLOADING" else "original")
+        fields = dict(status="PENDING", progress=0, current_step=None, error=None, error_code=None)
         if rec.plugin_plan_json is not None:
-            parse_plugin_plan(rec.plugin_plan_json)
-        fields = dict(status="PENDING", progress=0, current_step=None, error=None)
+            plan = parse_plugin_plan(rec.plugin_plan_json)
+            if is_url and mode == "latest":
+                _refresh_download(plan)
+                fields["plugin_plan_json"] = serialize_plugin_plan(plan)
+                parse_plugin_plan(fields["plugin_plan_json"])
         conditional_update = getattr(store, "update_if_status", None)
         if callable(conditional_update):
             updated = conditional_update(task_id, (original_status,), **fields)
@@ -762,6 +799,8 @@ def retry_task(
         else:
             updated = store.update(task_id, **fields)
         try:
+            if is_url and mode == "latest":
+                clear_probe_cache_for_url(rec.url)
             enqueue_pipeline(task_id)
         except Exception:
             rollback_fields = dict(
@@ -769,6 +808,8 @@ def retry_task(
                 progress=original_progress,
                 current_step=original_step,
                 error=original_error,
+                error_code=getattr(rec, "error_code", None),
+                plugin_plan_json=rec.plugin_plan_json,
             )
             try:
                 if callable(conditional_update):
@@ -783,6 +824,16 @@ def retry_task(
                 # The enqueue error is the actionable failure and must be preserved.
                 pass
             raise
+        if is_url:
+            directory = task_dir(task_id)
+            try:
+                directory.mkdir(parents=True, exist_ok=True)
+                (directory / "retry-settings.json").write_text(
+                    json.dumps({"mode": mode, "at": int(time.time() * 1000)})
+                )
+            except OSError:
+                # A metadata write cannot undo an already claimed retry.
+                pass
         return to_out(updated)
 
 
@@ -967,6 +1018,7 @@ def probe_task_route(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return TaskProbeOut(
+        errorCode=getattr(result, "error_code", None),
         ok=result.ok,
         title=result.title,
         extractor=result.extractor,
@@ -1062,6 +1114,7 @@ def cancel_task_route(task_id: str, store: TaskStore = Depends(get_store)) -> Ta
 def retry_task_route(
     task_id: str,
     store: TaskStore = Depends(get_store),
+    body: RetryOptions | None = None,
 ) -> TaskOut:
     from src.handler import tasks as compat
 
@@ -1077,6 +1130,7 @@ def retry_task_route(
                 },
             )
         return compat._task_lifecycle.retry_task(
+            download_settings=body.downloadSettings if body else None,
             store=store,
             task_id=task_id,
             enqueue_pipeline=compat.enqueue_pipeline,

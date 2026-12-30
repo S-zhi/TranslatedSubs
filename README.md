@@ -25,6 +25,7 @@
 - **字幕校对**　通过 [API 提交自己的字幕](./docs/zh/README.md#提交自己的字幕)，双语对照、调整时间轴、保存版本。
 - **多格式导出**　导出 SRT、WebVTT、ASS 或软硬字幕 MP4，改稿后可直接重新封装。
 - **配音与人声分离**　用 Kokoro 生成中英文配音，用 Demucs 分离人声和背景音。
+- **[下载与网络](./docs/local-quick-start.md#下载与网络)**　在 Web 或 macOS 管理登录态、测试代理、续传失败的下载。基础依赖包含 HTTPX 和 httpx-socks，使用 `uv sync` 安装。
 - **任务管理**　并行处理视频，按阶段配置插件，同步文件到 Google Drive。
 
 ## 效果展示

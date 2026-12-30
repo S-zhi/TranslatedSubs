@@ -1,3 +1,4 @@
+import { appendDownloadLink, downloadHint } from "./ui-download-settings.js";
 /* 任务控制台：参数初始化 + URL 校验 + 提交 */
 
 import { desktopTaskPayload } from "./desktop.js";
@@ -680,7 +681,8 @@ export function initConsole({ desktop = null } = {}) {
     // 更新当前探针状态并刷新按钮与提示。
     probeState.status = status;
     probeState.result = result;
-    setUrlHint(message, isError);
+    setUrlHint(downloadHint(result?.errorCode) || message, isError);
+    if (isError) appendDownloadLink(hint, result?.errorCode);
     syncSubmitDisabled();
   }
 

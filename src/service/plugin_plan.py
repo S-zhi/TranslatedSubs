@@ -30,7 +30,7 @@ _PLUGIN_STAGES = frozenset(DEFAULT_PLUGIN_IDS)
 
 _SLOT_CONFIG_KEYS = {
     "download": {
-        "quality", "format_selector", "proxy", "socket_timeout", "cookies_ref",
+        "quality", "format_selector", "proxy", "socket_timeout", "cookies_ref", "cookies_mode", "proxy_from_instance",
         "merge_output_format", "retries", "concurrent_fragments",
     },
     "extract.asr": {"sample_rate", "channels"},
@@ -123,6 +123,8 @@ def validate_plugin_plan(value: object) -> dict[str, Any]:
                 allowed_refs = {None}
             if ref is not None and ref not in allowed_refs:
                 raise ValueError("invalid credential reference in plugin plan")
+        if config.get("cookies_mode", "when_needed") not in ("off", "always", "when_needed"):
+            raise ValueError("invalid cookie mode")
         if "cookies_ref" in config and config["cookies_ref"] not in {None, "settings:cookies_file"}:
             raise ValueError("invalid cookie reference in plugin plan")
         for key in ("base_url", "service_url", "proxy"):
@@ -278,7 +280,8 @@ def resolve_plugin_plan(
     slots: dict[str, dict[str, Any]] = {}
     if source_type == "url":
         proxy = _validate_non_sensitive_url(_setting(settings, "download_proxy"), "proxy")
-        cookies_ref = "settings:cookies_file" if _setting(settings, "cookies_file") else None
+        mode_setting = _setting(settings, "cookies_mode", "when_needed")
+        cookies_ref = "settings:cookies_file" if mode_setting != "off" and _setting(settings, "cookies_file") else None
         effective_quality = quality or "480p"
         format_selector = _effective_download_format(effective_quality, settings)
         slots["download"] = _slot(
@@ -288,6 +291,7 @@ def resolve_plugin_plan(
                 "proxy": proxy,
                 "socket_timeout": int(_setting(settings, "download_socket_timeout", 30)),
                 "cookies_ref": cookies_ref,
+                **({"cookies_mode": mode_setting} if cookies_ref or mode_setting != "when_needed" else {}),
                 "merge_output_format": str(_setting(settings, "merge_output_format", "mp4")),
                 "retries": int(_setting(settings, "download_retries", 5)),
                 "concurrent_fragments": int(_setting(settings, "download_concurrent_fragments", 4)),

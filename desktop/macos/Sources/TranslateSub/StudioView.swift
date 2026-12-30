@@ -34,6 +34,7 @@ struct StudioView: View {
                         studioSidebarItem(item.0, title: item.1, icon: item.2)
                     }
                     studioSidebarHeading("设置").padding(.top, 18)
+                    studioSidebarItem(.download, title: "下载与网络", icon: "network")
                     studioSidebarItem(.models, title: "本地模型与更新", icon: "cpu")
                 }
                 .padding(.horizontal, 11)
@@ -105,6 +106,8 @@ struct StudioView: View {
                         ComposerView(store: store)
                     case .all, .active, .completed, .failed:
                         TaskListView(store: store)
+                    case .download:
+                        if let client = store.client { DownloadSettingsView(client: client) }
                     case .models:
                         ModelsView(store: store)
                     case .detail(let id):

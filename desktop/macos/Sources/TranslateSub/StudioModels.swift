@@ -9,6 +9,10 @@ struct StudioTask: Decodable, Identifiable, Equatable {
     let progress: Int
     let currentStep: String?
     let error: String?
+    let errorCode: String?
+    let downloadSettings: String?
+    let canResumeDownload: Bool?
+    let proxyFromInstance: Bool?
     let createdAt: Int
     let updatedAt: Int
     let resourceStatus: String

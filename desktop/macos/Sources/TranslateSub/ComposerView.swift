@@ -15,6 +15,7 @@ struct ComposerView: View {
                     mediaStage
                         .frame(height: min(405, max(272, 272 + (viewport.size.height - 570) * 0.68)))
                     linkEntry
+                    if store.file == nil, !store.link.isEmpty { DownloadProbeView(store: store) }
                     outputSettings
                     actionBar
                 }

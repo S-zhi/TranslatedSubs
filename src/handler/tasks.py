@@ -166,6 +166,7 @@ def probe_video(
                 path = os.fspath(value)
                 if path:
                     return path
+            return ""
         raise PluginError("credential_missing", "download", slot["plugin_id"], "credential is unavailable")
 
     context = _ProbeContext(resolve_credential)
@@ -187,7 +188,7 @@ def probe_video(
         for item in result.formats
     ]
     return CoreProbeResult(
-        ok=result.ok, title=result.title, extractor=result.extractor,
+        ok=result.ok, error_code=getattr(result, "error_code", None), title=result.title, extractor=result.extractor,
         duration=result.duration, formats_count=result.formats_count,
         webpage_url=result.webpage_url, reason=result.reason, detail=result.detail,
         cached=result.cached, language=result.language,

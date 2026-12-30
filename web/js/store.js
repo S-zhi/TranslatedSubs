@@ -130,8 +130,8 @@ export async function cancelTask(id) {
   emit({ type: "cancelled", id });
 }
 
-export async function retryTask(id) {
-  const t = await Api.retryTask(id);
+export async function retryTask(id, downloadSettings) {
+  const t = await Api.retryTask(id, downloadSettings);
   const i = state.tasks.findIndex((x) => x.id === id);
   if (i >= 0) state.tasks[i] = { ...state.tasks[i], ...t };
   emit({ type: "retried", id });

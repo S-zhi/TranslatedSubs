@@ -53,3 +53,5 @@ Thumbs.db
 Desktop.ini
 .lark-auth-*.png
 *.part
+
+/config/cookies/

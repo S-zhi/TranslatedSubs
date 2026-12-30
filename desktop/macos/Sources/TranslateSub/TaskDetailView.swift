@@ -15,6 +15,7 @@ struct TaskDetailView: View {
     @State private var previewRequest: Task<Void, Never>?
     @State private var previewGeneration = UUID()
     @State private var editing = false
+    @State private var choosingRetry = false
 
     var body: some View {
         ScrollView {
@@ -31,6 +32,16 @@ struct TaskDetailView: View {
                         .textSelection(.enabled)
                 }
 
+                if task.canResumeDownload == true { Label("可继续下载", systemImage: "arrow.down.circle") }
+                if let mode = task.downloadSettings {
+                    Text(mode == "latest" ? "使用最新下载设置" : "沿用原任务设置")
+                }
+                if task.proxyFromInstance == true { Text("代理来自插件实例配置") }
+                if task.canRetry, let code = task.errorCode, let hint = downloadHints[code] {
+                    Text(hint)
+                    Button("前往下载与网络设置") { store.section = .download }
+                }
+
                 if task.canCancel || task.canRetry {
                     HStack(spacing: 10) {
                         if task.canCancel {
@@ -38,7 +49,11 @@ struct TaskDetailView: View {
                                 .buttonStyle(StudioQuietButtonStyle())
                         }
                         if task.canRetry {
-                            Button("重试", systemImage: "arrow.clockwise") { store.retry(task) }
+                            Button("重试", systemImage: "arrow.clockwise") {
+                                if task.sourceType == "url" && task.currentStep == "DOWNLOADING" {
+                                    choosingRetry = true
+                                } else { store.retry(task) }
+                            }
                                 .buttonStyle(StudioPrimaryButtonStyle())
                         }
                     }
@@ -55,6 +70,12 @@ struct TaskDetailView: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .background(StudioStyle.base)
+        .alert("重试下载", isPresented: $choosingRetry) {
+            Button("使用最新下载设置") { store.retry(task, settings: .latest) }
+                .keyboardShortcut(.defaultAction)
+            Button("沿用原任务设置") { store.retry(task, settings: .original) }
+            Button("取消", role: .cancel) {}
+        }
         .sheet(isPresented: $editing) {
             if let client = store.client {
                 SubtitleEditorView(client: client, task: task)

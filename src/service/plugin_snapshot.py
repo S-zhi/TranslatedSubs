@@ -67,7 +67,7 @@ def validate_instance_plan(value: object) -> dict[str, Any]:
         for key, item in config.items():
             if not isinstance(key, str) or not _IDENTIFIER.fullmatch(key):
                 raise ValueError("invalid plugin configuration field")
-            if _SECRET_FIELD.search(key) and key != "cookies_ref":
+            if _SECRET_FIELD.search(key) and key not in {"cookies_ref", "cookies_mode"}:
                 raise ValueError("plugin plans cannot contain credential values")
             if item is not None and not isinstance(item, (str, bool, int, float)):
                 raise ValueError("plugin configuration must use JSON scalar values")
@@ -84,6 +84,8 @@ def validate_instance_plan(value: object) -> dict[str, Any]:
                 raise ValueError("plugin plan URL contains credentials")
         if "credential_ref" in config:
             _reference(config["credential_ref"], purpose, config, entry["plugin_id"])
+        if config.get("cookies_mode", "when_needed") not in ("off", "always", "when_needed"):
+            raise ValueError("invalid cookie mode")
         if config.get("cookies_ref") not in {None, "settings:cookies_file"}:
             raise ValueError("invalid cookie reference in plugin plan")
         copied = {**entry, "config": dict(config)}

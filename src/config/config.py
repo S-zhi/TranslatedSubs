@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .bootstrap import load_bootstrap
+from .endpoint import valid_download_proxy
 from .config_repository import read_config_snapshot, get_config_provider
 from .schema import (
     BUSINESS_DEFAULTS,
@@ -47,6 +48,8 @@ def _validate_business_patch(values: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("business settings patch must be an object")
     clean: dict[str, Any] = {}
     for key, value in values.items():
+        if key == "download_proxy" and value and not valid_download_proxy(value):
+            raise ValueError("下载代理地址无效或含有不支持的凭据")
         validate_business_value(key, value, allow_reset=True)
         clean[key] = value
     return clean
@@ -83,6 +86,7 @@ _ALIAS_MAP = {
     "download_socket_timeout": "_download_socket_timeout",
     "download_proxy": "_download_proxy",
     "merge_output_format": "_merge_output_format",
+    "cookies_mode": "_cookies_mode",
     "cookies_file": "_cookies_file",
     "allow_cookies_from_browser": "_allow_cookies_from_browser",
     "debug": "_debug",
@@ -141,6 +145,7 @@ class Settings:
     _download_socket_timeout: Any = field(default=_UNSET, repr=False)
     _download_proxy: Any = field(default=_UNSET, repr=False)
     _merge_output_format: Any = field(default=_UNSET, repr=False)
+    _cookies_mode: Any = field(default=_UNSET, repr=False)
     _cookies_file: Any = field(default=_UNSET, repr=False)
     _allow_cookies_from_browser: Any = field(default=_UNSET, repr=False)
     _debug: Any = field(default=_UNSET, repr=False)
@@ -194,6 +199,7 @@ class Settings:
         _download_socket_timeout: Any = _UNSET,
         _download_proxy: Any = _UNSET,
         _merge_output_format: Any = _UNSET,
+        _cookies_mode: Any = _UNSET,
         _cookies_file: Any = _UNSET,
         _allow_cookies_from_browser: Any = _UNSET,
         _debug: Any = _UNSET,
@@ -247,6 +253,7 @@ class Settings:
             "_download_socket_timeout": _download_socket_timeout,
             "_download_proxy": _download_proxy,
             "_merge_output_format": _merge_output_format,
+            "_cookies_mode": _cookies_mode,
             "_cookies_file": _cookies_file,
             "_allow_cookies_from_browser": _allow_cookies_from_browser,
             "_debug": _debug,
@@ -313,6 +320,10 @@ class Settings:
             value = business[name]
             return tuple(value) if name == "target_languages" else value
         return object.__getattribute__(self, name)
+
+    @property
+    def cookies_enabled(self) -> bool:
+        return self.cookies_mode != "off"
 
     def capture_business_snapshot(self, config_snapshot=None) -> dict[str, Any]:
         snapshot = config_snapshot or read_config_snapshot()

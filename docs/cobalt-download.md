@@ -110,6 +110,6 @@ cobalt 探测仅解析下载地址，不下载媒体文件；真正下载时重�
 
 以下情况**不回退**：取消、配置或实例选择无效、缺少密钥、HTTP `401/403`、DRM/付费/私有/年龄/地区限制、畸形或未知响应、非法媒体路径、空或无效媒体、程序异常。未知上游错误按失败处理，不承诺“所有错误都重试 yt-dlp”。
 
-回退使用创建时冻结的 `quality`、`format_selector`、`proxy`、`socket_timeout`、`cookies_ref`、`merge_output_format`、`retries`、`concurrent_fragments`；Cookie 引用仍在执行时解析。启用回退会预检 yt-dlp、FFmpeg/FFprobe 依赖，并要求运行时 `download_retries` 至少为 `1`（系统默认 `3`）；`none` 策略允许保留 `0`。cobalt 本身只支持单文件 `tunnel`/`redirect` 结果，请求固定发送 `localProcessing: "disabled"`，不支持 picker 多项选择或客户端合并/转码流程。
+回退使用创建或重试时冻结的 `quality`、`format_selector`、`proxy`、`socket_timeout`、`cookies_ref`、`merge_output_format`、`retries`、`concurrent_fragments`；Cookie 引用仍在执行时解析，遵循[下载与网络](./local-quick-start.md#下载与网络)的三档策略。cobalt 本身不续传，仅在回退到 yt-dlp 时尝试复用分片。启用回退会预检 yt-dlp、FFmpeg/FFprobe 依赖，并要求运行时 `download_retries` 至少为 `1`（系统默认 `3`）；`none` 策略允许保留 `0`。cobalt 本身只支持单文件 `tunnel`/`redirect` 结果，请求固定发送 `localProcessing: "disabled"`，不支持 picker 多项选择或客户端合并/转码流程。
 
 本页给出配置与验证方法，不代表已完成真实 cobalt 实例或第三方网站验收。离线契约测试、mock UI 与本地 API 仿真不能替代实际服务测试。

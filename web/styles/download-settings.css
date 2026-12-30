@@ -1,0 +1,20 @@
+#downloadSettings { max-width: 880px; margin: 0 auto; padding: 24px; }
+#downloadSettings fieldset { border: none; min-width: 0; padding: 0; }
+#downloadSettings section, .download-retry {
+  padding: 22px; background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--r-panel);
+}
+#downloadSettings section { margin-top: 16px; display: grid; gap: 14px; }
+#downloadSettings p { color: var(--text-2); line-height: 1.6; overflow-wrap: anywhere; }
+#downloadSettings h3, #downloadSettings div, .download-retry form { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#downloadSettings small { color: var(--text-2); font-weight: normal; }
+#downloadSettings select, #dl-proxy {
+  padding: 9px; border: 1px solid var(--border-2); border-radius: 10px;
+  background: var(--surface-2); color: var(--text); min-width: 0;
+}
+#dl-domains { max-height: 120px; overflow: auto; }
+#dl-notice { position: sticky; bottom: 0; background: var(--surface); padding: 12px; }
+#dl-notice:empty { display: none; }
+.download-retry { margin: auto; max-width: min(480px, 92vw); }
+.download-retry h3 { width: 100%; margin-bottom: 10px; }
+.download-retry::backdrop { background: #0006; }

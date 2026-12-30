@@ -18,6 +18,7 @@
     <link rel="stylesheet" href="styles/drive.css" />
     <link rel="stylesheet" href="styles/translation-settings.css" />
     <link rel="stylesheet" href="styles/plugin-settings.css" />
+    <link rel="stylesheet" href="styles/download-settings.css" />
     <link rel="stylesheet" href="styles/developer.css" />
     <link rel="stylesheet" href="styles/workbench.css" />
     <link rel="stylesheet" href="vendor/phosphor/regular/style.css" />
@@ -812,6 +813,9 @@
               <button class="advanced-tab" id="settings-tab-audio" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-audio" data-settings-tab="audio" tabindex="-1">
                 <i class="ph ph-waveform" aria-hidden="true"></i><span>音频增强</span>
               </button>
+              <button class="advanced-tab" id="settings-tab-download" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-download" data-settings-tab="download" tabindex="-1">
+                <i class="ph ph-globe" aria-hidden="true"></i><span>下载与网络</span>
+              </button>
               <button class="advanced-tab" id="settings-tab-probe" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-probe" data-settings-tab="probe" tabindex="-1">
                 <i class="ph ph-pulse" aria-hidden="true"></i><span>下载测试</span>
               </button>
@@ -839,6 +843,34 @@
                 </section>
                 <div class="plugin-delete-confirm" id="pluginDeleteConfirm" role="alert" hidden><p id="pluginDeleteMessage"></p><button class="btn btn--ghost btn--sm" id="pluginDeleteCancel" type="button">取消</button><button class="btn btn--ghost btn--sm plugin-instance__delete" id="pluginDeleteAccept" type="button">确认删除</button></div>
                 <div id="pluginStageList" class="plugin-stage-list"></div>
+              </div>
+            </div>
+            <div class="advanced-tab-panel" id="settings-panel-download" role="tabpanel" aria-labelledby="settings-tab-download" data-settings-panel="download" hidden>
+              <div id="downloadSettings">
+                <h2>下载与网络</h2>
+                <p>用于链接探测和新下载。正在运行的下载不受影响。</p>
+                <fieldset id="dl-controls">
+                  <section>
+                    <h3>Cookies <small id="dl-source"></small></h3>
+                    <p id="dl-domains"></p>
+                    <label>使用方式
+                      <select id="dl-mode"><option value="when_needed">仅在需要时重试（推荐）</option><option value="always">始终携带</option><option value="off">停用</option></select>
+                    </label>
+                    <div><button type="button" class="btn btn--primary" id="dl-import">导入 cookies.txt</button>
+                      <input type="file" accept=".txt" id="dl-file" hidden />
+                      <button class="btn btn--ghost" id="dl-delete" disabled>删除</button></div>
+                    <p>支持 Netscape 格式，最大 5 MB。仅为您有权访问的内容导入登录信息。副本保存在运行后端的设备上。</p>
+                    <div><select id="dl-browser" aria-label="浏览器"></select><button class="btn btn--ghost" id="dl-read" disabled>读取浏览器</button></div>
+                    <p id="dl-reason"></p>
+                  </section>
+                  <section>
+                    <h3>下载代理 <small id="dl-proxy-status"></small></h3>
+                    <input id="dl-proxy" type="url" autocomplete="off" aria-label="下载代理" placeholder="http://127.0.0.1:7890" />
+                    <p>支持 HTTP、HTTPS、SOCKS4、SOCKS4a 和 SOCKS5，不支持用户名和密码。测试仅通过填写的代理连接 YouTube，不会保存。</p>
+                    <div><button class="btn btn--ghost" id="dl-test">测试代理</button><button class="btn btn--primary" id="dl-save">保存代理</button><button class="btn btn--ghost" id="dl-clear">清除</button></div>
+                  </section>
+                </fieldset>
+                <p role="status" id="dl-notice"></p>
               </div>
             </div>
             <div class="advanced-tab-panel" id="settings-panel-audio" role="tabpanel" aria-labelledby="settings-tab-audio" data-settings-panel="audio" hidden>

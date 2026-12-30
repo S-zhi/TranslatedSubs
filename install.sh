@@ -327,6 +327,11 @@ fi
 chmod 640 "${PROJECT_DIR}/config.local.json"
 
 install -d -o "${SERVICE_USER}" -g "${SERVICE_USER}" -m 0750 "${DATA_DIR}" "$(dirname "${DB_PATH}")"
+COOKIE_DIR="$(dirname "${DATA_DIR}")/config/cookies"
+assert_safe_managed_dir "${COOKIE_DIR}"
+if [[ ! -e "${COOKIE_DIR}" ]]; then
+  install -d -o "${SERVICE_USER}" -g "${SERVICE_USER}" -m 0700 "${COOKIE_DIR}"
+fi
 chown -R "${SERVICE_USER}:${SERVICE_USER}" "${PROJECT_DIR}"
 if [[ -e "${DB_PATH}" ]]; then
   chown "${SERVICE_USER}:${SERVICE_USER}" "${DB_PATH}"

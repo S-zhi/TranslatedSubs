@@ -27,8 +27,8 @@ COPY web/ ./web/
 
 RUN groupadd --system --gid 10001 translatedsubs \
     && useradd --system --uid 10001 --gid translatedsubs --home-dir /nonexistent translatedsubs \
-    && mkdir -p /data \
-    && chown translatedsubs:translatedsubs /data
+    && mkdir -p /data /config \
+    && chown translatedsubs:translatedsubs /data /config
 
 USER 10001:10001
 

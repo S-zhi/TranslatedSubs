@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from src.config.endpoint import url_contains_credentials
-from src.core import downloader
+from src.core import downloader, download_policy
 from src.plugin_system import (
     DownloadRequest,
     DownloadResult,
@@ -114,7 +115,9 @@ class YtDlpSession(BuiltinSessionBase):
         super().close()
 
     def _validate_config(self) -> None:
-        if set(self._config) - _ALLOWED_CONFIG_KEYS:
+        if self._config.get("cookies_mode", "when_needed") not in ("off", "always", "when_needed"):
+            raise ValueError("invalid cookie mode")
+        if set(self._config) - _ALLOWED_CONFIG_KEYS - {"cookies_mode", "proxy_from_instance"}:
             raise ValueError("download config contains unsupported fields")
         required = _ALLOWED_CONFIG_KEYS
         if not required.issubset(self._config):
@@ -154,21 +157,20 @@ class YtDlpSession(BuiltinSessionBase):
 
     def _resolve_cookies(self) -> Path | None:
         ref = self._config["cookies_ref"]
-        if ref is None:
+        if ref is None or self._config.get("cookies_mode") == "off":
             self._cookie_path = None
             return None
         try:
             raw_path = self._context.resolve_credential(ref)
-        except (KeyError, ValueError) as exc:
-            raise PluginError(
-                "credential_missing", "download", PLUGIN_ID,
-                "download cookie file reference is unavailable", exc,
-            ) from exc
+        except PluginError as exc:
+            if exc.code != "credential_missing":
+                raise
+            raw_path = None
+        except (KeyError, ValueError):
+            raw_path = None
         if not raw_path:
-            raise PluginError(
-                "credential_missing", "download", PLUGIN_ID,
-                "download cookie file reference is unavailable",
-            )
+            logging.getLogger(__name__).info("原 Cookie 已删除/停用，本次未使用")
+            return None
         self._cookie_path = Path(raw_path)
         return self._cookie_path
 
@@ -180,6 +182,7 @@ class YtDlpSession(BuiltinSessionBase):
                 self._context.task_id,
                 on_progress=lambda progress: self._on_progress(progress.percent),
                 cookies_file=cookies,
+                cookies_mode=self._config.get("cookies_mode", "when_needed"),
                 format_selector=self._config["format_selector"],
                 quality=request.quality,
                 proxy=self._config["proxy"],
@@ -193,16 +196,11 @@ class YtDlpSession(BuiltinSessionBase):
             raise
         except Exception as exc:
             self._context.check_cancelled()
-            message = str(exc)
-            if cookies is not None:
-                message = message.replace(str(cookies), "[REDACTED]")
-            raise PluginError(
-                getattr(exc, "code", "execution_error"),
-                "download",
-                PLUGIN_ID,
-                sanitize_message(message),
-                exc,
-            ) from exc
+            code = getattr(exc, "code", None) or download_policy.failure_code(exc) or "execution_error"
+            message = download_policy.MESSAGES.get(code, "视频下载失败")
+            if code == "credential_missing":
+                message = "Cookie 文件不可读，请检查权限"
+            raise PluginError(code, "download", PLUGIN_ID, message) from None
 
         self._context.check_cancelled()
         path = Path(core_result.video_path).resolve()
@@ -233,6 +231,7 @@ class YtDlpSession(BuiltinSessionBase):
         core_result = downloader.probe_video(
             request.url,
             cookies_file=cookies,
+            cookies_mode=self._config.get("cookies_mode", "when_needed"),
             cookies_from_browser=request.cookies_from_browser,
             format_selector=selector,
             force_refresh=request.force_refresh,
@@ -258,6 +257,7 @@ class YtDlpSession(BuiltinSessionBase):
         )
         return ProbeResult(
             ok=core_result.ok,
+            error_code=core_result.error_code,
             title=core_result.title,
             extractor=core_result.extractor,
             duration=core_result.duration,

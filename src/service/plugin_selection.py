@@ -135,6 +135,8 @@ def build_instance_plan(
         instance = selected.instances[stage]
         config = dict(old_slot["config"])
         config.update(instance["config"])
+        if stage == "download" and "proxy" in instance["config"]:
+            config["proxy_from_instance"] = True
         if stage == "transcribe":
             if str(config.get("backend")) in {"http", "custom", "custom_http"}:
                 config["backend"] = "http"

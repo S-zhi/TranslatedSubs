@@ -5,7 +5,6 @@ from __future__ import annotations
 import errno
 import json
 import logging
-import re
 import time
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -238,7 +237,8 @@ def ytdlp_info(settings: Any) -> dict[str, Any]:
     from src.service.runtime_check import detect_js_runtime
 
     proxy = getattr(settings, "download_proxy", None)
-    proxy_masked = re.sub(r"://[^@]+@", "://***:***@", str(proxy)) if proxy else None
+    from src.config.endpoint import valid_download_proxy
+    proxy_masked = proxy if valid_download_proxy(proxy) else "***" if proxy else None
     js_runtime = detect_js_runtime()
     return {
         "version": version,
@@ -271,6 +271,9 @@ def sse_payload(rec: Any, *, to_out: Callable[[Any], Any]) -> str:
         "ttsStatus": getattr(out, "ttsStatus", getattr(rec, "tts_status", "DISABLED")),
         "ttsError": getattr(out, "ttsError", getattr(rec, "tts_error", None)),
     }
+    for key in ("downloadSettings", "proxyFromInstance", "canResumeDownload"):
+        if getattr(out, key, None):
+            data[key] = getattr(out, key)
     return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 

@@ -1,3 +1,4 @@
+import { appendDownloadLink, downloadHint } from "./ui-download-settings.js";
 /* 下载测试页：独立探测单个 URL 是否可解析并列出媒体格式。
  *
  * 所有 probe 调用都会落库到 probe_records，本视图额外提供：
@@ -168,6 +169,10 @@ export function renderResult(resultEl, result, url) {
     ? `${result.title || shortUrl(result.webpageUrl || url)} · 尚未验证媒体文件是否可下载`
     : (result.reason || result.detail || "yt-dlp 未能确认这个链接");
   body.append(title, desc);
+  if (!result.ok && downloadHint(result.errorCode)) {
+    desc.textContent = downloadHint(result.errorCode);
+    appendDownloadLink(body, result.errorCode);
+  }
 
   const meta = el("div", "probe-result__meta");
   const duration = formatDuration(result.duration);
