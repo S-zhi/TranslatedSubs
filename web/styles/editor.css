@@ -418,3 +418,19 @@
   .editor__subs { max-height: 420px; }
   .subrow__languages { grid-template-columns: 1fr; }
 }
+
+.subrow__split { position: relative; }
+.subrow__split summary { list-style: none; }
+.subrow__split summary::-webkit-details-marker { display: none; }
+.subrow__ops:has(details[open]) { opacity: 1; }
+.subrow__menu {
+  position: absolute; inset-inline-end: 0; top: 100%; z-index: 2;
+  display: grid; width: max-content; padding: 4px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 14%);
+}
+.subrow__menu button {
+  background: transparent; border: 0; border-radius: 5px; color: var(--text);
+  cursor: pointer; text-align: start; padding: 6px 10px; font-size: 13px;
+}
+.subrow__menu button:hover, .subrow__menu button:focus-visible { background: var(--accent-soft); }
