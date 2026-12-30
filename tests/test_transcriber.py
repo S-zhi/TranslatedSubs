@@ -429,3 +429,97 @@ def test_local_hf_whisper_passes_mps_and_falls_back_on_error(monkeypatch, tmp_pa
     )
     assert res.output["segments"] == [{"text": "ok", "start": 0.0, "end": 1.0}]
     assert devices == ["mps", "cpu"]
+
+
+def _speech():
+    return {"text": "One. Two!", "start": 0, "end": 3, "words": [
+        {"word": " One.", "start": 0.1, "end": 1.0},
+        {"word": " Two!", "start": 1.2, "end": 2.9},
+    ]}
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_auto_segment_local_override_and_srt(monkeypatch, tmp_path, enabled):
+    from src.core.srt_utils import parse_srt
+
+    audio = make_audio(tmp_path)
+    service = LocalWhisperTranscriber(word_timestamps=False)
+    calls = []
+    segment = SimpleNamespace(**_speech())
+    segment.words = [SimpleNamespace(**w) for w in segment.words]
+
+    def infer(path, **kwargs):
+        calls.append(kwargs)
+        return [segment], SimpleNamespace(language="en", duration=3)
+
+    monkeypatch.setattr(service, "_get_model", lambda _: SimpleNamespace(transcribe=infer))
+    monkeypatch.setattr(transcriber.model_manager, "is_hf", lambda _: False)
+    response = service.transcribe(TranscribeRequest(audio, "demo", word_timestamps=True))
+    assert response.output["segments"] == [_speech()]
+    result = transcribe(audio, "demo", service=service, word_timestamps=False, auto_segment=enabled)
+    assert calls[-1].get("word_timestamps", False) is enabled
+    assert result.srt_path == tmp_path / "original.srt"
+    cues = parse_srt(result.srt_path)
+    assert result.segment_count == len(cues)
+    assert [(c.index, c.start, c.end, c.text) for c in cues] == (
+        [(1, 0.1, 1, "One."), (2, 1.2, 2.9, "Two!")] if enabled else [(1, 0, 3, "One. Two!")]
+    )
+
+
+def test_auto_segment_hf_fallback(monkeypatch, tmp_path, caplog):
+    service = LocalWhisperTranscriber()
+    monkeypatch.setattr(transcriber.model_manager, "is_hf", lambda _: True)
+
+    def infer(path, **kwargs):
+        assert "word_timestamps" not in kwargs
+        return {"text": "One. Two!", "chunks": [{"text": "One. Two!", "timestamp": (0, 3)}]}
+
+    monkeypatch.setattr(service, "_get_model", lambda _: infer)
+    caplog.set_level("INFO")
+    result = transcribe(make_audio(tmp_path), "hf", service=service, auto_segment=True)
+    assert result.segment_count == 1 and "One. Two!" in result.srt_path.read_text()
+    assert "Hugging Face" in caplog.text and "fallback=1" in caplog.text
+
+
+@pytest.mark.parametrize("body", [
+    {"segments": [{"text": "One. Two!", "start": 0, "end": 3}]},
+    {"srt": "1\n00:00:00,000 --> 00:00:03,000\nOne. Two!\n"},
+])
+def test_http_legacy_auto_segment(monkeypatch, tmp_path, body):
+    def post(url, **kwargs):
+        assert "word_timestamps" not in kwargs["data"]
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: body)
+
+    monkeypatch.setattr(httpx, "post", post)
+    result = transcribe(make_audio(tmp_path), "old", service=HttpTranscriber(url="https://asr.test"),
+                        auto_segment=True)
+    assert result.segment_count == 1
+    assert "00:00:00,000 --> 00:00:03,000\nOne. Two!" in result.srt_path.read_text()
+
+
+@pytest.mark.parametrize("remote", [True, False])
+@pytest.mark.parametrize("request_words", [True, False])
+def test_http_words_mixed_validity(monkeypatch, tmp_path, caplog, remote, request_words):
+    def post(url, **kwargs):
+        payload = kwargs["json" if remote else "data"]
+        assert payload.get("word_timestamps") is (True if request_words else None)
+        bad = {"text": "bad", "start": 3, "end": 4, "words": [{"word": "bad", "start": 3}]}
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"segments": [_speech(), bad]})
+
+    monkeypatch.setattr(httpx, "post", post)
+    service = HttpTranscriber(url="https://asr.test", request_word_timestamps=request_words)
+    audio = "https://audio.test/test.wav" if remote else make_audio(tmp_path)
+    result = transcribe(audio, "mixed", service=service, auto_segment=True)
+    assert result.segment_count == 3
+    assert "task=mixed segment=2" in caplog.text
+
+
+def test_segmenter_exception_preserves_original(monkeypatch, tmp_path, caplog):
+    def fail(*args):
+        raise RuntimeError("segmenter failed")
+
+    monkeypatch.setattr(transcriber, "segment_by_rules", fail)
+    service = SimpleNamespace(transcribe=lambda *args, **kwargs: [_speech()])
+    result = transcribe(make_audio(tmp_path), "fail", service=service, auto_segment=True)
+    assert result.segment_count == 1 and "One. Two!" in result.srt_path.read_text()
+    assert "segmenter failed" in caplog.text

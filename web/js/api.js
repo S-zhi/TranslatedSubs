@@ -437,6 +437,7 @@ const RealApi = {
     body.append("model", payload.model);
     body.append("engine", payload.engine);
     body.append("needSubtitle", String(payload.needSubtitle));
+    if (typeof payload.autoSegment === "boolean") body.append("autoSegment", String(payload.autoSegment));
     body.append("ttsEnabled", String(payload.ttsEnabled));
     body.append("ttsVoice", payload.ttsVoice || "auto");
     body.append("originalVoiceMode", payload.originalVoiceMode || "keep");

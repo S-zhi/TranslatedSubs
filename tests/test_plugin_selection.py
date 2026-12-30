@@ -2,7 +2,7 @@ import copy
 import json
 
 import pytest
-from test_plugin_preflight import creation_plugins
+from test_plugin_preflight import _request, creation_client, creation_plugins
 
 from src.config.config_repository import MemoryConfigProvider
 from src.config.plugin_schema import default_plugin_section
@@ -219,6 +219,14 @@ def test_whisper_card_word_timestamps_freezes_into_transcribe_slot(creation_plug
     )
     slot = parse_plugin_plan(encoded)["slots"]["transcribe"]
     assert slot["config"]["word_timestamps"] is word_timestamps
+    assert slot["config"]["auto_segment"] is True
+    legacy = json.loads(encoded)
+    config = legacy["slots"]["transcribe"]["config"]
+    del config["auto_segment"]
+    assert validate_instance_plan(legacy) == legacy
+    config["auto_segment"] = 1
+    with pytest.raises(ValueError, match="auto_segment"):
+        validate_instance_plan(legacy)
 
 
 @pytest.mark.parametrize("threads", [1, 8, 64])
@@ -388,3 +396,13 @@ def test_whisper_plugin_instance_device_override_wins_over_card_default(creation
     )
     slot = parse_plugin_plan(encoded)["slots"]["transcribe"]
     assert slot["config"]["device"] == "mps"
+
+
+@pytest.mark.parametrize("source_type", ["url", "upload"])
+@pytest.mark.parametrize("options,enabled", [({}, True), ({"autoSegment": False}, False)])
+def test_creation_freezes_auto_segment(creation_client, source_type, options, enabled):
+    client, store, engine, _ = creation_client
+    response = _request(client, source_type, engine.id, **options)
+    assert response.status_code == 201, response.text
+    plan = parse_plugin_plan(store.get(response.json()["id"]).plugin_plan_json)
+    assert plan["slots"]["transcribe"]["config"]["auto_segment"] is enabled

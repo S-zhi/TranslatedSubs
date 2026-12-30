@@ -602,35 +602,17 @@ def recover_interrupted_tasks() -> list[str]:
     store = _get_store()
     recovered: list[str] = []
     for rec in store.list():
-        if rec.status not in _RECOVERABLE_STATUSES:
-            if rec.status in {"SUCCESS", "FAILED", "CANCELLED"}:
-                from src.service.subtitle_reburn import discard_subtitle_publication
-                try:
-                    discard_subtitle_publication(rec.id)
-                except Exception:
-                    logger.warning("字幕已提交日志无法清理，保留备份: task=%s", rec.id, exc_info=True)
-            continue
-        if str(rec.current_step or "").startswith(("reburn:", "subtitle_edit:")):
-            from src.service.subtitle_reburn import recover_subtitle_publication
+        if rec.status in {"SUCCESS", "FAILED", "CANCELLED"} or (
+            rec.status == "BURNING" and str(rec.current_step or "").startswith(("reburn:", "subtitle_edit:"))
+        ):
+            from src.service.subtitle_reburn import recover_subtitle_operation
             try:
-                publication = recover_subtitle_publication(rec.id, expected_token=rec.current_step)
-                if publication is not None:
-                    previous = publication["previous"]
-                    store.finish_operation(
-                        rec.id, rec.current_step, status=previous["status"],
-                        progress=previous["progress"], current_step=previous["current_step"],
-                    )
-                else:
-                    store.finish_operation(
-                        rec.id, rec.current_step, status="FAILED", current_step=None,
-                        error="字幕操作因服务重启中断，请重新保存或烧录字幕",
-                        error_code="subtitle_operation_interrupted",
-                    )
+                recover_subtitle_operation(store, rec)
             except Exception:
-                # Keep the claim while recovery is incomplete. Turning it into
-                # a terminal row could make the next startup discard its backups.
-                logger.exception("字幕操作发布日志恢复失败，保留占用令牌、日志与备份: task=%s", rec.id)
-            logger.warning("已处理重启中断的字幕操作，不重投完整流水线: task=%s", rec.id)
+                # Keep an incomplete rollback claimed for another recovery attempt.
+                logger.exception("字幕操作恢复失败，保留日志与备份: task=%s", rec.id)
+            continue
+        if rec.status not in _RECOVERABLE_STATUSES:
             continue
         if str(rec.model or "").partition(":")[0].strip().lower() == "replicate":
             store.update(

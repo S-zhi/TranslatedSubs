@@ -16,14 +16,48 @@ struct TaskDetailView: View {
     @State private var previewGeneration = UUID()
     @State private var editing = false
     @State private var choosingRetry = false
+    @State private var availability: SubtitleAvailability?
+    @State private var result: ReburnStatus?
+    @State private var submissionError: String?
+    @State private var statusError: String?
+    @State private var reload = UUID()
+
+    private var operation: SubtitleOperation? {
+        task.subtitleOperation ?? store.subtitleOperations[task.id]
+    }
+
+    private var canEdit: Bool {
+        store.client != nil && SubtitleOperation.canSubmit(
+            status: task.status,
+            hasSubtitles: availability?.hasOriginal == true || availability?.hasTranslated == true,
+            pending: operation
+        )
+    }
+
+    private var canReburn: Bool {
+        canEdit && availability?.hasTranslated == true && result?.state != "running"
+    }
+
+    private var statusKey: String {
+        "\(task.id)-\(task.updatedAt)-\(task.status)-\(operation != nil)-\(reload)"
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 detailHeader
 
-                if task.isActive {
+                if task.isActive || operation != nil {
                     progressPanel
+                } else if task.needSubtitle {
+                    if let message = submissionError ?? result?.message {
+                        Text(message).textSelection(.enabled)
+                            .foregroundStyle(StudioStyle.muted)
+                    }
+                    if let statusError {
+                        Text(statusError).foregroundStyle(.red)
+                        Button("重新检查") { reload = UUID() }
+                    }
                 }
 
                 if let error = task.error, !error.isEmpty {
@@ -48,7 +82,7 @@ struct TaskDetailView: View {
                             Button("取消任务", role: .destructive) { store.cancel(task) }
                                 .buttonStyle(StudioQuietButtonStyle())
                         }
-                        if task.canRetry {
+                        if task.canRetry && operation == nil && result?.retryable != true {
                             Button("重试", systemImage: "arrow.clockwise") {
                                 if task.sourceType == "url" && task.currentStep == "DOWNLOADING" {
                                     choosingRetry = true
@@ -61,6 +95,8 @@ struct TaskDetailView: View {
 
                 if task.isAvailable {
                     previewStage
+                }
+                if task.isAvailable || (task.needSubtitle && (!task.isActive || operation != nil)) {
                     exportControls
                 }
             }
@@ -78,11 +114,18 @@ struct TaskDetailView: View {
         }
         .sheet(isPresented: $editing) {
             if let client = store.client {
-                SubtitleEditorView(client: client, task: task)
+                SubtitleEditorView(store: store, client: client, task: task)
             }
         }
         .onDisappear { clearPreview() }
-        .onChange(of: task.id) { _, _ in clearPreview() }
+        .onChange(of: task.id) { _, _ in
+            clearPreview()
+            result = nil
+            submissionError = nil
+            statusError = nil
+            availability = nil
+        }
+        .task(id: statusKey) { await checkSubtitles() }
     }
 
     private var detailHeader: some View {
@@ -93,7 +136,7 @@ struct TaskDetailView: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 12) {
-                Label(task.statusText, systemImage: task.isComplete ? "checkmark.circle.fill" : "clock")
+                Label(operation?.title ?? task.statusText, systemImage: task.isComplete ? "checkmark.circle.fill" : "clock")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(task.isComplete ? StudioStyle.positive : StudioStyle.muted)
                 Circle()
@@ -111,15 +154,16 @@ struct TaskDetailView: View {
     private var progressPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
-                Label(currentStepText, systemImage: "waveform")
+                Label(operation?.title ?? currentStepText, systemImage: "waveform")
                     .font(StudioStyle.heading)
                     .foregroundStyle(.white)
                 Spacer()
-                Text("\(task.progress)%")
+                Text(operation?.progressText(task.isActive ? task.progress : 0) ?? "\(task.progress)%")
                     .font(.title3.weight(.semibold).monospacedDigit())
                     .foregroundStyle(StudioStyle.accent)
             }
-            ProgressView(value: Double(min(100, max(0, task.progress))), total: 100)
+            ProgressView(value: operation != nil && (!task.isActive || task.progress <= 0)
+                         ? nil : Double(min(100, max(0, task.progress))), total: 100)
                 .tint(StudioStyle.accent)
                 .accessibilityLabel("任务进度")
         }
@@ -198,31 +242,43 @@ struct TaskDetailView: View {
                 HStack(spacing: 10) { exportActions }
                 VStack(alignment: .leading, spacing: 10) { exportActions }
             }
+            if task.needSubtitle {
+                Button(result?.retryable == true || submissionError != nil
+                       ? "重试重新烧录" : "用已保存字幕重新生成") {
+                    startReburn()
+                }
+                .buttonStyle(StudioQuietButtonStyle())
+                .disabled(!canReburn)
+            }
         }
     }
 
     @ViewBuilder
     private var exportActions: some View {
-        Button("导出视频", systemImage: "square.and.arrow.up") {
-            store.export(task, kind: .video)
+        if task.isAvailable {
+            Button("导出视频", systemImage: "square.and.arrow.up") {
+                store.export(task, kind: .video)
+            }
+            .buttonStyle(StudioPrimaryButtonStyle())
+            Menu {
+                subtitleButton("翻译字幕 · SRT", locale: .translated, format: .srt)
+                subtitleButton("翻译字幕 · VTT", locale: .translated, format: .vtt)
+                subtitleButton("原文字幕 · SRT", locale: .original, format: .srt)
+                subtitleButton("原文字幕 · VTT", locale: .original, format: .vtt)
+            } label: {
+                Label("导出字幕", systemImage: "captions.bubble")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(StudioStyle.raised, in: RoundedRectangle(cornerRadius: 10))
         }
-        .buttonStyle(StudioPrimaryButtonStyle())
-        Menu {
-            subtitleButton("翻译字幕 · SRT", locale: .translated, format: .srt)
-            subtitleButton("翻译字幕 · VTT", locale: .translated, format: .vtt)
-            subtitleButton("原文字幕 · SRT", locale: .original, format: .srt)
-            subtitleButton("原文字幕 · VTT", locale: .original, format: .vtt)
-        } label: {
-            Label("导出字幕", systemImage: "captions.bubble")
+        if task.needSubtitle {
+            Button("校对字幕", systemImage: "text.bubble") { editing = true }
+                .buttonStyle(StudioQuietButtonStyle())
+                .disabled(!canEdit)
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(StudioStyle.raised, in: RoundedRectangle(cornerRadius: 10))
-        Button("校对字幕", systemImage: "text.bubble") { editing = true }
-            .buttonStyle(StudioQuietButtonStyle())
-            .disabled(store.client == nil)
     }
 
     private var currentStepText: String {
@@ -245,6 +301,62 @@ struct TaskDetailView: View {
     private func subtitleButton(_ title: String, locale: SubtitleLocale, format: SubtitleFormat) -> some View {
         Button(title) {
             store.export(task, kind: .subtitle, subtitle: SubtitleExportOptions(locale: locale, format: format))
+        }
+    }
+
+    private func startReburn() {
+        let id = task.id
+        guard canReburn, store.beginSubtitleOperation(id, saving: false) else { return }
+        submissionError = nil
+        Task {
+            do {
+                try await store.submitReburn(id)
+            } catch {
+                guard store.section == .detail(id) else { return }
+                submissionError = "字幕已保存，视频未更新。\(error.localizedDescription) 如有旧成片，预览和导出仍使用旧字幕。"
+            }
+        }
+    }
+
+    private func checkSubtitles() async {
+        guard !task.isActive, operation == nil, task.needSubtitle, let client = store.client else { return }
+        statusError = nil
+        do {
+            // The task can become terminal just before the worker publishes its result.
+            var latest = try await client.reburnStatus(task.id)
+            for _ in 0..<8 {
+                guard latest.state == "running" else { break }
+                try Task.checkCancellation()
+                result = latest
+                try await Task.sleep(nanoseconds: 750_000_000)
+                latest = try await client.reburnStatus(task.id)
+            }
+            try Task.checkCancellation()
+            if latest.state == "running" {
+                statusError = "暂时无法确认重新烧录结果，请重新检查。"
+                store.refresh()
+            }
+            if latest.state == "succeeded", latest.finishedAt != result?.finishedAt {
+                submissionError = nil
+                if player != nil || loading {
+                    clearPreview()
+                    loadPreview()
+                }
+            }
+            result = latest
+        } catch {
+            guard !Task.isCancelled else { return }
+            statusError = "读取重新烧录结果失败。\(error.localizedDescription)"
+        }
+        do {
+            let tracks = try await client.sendJSON(SubtitleAvailability.self, path: "api/tasks/\(task.id)/subtitles")
+            try Task.checkCancellation()
+            availability = tracks
+            if !tracks.hasTranslated { statusError = "缺少译文字幕，无法重新烧录。" }
+        } catch {
+            guard !Task.isCancelled else { return }
+            availability = nil
+            statusError = "无法读取任务字幕。\(error.localizedDescription)"
         }
     }
 

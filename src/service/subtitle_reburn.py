@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import shutil
 import tempfile
+import threading
 import uuid
+from collections.abc import Callable
+from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 
 from src.config import output_video_filename, settings, task_dir
@@ -17,6 +22,7 @@ from src.core.ass_utils import build_ass, remove_ass_artifact, write_ass_artifac
 from src.core.ffmpeg_utils import probe_resolution
 from src.core.srt_utils import parse_srt
 from src.plugin_system import PluginCancelled, PluginError, SubtitleRenderRequest
+from src.plugin_system.errors import sanitize_message
 from src.plugins import get_plugin_manager
 from src.service.asset_resolver import AssetResolver, ResourceError
 from src.service.orchestrator import (
@@ -132,6 +138,10 @@ class _ReburnContext:
 
     def report_progress(self, percent: float | None) -> None:
         self.check_cancelled()
+        if isinstance(percent, (int, float)) and math.isfinite(percent):
+            progress = max(0, min(99, int(percent)))
+            if not self._store.update_reburn_progress(self.task_id, self._token, progress):
+                raise PluginCancelled("字幕重新烧录任务状态已改变")
 
     def register_process(self, proc) -> None:
         from src.service.runner import register_process
@@ -412,13 +422,101 @@ def _persist_ass_artifact(
                 pass
 
 
+_STATUS_NAME = "reburn-status.json"
+
+
+def read_reburn_status(task_id: str) -> dict:
+    path = task_dir(task_id) / _STATUS_NAME
+    if path.is_symlink():
+        raise SubtitleOperationError("重烧状态文件路径不安全")
+    try:
+        status = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"state": None}
+    except (OSError, ValueError) as exc:
+        raise SubtitleOperationError("无法读取重烧状态文件") from exc
+    if not isinstance(status, dict) or status.get("state") not in (
+        "running", "succeeded", "failed", "interrupted",
+    ):
+        raise SubtitleOperationError("重烧状态文件无效")
+    return status
+
+
+def _write_status(directory: Path, status: dict) -> None:
+    descriptor, name = tempfile.mkstemp(dir=directory, prefix=".reburn-status-")
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump(status, stream, ensure_ascii=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name, directory / _STATUS_NAME)
+        _sync_directory(directory)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def _finish_status(directory: Path, status: dict, state: str, error: str | None = None) -> None:
+    _write_status(directory, {
+        **status, "state": state, "error": error,
+        "finishedAt": datetime.now(timezone.utc).isoformat(),
+    })
+
+
+def interrupt_reburn_status(task_id: str) -> None:
+    """Called at startup only after the task is terminal again."""
+    status = read_reburn_status(task_id)
+    if status["state"] == "running":
+        _finish_status(task_dir(task_id), status, "interrupted", "服务重启，重新烧录已中断，请重试。")
+
+
+def recover_subtitle_operation(store: TaskStore, record: TaskRecord) -> bool:
+    """Reconcile published files and status before either startup policy runs."""
+    if record.status in TERMINAL_STATUSES:
+        discard_subtitle_publication(record.id)
+        interrupt_reburn_status(record.id)
+        return False
+
+    publication = recover_subtitle_publication(record.id, expected_token=record.current_step)
+    if publication is not None:
+        fields = publication["previous"]
+    else:
+        fields = dict(
+            status="FAILED", current_step=None,
+            error="字幕操作因服务重启中断，请重新保存或烧录字幕",
+            error_code="subtitle_operation_interrupted",
+        )
+    restored = store.finish_operation(record.id, record.current_step, **fields)
+    if restored is not None:
+        interrupt_reburn_status(record.id)
+    return restored is not None
+
+
+def _background_render(
+    task_id: str, directory: Path, status: dict, render: Callable[[], Path],
+) -> None:
+    with get_task_operation_lock(task_id):
+        try:
+            render()
+        except BaseException as exc:
+            logger.exception("后台字幕重烧失败: task=%s", task_id)
+            state, error = "failed", sanitize_message(exc) or "重新烧录失败"
+        else:
+            state, error = "succeeded", None
+        try:
+            _finish_status(directory, status, state, error)
+        except OSError:
+            logger.exception("无法记录重烧结果: task=%s", task_id)
+
+
 def reburn_task(
     store: TaskStore,
     task_id: str,
     mode: str | None = None,
     subtitle_style: str | None = None,
-) -> Path:
-    """Synchronously run render.subtitle, without migrating or scheduling a pipeline."""
+    *,
+    background: bool = False,
+) -> Path | str:
+    """Claim before dispatch. Return the selected mode for an accepted background job."""
     require_terminal_task(store, task_id)
     with get_task_operation_lock(task_id):
         require_terminal_task(store, task_id)
@@ -436,7 +534,7 @@ def reburn_task(
         previous, token = claimed
         temporary = directory / f".reburn-{uuid.uuid4().hex}.mp4"
         publication = None
-        register_cancellation_signal(task_id)
+        status = None
         try:
             # The preceding terminal claim excludes cross-worker publication while
             # cleaning a journal left after a prior successful DB commit.
@@ -450,88 +548,143 @@ def reburn_task(
             slot = _render_slot(previous, selected_mode, subtitle_style=subtitle_style)
             selected_style = slot["config"].get("style")
             business = _business_snapshot(previous)
-            output = directory / output_video_filename(selected_mode)
-            context = _ReburnContext(store, previous, token, directory, slot["plugin_id"])
-            # Reserve the host-owned filename without ever truncating an existing file.
-            with temporary.open("xb"):
-                pass
             request = SubtitleRenderRequest(
                 stage="render", operation="subtitle", purpose="render.subtitle",
                 source_video=video.absolute(), translated_srt=subtitle.absolute(),
                 output_video=temporary, mode=selected_mode, style=selected_style,
                 bilingual=is_bilingual,
             )
-            with settings_scope(business):
-                get_plugin_manager().run(
-                    slot["plugin_id"], slot["implementation_version"],
-                    request, slot["config"], context,
-                )
-            context.check_cancelled()
-            metadata = AssetResolver.plugin_metadata(
-                task_id=task_id, stage="render", operation="subtitle", purpose="render.subtitle",
-                plugin_id=slot["plugin_id"], implementation_version=slot["implementation_version"],
-                config=slot["config"],
-                inputs={"source_video": video, "translated_srt": subtitle},
-                output_names=(output.name,),
-                upstream_purposes={
-                    name: purpose for name, purpose in (
-                        ("source_video", "download" if previous.source_type == "url" else ""),
-                        ("translated_srt", "translate"),
-                    )
-                    if purpose and (directory / f"{purpose}.plugin-meta.json").is_file()
-                },
+            # Journal the previous terminal state before accepting a background
+            # job so a restart mid-render also restores access to the old video.
+            if background:
+                publication = _prepare_publication(previous, token, request)
+            render = partial(
+                _render_claimed, store, previous, token, request, slot, business,
+                persist_style=subtitle_style is not None, publication=publication,
             )
-            publication = SubtitlePublication(directory, (
-                output,
-                *(AssetResolver.plugin_meta_path(task_id, purpose) for purpose in (
-                    "render.subtitle", "tts", "render.dub_mux",
-                )),
-            ), record=previous, token=token, temporary_names=(temporary.name,))
-            os.replace(temporary, output)
-            _sync_directory(directory)
-            AssetResolver.write_plugin_cache_metadata(task_id, metadata)
-            for purpose in ("tts", "render.dub_mux"):
-                AssetResolver.invalidate_plugin_cache(task_id, purpose)
-            context.check_cancelled()
-            finish_fields = dict(
-                status="SUCCESS", progress=100, current_step=None,
-                burn=selected_mode, output_video=output.name, resource_status="AVAILABLE",
-                error=None, error_code=None, downgrade_reason=None, downgrade_errno=None,
-                downgraded_at=None, output_dubbed_video=None,
-                tts_status="PENDING" if previous.tts_enabled else "DISABLED", tts_error=None,
+            if background:
+                status = {
+                    "state": "running", "mode": selected_mode, "error": None,
+                    "startedAt": datetime.now(timezone.utc).isoformat(), "finishedAt": None,
+                    "dubbedAffected": bool(previous.tts_enabled and previous.output_dubbed_video),
+                }
+                _write_status(directory, status)
+                threading.Thread(
+                    target=_background_render, args=(task_id, directory, status, render),
+                    name=f"reburn-{task_id}", daemon=True,
+                ).start()
+                return selected_mode
+        except BaseException as exc:
+            if publication is not None:
+                publication.discard_backups()
+            restore_operation(store, previous, token)
+            if status is not None:
+                _finish_status(directory, status, "failed", sanitize_message(exc))
+            raise
+        return render()
+
+
+def _prepare_publication(
+    previous: TaskRecord, token: str, request: SubtitleRenderRequest,
+) -> SubtitlePublication:
+    directory = request.output_video.parent
+    return SubtitlePublication(directory, (
+        directory / output_video_filename(request.mode),
+        *(AssetResolver.plugin_meta_path(previous.id, purpose) for purpose in (
+            "render.subtitle", "tts", "render.dub_mux",
+        )),
+    ), record=previous, token=token, temporary_names=(request.output_video.name,))
+
+
+def _render_claimed(
+    store: TaskStore, previous: TaskRecord, token: str, request: SubtitleRenderRequest,
+    slot: dict, business: dict, *, persist_style: bool,
+    publication: SubtitlePublication | None = None,
+) -> Path:
+    task_id = previous.id
+    temporary = request.output_video
+    directory = temporary.parent
+    selected_mode, selected_style = request.mode, request.style
+    output = directory / output_video_filename(selected_mode)
+    video, subtitle = request.source_video, request.translated_srt
+    is_bilingual = request.bilingual
+    try:
+        register_cancellation_signal(task_id)
+        context = _ReburnContext(store, previous, token, directory, slot["plugin_id"])
+        # Reserve the host-owned filename without ever truncating an existing file.
+        with temporary.open("xb"):
+            pass
+        with settings_scope(business):
+            get_plugin_manager().run(
+                slot["plugin_id"], slot["implementation_version"],
+                request, slot["config"], context,
             )
-            if subtitle_style is not None:
-                finish_fields["subtitle_style"] = selected_style
-            finished = store.finish_operation(task_id, token, **finish_fields)
-            if finished is None:
-                raise PluginCancelled("字幕重新烧录提交时任务状态已改变")
-            publication.discard_backups()
-            if selected_mode == "hard":
-                _persist_ass_artifact(
-                    directory,
-                    video,
-                    subtitle,
-                    selected_style,
-                    business,
-                    bilingual=is_bilingual,
+        context.check_cancelled()
+        metadata = AssetResolver.plugin_metadata(
+            task_id=task_id, stage="render", operation="subtitle", purpose="render.subtitle",
+            plugin_id=slot["plugin_id"], implementation_version=slot["implementation_version"],
+            config=slot["config"],
+            inputs={"source_video": video, "translated_srt": subtitle},
+            output_names=(output.name,),
+            upstream_purposes={
+                name: purpose for name, purpose in (
+                    ("source_video", "download" if previous.source_type == "url" else ""),
+                    ("translated_srt", "translate"),
                 )
-            else:
+                if purpose and (directory / f"{purpose}.plugin-meta.json").is_file()
+            },
+        )
+        if publication is None:
+            publication = _prepare_publication(previous, token, request)
+        os.replace(temporary, output)
+        _sync_directory(directory)
+        AssetResolver.write_plugin_cache_metadata(task_id, metadata)
+        for purpose in ("tts", "render.dub_mux"):
+            AssetResolver.invalidate_plugin_cache(task_id, purpose)
+        context.check_cancelled()
+        finish_fields = dict(
+            status="SUCCESS", progress=100, current_step=None,
+            burn=selected_mode, output_video=output.name, resource_status="AVAILABLE",
+            error=None, error_code=None, downgrade_reason=None, downgrade_errno=None,
+            downgraded_at=None, output_dubbed_video=None,
+            tts_status="PENDING" if previous.tts_enabled else "DISABLED", tts_error=None,
+        )
+        if persist_style:
+            finish_fields["subtitle_style"] = selected_style
+        finished = store.finish_operation(task_id, token, **finish_fields)
+        if finished is None:
+            raise PluginCancelled("字幕重新烧录提交时任务状态已改变")
+    except BaseException:
+        if publication is not None:
+            # Never release a claim with an incomplete rollback. Startup needs
+            # both the journal and token to restore the old files safely.
+            publication.restore()
+        try:
+            restore_operation(store, previous, token)
+        except Exception:
+            logger.exception("恢复字幕重烧任务状态失败: task=%s", task_id)
+        raise
+    else:
+        publication.discard_backups()
+        if selected_mode == "hard":
+            _persist_ass_artifact(
+                directory,
+                video,
+                subtitle,
+                selected_style,
+                business,
+                bilingual=is_bilingual,
+            )
+        else:
+            try:
                 if remove_ass_artifact(directory):
                     _sync_directory(directory)
-            return output
-        except BaseException:
-            if publication is not None:
-                # A failed filesystem rollback keeps the claim and journal for
-                # startup recovery; restoring its DB state would hide that work.
-                publication.restore()
-            try:
-                restore_operation(store, previous, token)
-            except Exception:
-                logger.exception("恢复字幕重烧任务状态失败: task=%s", task_id)
-            raise
-        finally:
-            try:
-                temporary.unlink(missing_ok=True)
             except OSError:
-                logger.warning("清理重烧临时文件失败: task=%s", task_id, exc_info=True)
-            unregister_cancellation_signal(task_id)
+                logger.warning("清理字幕导出文件失败: task=%s", task_id, exc_info=True)
+        return output
+    finally:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("清理重烧临时文件失败: task=%s", task_id, exc_info=True)
+        unregister_cancellation_signal(task_id)

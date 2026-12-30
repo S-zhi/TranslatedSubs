@@ -47,6 +47,8 @@ _TRANSCRIBE = {
     "device": _string("设备", enum=["auto", "cpu", "cuda", "mps"]),
     "compute_type": _string("精度", enum=["int8", "float16", "float32"]),
     "download_root": _string("模型目录", nullable=True), "beam_size": _integer("Beam size", 1, 20, 5),
+    "auto_segment": {"type": "boolean", "label": "自动断句", "default": True},
+    "request_word_timestamps": {"type": "boolean", "label": "HTTP 请求词级时间戳", "default": False},
     "word_timestamps": {"type": "boolean", "label": "词级时间戳", "default": False},
     "cpu_threads": _integer("CPU 线程数", 0, 512, 0),
 }
@@ -75,7 +77,8 @@ BUILTIN_CONFIGS = {
     "builtin.vocal_demucs": ("Demucs 人声分离", "分离人声与背景音轨", _SEPARATE,
                             ("model", "threads", "timeout_seconds"), ()),
     "builtin.whisper": ("Whisper 转写", "本地或 HTTP 服务转写字幕", _TRANSCRIBE,
-                        ("backend", "service_url", "timeout_seconds", "beam_size", "device", "compute_type"), ("whisper",)),
+                        ("backend", "service_url", "timeout_seconds", "beam_size", "device",
+                         "compute_type", "request_word_timestamps"), ("whisper",)),
     "builtin.translation_engine": ("翻译引擎", "使用已配置的引擎或模型卡翻译字幕", _TRANSLATE,
                                    ("batch_size", "local_batch_size", "timeout_seconds"), ("engine", "llm")),
     "builtin.kokoro": ("Kokoro 配音", "按字幕时间线合成中文或英文配音", _TTS,

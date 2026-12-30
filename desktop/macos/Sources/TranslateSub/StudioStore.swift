@@ -11,6 +11,7 @@ enum StudioSection: Hashable {
 @MainActor
 final class StudioStore: ObservableObject {
     @Published var section: StudioSection = .create
+    @Published private(set) var subtitleOperations: [String: SubtitleOperation] = [:]
     @Published private(set) var tasks: [StudioTask] = []
     @Published private(set) var status: StudioStatus?
     @Published private(set) var update: StudioUpdate?
@@ -71,6 +72,7 @@ final class StudioStore: ObservableObject {
         checking?.cancel()
         operations.values.forEach { $0.cancel() }
         operations.removeAll()
+        subtitleOperations.removeAll()
         polling = nil
         refreshing = nil
         submitting = nil
@@ -135,6 +137,8 @@ final class StudioStore: ObservableObject {
                 guard !Task.isCancelled, self.generation == current, self.revision == version else { return }
                 self.applyStatus(result.0)
                 self.tasks = result.1
+                // Only a refresh started after the POST can release an accepted job.
+                self.subtitleOperations = self.subtitleOperations.filter { $0.value != .accepted }
                 self.connectionError = nil
             } catch {
                 guard !Task.isCancelled, self.generation == current, self.revision == version else { return }
@@ -192,6 +196,32 @@ final class StudioStore: ObservableObject {
                 self.revision += 1
                 self.refresh()
             }
+        }
+    }
+
+    func beginSubtitleOperation(_ id: String, saving: Bool) -> Bool {
+        guard let task = tasks.first(where: { $0.id == id }),
+              SubtitleOperation.canSubmit(status: task.status, hasSubtitles: task.needSubtitle,
+                                          pending: subtitleOperations[id]) else { return false }
+        subtitleOperations[id] = saving ? .saving : .submitting
+        return true
+    }
+
+    func endSubtitleOperation(_ id: String, accepted: Bool = false) {
+        subtitleOperations[id] = accepted ? .accepted : nil
+        revision += 1
+        refresh()
+    }
+
+    func submitReburn(_ id: String) async throws {
+        subtitleOperations[id] = .submitting
+        do {
+            guard let client else { throw DesktopError.invalidResponse }
+            try await client.reburn(id)
+            endSubtitleOperation(id, accepted: true)
+        } catch {
+            endSubtitleOperation(id)
+            throw error
         }
     }
 

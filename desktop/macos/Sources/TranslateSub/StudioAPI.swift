@@ -17,6 +17,21 @@ private enum StudioAPIError: LocalizedError {
     }
 }
 
+private struct SubtitleRequestError: Decodable, LocalizedError {
+    let detail: String
+    var errorDescription: String? { detail }
+}
+
+private struct ReburnAcknowledgement: Decodable {
+    let ok: Bool
+    let background: Bool
+}
+
+struct SubtitleAvailability: Decodable {
+    let hasOriginal: Bool
+    let hasTranslated: Bool
+}
+
 extension BackendClient {
     private func studioURL(_ path: String) throws -> URL {
         guard !path.hasPrefix("/"), !path.contains(".."),
@@ -42,7 +57,13 @@ extension BackendClient {
         guard let http = response as? HTTPURLResponse, http.url == expected else {
             throw DesktopError.invalidResponse
         }
-        guard (200..<300).contains(http.statusCode) else { throw StudioAPIError.http(http.statusCode) }
+        guard (200..<300).contains(http.statusCode) else {
+            if expected.pathComponents.contains("subtitles"), [400, 404, 409, 422].contains(http.statusCode),
+               let reason = try? JSONDecoder().decode(SubtitleRequestError.self, from: data) {
+                throw reason
+            }
+            throw StudioAPIError.http(http.statusCode)
+        }
         guard data.count <= 16 * 1024 * 1024 else { throw DesktopError.invalidResponse }
         do { return try JSONDecoder().decode(type, from: data) }
         catch { throw DesktopError.invalidResponse }
@@ -66,6 +87,16 @@ extension BackendClient {
             if error.code == .cancelled { throw CancellationError() }
             throw StudioAPIError.connection
         }
+    }
+
+    func reburn(_ id: String) async throws {
+        let response = try await sendJSON(ReburnAcknowledgement.self,
+            path: "api/tasks/\(id)/subtitles/burn", method: "POST", body: Data(#"{"background":true}"#.utf8))
+        guard response.ok && response.background else { throw DesktopError.invalidResponse }
+    }
+
+    func reburnStatus(_ id: String) async throws -> ReburnStatus {
+        try await sendJSON(ReburnStatus.self, path: "api/tasks/\(id)/subtitles/burn/status")
     }
 
     func fetchStatus() async throws -> StudioStatus {

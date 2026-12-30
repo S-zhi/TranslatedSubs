@@ -55,6 +55,7 @@ class TaskCreate(BaseModel):
     model: str = Field(default="local:tiny", min_length=1)
     # 配置实例 ID；保留 deepseek 以兼容旧版环境变量配置。
     engine: str = Field(default=DEFAULT_TRANSLATION_ENGINE_ID, min_length=1)
+    autoSegment: bool | None = None
     needSubtitle: bool = True  # False = 仅下载视频，跳过识别/翻译/烧录
     quality: Optional[str] = Field(default=None, description="下载画质策略：best/1080p/720p/480p/360p/audio_only")
     ttsEnabled: bool = False

@@ -733,3 +733,21 @@ def test_transcription_failure_does_not_get_download_code(store, monkeypatch):
     monkeypatch.setattr(runner, "run_pipeline", transcribe)
     runner._run(tid)
     assert store.get(tid).error_code == "execution_error"
+
+
+@pytest.mark.parametrize("claimed", [True, False])
+def test_restart_reconciles_running_reburn_without_journal(store, monkeypatch, tmp_path, claimed):
+    from src.service import subtitle_reburn
+
+    task_id = _make_task(store)
+    store.update(task_id, status="SUCCESS", progress=100)
+    if claimed:
+        store.claim_operation(task_id, operation="reburn")
+    monkeypatch.setattr(subtitle_reburn, "task_dir", lambda tid: tmp_path)
+    (tmp_path / "reburn-status.json").write_text('{"state":"running","mode":"soft"}')
+    assert runner.recover_interrupted_tasks() == []
+    assert store.get(task_id).status == ("FAILED" if claimed else "SUCCESS")
+    status = subtitle_reburn.read_reburn_status(task_id)
+    assert status["state"] == "interrupted"
+    assert status["mode"] == "soft"
+    assert status["finishedAt"] and status["error"]
