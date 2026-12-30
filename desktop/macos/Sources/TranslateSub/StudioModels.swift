@@ -1,3 +1,4 @@
+import DesktopCore
 import Foundation
 
 struct StudioTask: Decodable, Identifiable, Equatable {
@@ -14,6 +15,7 @@ struct StudioTask: Decodable, Identifiable, Equatable {
     let resourceStatus: String
     let mode: String
     let burn: String
+    let needSubtitle: Bool
 
     var displayTitle: String {
         if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return title }
@@ -25,8 +27,12 @@ struct StudioTask: Decodable, Identifiable, Equatable {
     var isAvailable: Bool { isComplete && resourceStatus == "AVAILABLE" }
     var createdDate: Date { Date(timeIntervalSince1970: Double(createdAt) / 1000) }
     var canRetry: Bool { ["FAILED", "CANCELLED"].contains(status) }
-    var canCancel: Bool { isActive }
+    var subtitleOperation: SubtitleOperation? {
+        SubtitleOperation.current(status: status, step: currentStep)
+    }
+    var canCancel: Bool { isActive && subtitleOperation == nil }
     var statusText: String {
+        if let subtitleOperation { return subtitleOperation.title }
         switch status {
         case "PENDING": return "等待中"
         case "DOWNLOADING": return "下载中"

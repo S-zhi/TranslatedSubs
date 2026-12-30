@@ -135,6 +135,12 @@ formData.append("pluginInstances", JSON.stringify({ transcribe: "asr-http" }));
 
 重烧只运行已保存的 `render.subtitle` 插槽，可选请求体 `{"mode":"hard"}` 或 `{"mode":"soft"}` 仅覆盖本次副本，不改写计划。NULL 历史计划使用 `builtin.ffmpeg_render` 版本 `"1"`，无需迁移整条流水线；已有计划损坏或缺少 render 插槽时明确失败。
 
+不传 `background` 或传 `false` 时，接口仍同步返回成品的 `outputPath`。macOS 校对窗口的「保存并重新烧录」先备份并应用修改，再发送 `{"background":true}`，沿用任务的硬字幕或软字幕模式和样式。当前主字幕未修改时跳过备份和保存。历史版本需先确认应用。「保存并应用」和 ⌘S 只保存字幕，之后可以在详情页选择「用已保存字幕重新生成」。
+
+后台请求检查任务、源视频、译文字幕和渲染配置，并认领任务后返回 HTTP 202，响应包含 `background: true` 和 `outputPath: null`。任务在渲染时为 `BURNING`，`currentStep` 以 `reburn:` 开头，`progress` 在提交前最多为 99，0 表示尚无可显示的进度。关闭窗口不会停止渲染。
+
+`GET /api/tasks/{id}/subtitles/burn/status` 只读查询任务目录的 `reburn-status.json`，无记录时返回 `{"state":null}`。最近一次后台操作的状态为 `running`、`succeeded`、`failed` 或 `interrupted`，另含 `mode`、`error`、`startedAt`、`finishedAt` 和 `dubbedAffected`。失败或重启中断后可以直接重试渲染，保留已保存的字幕和原成片。成功时若 `dubbedAffected` 为真，原配音视频未同步更新。
+
 输出先写临时文件，再原子替换成品。视频与缓存元数据在数据库提交前保留备份，失败时回滚；字幕保存采用同一 publication journal。服务重启会恢复中断操作，已完成提交则只清理日志；日志或备份损坏时保留文件供检查。成功重烧使旧 TTS/配音封装缓存失效，不自动重跑配音。
 
 ## 相关验证

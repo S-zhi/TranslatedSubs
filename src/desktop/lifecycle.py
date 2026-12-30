@@ -40,20 +40,29 @@ def active_task_count(store: TaskStore | None = None) -> int:
     )
 
 
+def _subtitle_claim(record: Any) -> bool:
+    return record.status == "BURNING" and str(record.current_step or "").startswith(
+        ("reburn:", "subtitle_edit:")
+    )
+
+
 def recover_desktop_tasks(store: TaskStore | None = None) -> list[str]:
     """Mark interrupted tasks FAILED, exposing the existing manual retry action.
 
-    Call only before workers/admission start. Never enqueue or inspect/delete
-    artifacts. Return IDs actually updated; individual write failures are logged
+    Call only before workers/admission start. Recover subtitle publications
+    separately, without enqueuing pipelines. Individual failures are logged
     and remain eligible for a later recovery attempt. A failed list operation
     propagates so startup cannot mistake an unreadable database for no work.
     """
     store = _resolve_store(store)
     recovered = []
     for record in store.list():
-        if record.status in TERMINAL_STATUSES:
-            continue
         try:
+            if record.status in TERMINAL_STATUSES or _subtitle_claim(record):
+                from src.service.subtitle_reburn import recover_subtitle_operation
+                if recover_subtitle_operation(store, record):
+                    recovered.append(record.id)
+                continue
             updated = store.update(
                 record.id,
                 status="FAILED",
@@ -149,6 +158,11 @@ def shutdown_desktop_tasks(
         if record.status in TERMINAL_STATUSES:
             continue
         try:
+            if _subtitle_claim(record):
+                # The worker or next startup must still own the claim for rollback.
+                runner.set_cancelled_signal(record.id)
+                result["not_cancelled"].append(record.id)
+                continue
             cancelled = runner.cancel_pipeline(record.id)
         except Exception as exc:
             record_error("cancel_task", exc, record.id)

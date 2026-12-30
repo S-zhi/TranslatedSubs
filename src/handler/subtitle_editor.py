@@ -5,6 +5,7 @@
   - PUT   /api/tasks/{id}/subtitles        保存编辑后的单轨 SRT（覆盖或写入版本文件）
   - PUT   /api/tasks/{id}/subtitles/batch  原子联合保存双轨/单轨编辑后的 SRT
   - POST  /api/tasks/{id}/subtitles/burn   基于当前 SRT 重新烧录成品视频
+  - GET   /api/tasks/{id}/subtitles/burn/status   最近一次后台重烧结果
 
 保存与重烧共用任务操作锁和状态认领；重烧只执行任务保存的 render.subtitle 插槽。
 """
@@ -22,6 +23,7 @@ from contextlib import contextmanager
 from typing import Generator, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from src.config import ORIGINAL_SRT, OUTPUT_VIDEO_NAMES, TRANSLATED_SRT, task_dir
@@ -34,6 +36,7 @@ from src.service.subtitle_reburn import (
     SubtitlePublication,
     _sync_directory,
     discard_subtitle_publication,
+    read_reburn_status,
     reburn_task,
     require_terminal_task,
     restore_operation,
@@ -502,17 +505,31 @@ def save_subtitles_batch(
     )
 
 
+@router.get("/{task_id}/subtitles/burn/status", dependencies=[Depends(require_api_token)])
+def reburn_status(task_id: str, store: TaskStore = Depends(get_store)) -> dict:
+    if store.get(task_id) is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    try:
+        return read_reburn_status(task_id)
+    except SubtitleOperationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
 @router.post("/{task_id}/subtitles/burn", response_model=ReburnOut, dependencies=[Depends(require_api_token)])
 def reburn_subtitles(
     task_id: str,
     body: Optional[dict] = None,
     store: TaskStore = Depends(get_store),
-) -> ReburnOut:
+) -> ReburnOut | JSONResponse:
     """只运行保存计划中的 render.subtitle，验证后原子发布新成品。
 
+    background 为 true 时认领任务后返回 202，后台执行渲染。
     请求体可选 {"mode": "hard" | "soft", "subtitleStyle": "..."}，仅覆盖本次调用的插槽副本。
     """
     payload = body or {}
+    background = payload.get("background", False)
+    if not isinstance(background, bool):
+        raise HTTPException(status_code=400, detail="非法的 background 参数")
     raw_style = payload.get("subtitleStyle")
     if raw_style is not None and not isinstance(raw_style, str):
         raise HTTPException(status_code=400, detail="非法的 subtitleStyle 参数")
@@ -521,7 +538,7 @@ def reburn_subtitles(
             store,
             task_id,
             mode=payload.get("mode"),
-            subtitle_style=raw_style,
+            subtitle_style=raw_style, background=background,
         )
     except SubtitleOperationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -529,6 +546,11 @@ def reburn_subtitles(
         raise HTTPException(status_code=400, detail=exc.message) from exc
     except PluginCancelled as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if isinstance(output, str):
+        return JSONResponse(status_code=202, content={
+            "ok": True, "taskId": task_id, "mode": output,
+            "outputPath": None, "background": True,
+        })
     return ReburnOut(
         ok=True, taskId=task_id,
         mode="soft" if output.name == "output_soft.mp4" else "hard",

@@ -693,3 +693,62 @@ def test_hard_reburn_mono_preserves_multiline_and_soft_reburn_removes_stale_ass(
     subtitle_reburn.reburn_task(store, task_id, mode="soft")
     assert seen_requests[-1] == ("soft", False)
     assert not ass_file.exists()
+
+
+@pytest.mark.parametrize("mode", ["hard", "soft"])
+def test_default_mode_and_owned_progress(task, monkeypatch, mode):
+    store, task_id, directory = task
+    store.update(task_id, burn=mode)
+
+    def render(request, context):
+        assert request.mode == mode
+        assert store.get(task_id).progress == 40
+        context.report_progress(float("nan"))
+        context.report_progress(None)
+        assert store.get(task_id).progress == 40
+        context.report_progress(105)
+        assert store.get(task_id).progress == 99
+        assert not store.update_reburn_progress(task_id, "reburn:stale", 1)
+        request.output_video.write_bytes(MP4)
+        return SubtitleRenderResult(request.output_video)
+
+    _install(monkeypatch, render)
+    assert subtitle_reburn.reburn_task(store, task_id) == directory / f"output_{mode}.mp4"
+    assert store.get(task_id).progress == 100
+
+
+def test_background_failure_preserves_video_and_records_reason(task, monkeypatch):
+    import time
+
+    store, task_id, directory = task
+
+    def fail(request, context):
+        raise PluginCancelled("render cancelled")
+
+    _install(monkeypatch, fail)
+    subtitle_reburn.reburn_task(store, task_id, background=True)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        status = subtitle_reburn.read_reburn_status(task_id)
+        if status["state"] != "running":
+            break
+        time.sleep(0.01)
+    assert status["state"] == "failed"
+    assert "render cancelled" in status["error"]
+    assert store.get(task_id).status == "SUCCESS"
+    assert (directory / "output_hard.mp4").read_bytes() == MP4 + b"old-output"
+
+
+def test_restart_during_background_render_restores_finished_task(task, monkeypatch):
+    from src.service import runner
+
+    store, task_id, directory = task
+    monkeypatch.setattr(runner, "_store", store)
+    monkeypatch.setattr(threading.Thread, "start", lambda self: None)
+    subtitle_reburn.reburn_task(store, task_id, background=True)
+    assert store.get(task_id).status == "BURNING"
+    assert runner.recover_interrupted_tasks() == []
+    assert store.get(task_id).status == "SUCCESS"
+    assert subtitle_reburn.read_reburn_status(task_id)["state"] == "interrupted"
+    assert (directory / "output_hard.mp4").read_bytes() == MP4 + b"old-output"
+    assert (directory / "translated.srt").read_text() == SRT

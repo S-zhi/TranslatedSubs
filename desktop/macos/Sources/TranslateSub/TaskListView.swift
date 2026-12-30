@@ -1,3 +1,4 @@
+import DesktopCore
 import SwiftUI
 
 struct TaskListView: View {
@@ -54,7 +55,7 @@ struct TaskListView: View {
                                 Button {
                                     store.section = .detail(task.id)
                                 } label: {
-                                    StudioTaskRow(task: task)
+                                    StudioTaskRow(task: task, pending: store.subtitleOperations[task.id])
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -106,6 +107,8 @@ private struct TaskShelfEmpty: View {
 
 private struct StudioTaskRow: View {
     let task: StudioTask
+    let pending: SubtitleOperation?
+    private var operation: SubtitleOperation? { task.subtitleOperation ?? pending }
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -133,7 +136,7 @@ private struct StudioTaskRow: View {
                         .fill(tint)
                         .frame(width: 6, height: 6)
                         .accessibilityHidden(true)
-                    Text(task.statusText)
+                    Text(operation?.title ?? task.statusText)
                         .foregroundStyle(tint)
                     Text("·")
                         .foregroundStyle(StudioStyle.muted)
@@ -142,7 +145,11 @@ private struct StudioTaskRow: View {
                 }
                 .font(.system(size: 12, weight: .medium))
                 .lineLimit(1)
-                if task.isActive {
+                if let operation {
+                    Text(operation.progressText(task.isActive ? task.progress : 0))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(StudioStyle.muted)
+                } else if task.isActive {
                     HStack(spacing: 8) {
                         ProgressView(value: Double(min(max(task.progress, 0), 100)), total: 100)
                             .tint(StudioStyle.accent)
