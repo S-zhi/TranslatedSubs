@@ -243,6 +243,7 @@ struct TaskDetailView: View {
                 VStack(alignment: .leading, spacing: 10) { exportActions }
             }
             if task.needSubtitle {
+                Text(task.styleSummary).font(.caption).foregroundStyle(StudioStyle.muted)
                 Button(result?.retryable == true || submissionError != nil
                        ? "重试重新烧录" : "用已保存字幕重新生成") {
                     startReburn()
@@ -310,7 +311,7 @@ struct TaskDetailView: View {
         submissionError = nil
         Task {
             do {
-                try await store.submitReburn(id)
+                try await store.submitReburn(id, styleRevision: task.subtitleStyleRevision)
             } catch {
                 guard store.section == .detail(id) else { return }
                 submissionError = "字幕已保存，视频未更新。\(error.localizedDescription) 如有旧成片，预览和导出仍使用旧字幕。"

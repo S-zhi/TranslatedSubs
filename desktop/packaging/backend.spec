@@ -7,7 +7,7 @@ from PyInstaller.utils.hooks import (
 root = Path(SPECPATH).resolve().parents[1]
 datas = []
 binaries = []
-hiddenimports = collect_submodules("src")
+hiddenimports = collect_submodules("src") + collect_submodules("fontTools.ttLib.tables")
 # PyInstaller's torch hook handles native assets. Explicit collection also keeps
 # converter assets and Transformers' lazy imports available without a host install.
 for package in ("torch", "transformers", "ctranslate2", "sentencepiece",

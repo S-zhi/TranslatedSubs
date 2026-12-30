@@ -206,10 +206,12 @@
                   <div class="param" id="subtitleStyleParam">
                     <span class="param__label">字幕样式</span>
                     <select class="select" id="subtitleStyle" name="subtitleStyle" aria-label="字幕样式">
-                      <option value="classic_bilingual" selected>经典影院双语（默认）</option>
+                      <option value="" selected>我的默认样式</option>
+                      <option value="classic_bilingual">经典影院双语</option>
                       <option value="dark_box">黑底沉浸框</option>
                       <option value="mobile_large">移动端大字</option>
                     </select>
+                    <div id="subtitleSample" class="style-sample" hidden></div>
                     <small id="subtitleStyleHint" class="param__hint" aria-live="polite">仅在硬烧录模式下生效；双语支持主副分层样式。</small>
                   </div>
                   <div class="param">
@@ -479,6 +481,16 @@
                       <i class="ph ph-repeat" aria-hidden="true"></i><span>单句循环</span>
                     </button>
                   </div>
+                  <button class="btn btn--ghost btn--sm" id="styleFullscreen" type="button">全屏预览</button>
+                  <small id="styleLayoutHint" role="status"></small>
+                  <small id="styleSourceHint" role="status"></small>
+                  <details id="stylePanel">
+                    <summary>字幕样式</summary>
+                    <a class="btn btn--ghost btn--sm" id="exportSavedAss" hidden>导出已保存样式的 ASS</a>
+                    <small id="styleHint" role="status"></small>
+                    <fieldset id="styleFields" disabled></fieldset>
+                    <div class="style-sample" id="styleSample" hidden></div>
+                  </details>
                   <p class="editor-player__shortcuts">快捷键：<code>Space</code> 播放/暂停 · <code>[</code> / <code>]</code> 上/下一条 · <code>Esc</code> 退出跟随/循环</p>
                 </aside>
                 <div class="editor__subs" id="editorSubs"></div>

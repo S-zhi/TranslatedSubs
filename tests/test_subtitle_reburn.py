@@ -645,8 +645,8 @@ def test_reburn_style_precedence_explicit_persisted_and_default(task, monkeypatc
     subtitle_reburn.reburn_task(store, task_id, mode="hard")
     assert calls[-1] == {"mode": "hard", "style": "mobile_large"}
 
-    # 3. Task with no persisted style falls back to None (core uses classic_bilingual)
-    store.update(task_id, subtitle_style=None)
+    # 3. Task with no persisted style falls back to classic_bilingual
+    store.update(task_id, subtitle_style=None, subtitle_style_json=None)
     subtitle_reburn.reburn_task(store, task_id, mode="hard")
     assert calls[-1] == {"mode": "hard", "style": None}
 
@@ -752,3 +752,63 @@ def test_restart_during_background_render_restores_finished_task(task, monkeypat
     assert subtitle_reburn.read_reburn_status(task_id)["state"] == "interrupted"
     assert (directory / "output_hard.mp4").read_bytes() == MP4 + b"old-output"
     assert (directory / "translated.srt").read_text() == SRT
+
+
+def test_reburn_download_and_style_survive_failed_publication(task, monkeypatch):
+    from src.core.subtitle_style import freeze, preset
+    from src.service.task.task_artifacts import download_video
+
+    store, task_id, directory = task
+    _install(monkeypatch)
+    snapshot = freeze(preset("dark_box"))
+    saved = store.save_subtitle_style(task_id, 0, snapshot)
+    original = store.finish_operation
+
+    def reject_commit(tid, token, **fields):
+        if fields.get("rendered_style_revision"):
+            assert (directory / "output_hard.mp4").read_bytes() == MP4
+            path = download_video(
+                task_id=tid, store=store, available_status="AVAILABLE",
+                resolve_video_fn=lambda *a, **kw: directory / "output_hard.mp4",
+                mark_missing=lambda *args: pytest.fail("old video must remain available"),
+            )
+            assert path.read_bytes() == MP4 + b"old-output"
+            assert store.save_subtitle_style(tid, 1, freeze(preset())) is None
+            raise RuntimeError("commit failed")
+        return original(tid, token, **fields)
+
+    monkeypatch.setattr(store, "finish_operation", reject_commit)
+    with pytest.raises(RuntimeError, match="commit failed"):
+        subtitle_reburn.reburn_task(store, task_id, expected_style_revision=1)
+    assert store.get(task_id).subtitle_style_json == saved.subtitle_style_json
+    assert store.get(task_id).subtitle_style_revision == 1
+    assert (directory / "output_hard.mp4").read_bytes() == MP4 + b"old-output"
+
+
+def test_custom_ffmpeg_reburn_then_soft_preserves_selection(task, monkeypatch):
+    from src.core import subtitle_burner, subtitle_fonts
+    from src.core.subtitle_style import freeze, template
+
+    if not subtitle_fonts.available_fonts():
+        pytest.skip("requires FFmpeg and a verified Noto face")
+    store, task_id, directory = task
+    store.update(task_id, plugin_plan_json=None, mode="bilingual")
+    monkeypatch.setattr(subtitle_burner, "ensure_task_dir", lambda _: directory)
+    subprocess.run([
+        settings.ffmpeg_bin, "-loglevel", "error", "-y", "-f", "lavfi",
+        "-i", "color=s=360x640:d=1", str(directory / "source.mp4"),
+    ], check=True)
+    (directory / "translated.srt").write_text(SRT.replace("Hello", "Hello\n你好"))
+    style = template("classic_bilingual")
+    style["box"]["enabled"] = True
+    style["order"] = "original_top"
+    snapshot = freeze({"kind": "custom", "style": style})
+    saved = store.save_subtitle_style(task_id, 0, snapshot)
+    output = subtitle_reburn.reburn_task(store, task_id, expected_style_revision=1)
+    assert output.stat().st_size > 1000
+    assert store.get(task_id).rendered_style_revision == 1
+    assert "PrimaryBox" in (directory / "subtitles.ass").read_text()
+    output = subtitle_reburn.reburn_task(store, task_id, mode="soft")
+    assert output.name == "output_soft.mp4"
+    assert store.get(task_id).subtitle_style_json == saved.subtitle_style_json
+    assert store.get(task_id).rendered_style_revision is None

@@ -50,6 +50,7 @@ DEFAULT_LANG_NAMES: dict[str, str] = {
 }
 
 BUSINESS_DEFAULTS: dict[str, Any] = {
+    "default_subtitle_style": None,
     "pipeline_workers": 8,
     "download_workers": 2,
     "download_concurrent_fragments": 4,
@@ -181,6 +182,10 @@ def validate_business_value(key: str, value: Any, *, allow_reset: bool = False) 
         if allow_reset or key in SECRET_KEYS or default is None or key == "retention_days":
             return
         raise ValueError(f"business setting may not be null: {key}")
+    if key == "default_subtitle_style":
+        from src.core.subtitle_style import selection
+        selection(value)
+        return
     if key == "cookies_updated_at":
         if type(value) is not int or value < 0:
             raise ValueError("invalid cookie timestamp")

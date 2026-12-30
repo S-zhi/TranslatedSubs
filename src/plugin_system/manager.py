@@ -479,6 +479,13 @@ class PluginManager:
             raise self._error("invalid_input", manifest, "plugin config must be a mapping")
         copied = dict(config)
         for key, value in copied.items():
+            if manifest.plugin_id == "builtin.ffmpeg_render" and key == "styleSnapshot":
+                from src.core.subtitle_style import validate_snapshot
+                try:
+                    copied[key] = validate_snapshot(value)
+                except ValueError as exc:
+                    raise self._error("invalid_input", manifest, "invalid style snapshot", exc) from exc
+                continue
             if not isinstance(key, str) or not (
                 value is None or isinstance(value, (str, bool, int))
                 or isinstance(value, float) and math.isfinite(value)

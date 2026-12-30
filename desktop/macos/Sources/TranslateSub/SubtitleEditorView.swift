@@ -91,6 +91,7 @@ struct SubtitleEditorView: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("字幕校对").font(StudioStyle.display)
+                    Text(task.styleSummary).font(.caption)
                     Text(task.displayTitle)
                         .font(.subheadline)
                         .foregroundStyle(StudioStyle.muted)
@@ -287,7 +288,7 @@ struct SubtitleEditorView: View {
             return
         }
         do {
-            try await store.submitReburn(task.id)
+            try await store.submitReburn(task.id, styleRevision: task.subtitleStyleRevision)
             dismiss()
         } catch {
             self.error = "字幕已保存，视频未更新。\(error.localizedDescription) 如有旧成片，仍可预览和导出。"

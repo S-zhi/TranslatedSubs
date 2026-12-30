@@ -530,15 +530,25 @@ def reburn_subtitles(
     background = payload.get("background", False)
     if not isinstance(background, bool):
         raise HTTPException(status_code=400, detail="非法的 background 参数")
-    raw_style = payload.get("subtitleStyle")
+    revision = payload.get("expectedStyleRevision")
+    if revision is not None and (type(revision) is not int or revision < 0):
+        raise HTTPException(422, "无效的样式版本")
+    mode = payload.get("mode")
+    if mode is None and "subtitleStyle" in payload:
+        mode = getattr(store.get(task_id), "burn", None)
+    raw_style = None if mode == "soft" else payload.get("subtitleStyle")
     if raw_style is not None and not isinstance(raw_style, str):
         raise HTTPException(status_code=400, detail="非法的 subtitleStyle 参数")
+    from src.core.ass_utils import ASS_STYLES
+    if raw_style and raw_style not in ASS_STYLES:
+        raise HTTPException(422, "无效的字幕样式")
     try:
         output = reburn_task(
             store,
             task_id,
             mode=payload.get("mode"),
-            subtitle_style=raw_style, background=background,
+            subtitle_style=raw_style or None, background=background,
+            expected_style_revision=revision,
         )
     except SubtitleOperationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -556,3 +566,62 @@ def reburn_subtitles(
         mode="soft" if output.name == "output_soft.mp4" else "hard",
         outputPath=output.name,
     )
+
+
+class StyleUpdate(BaseModel):
+    model_config = {"extra": "forbid", "strict": True}
+    expectedRevision: int = Field(ge=0)
+    selection: dict
+
+
+def _style_response(record):
+    from src.core.subtitle_fonts import available_fonts, font_status
+    from src.core.subtitle_style import effective
+
+    try:
+        snapshot = effective(record)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise HTTPException(409, "任务样式损坏") from exc
+    chosen = snapshot["selection"]
+    return {
+        "selection": chosen, "revision": record.subtitle_style_revision,
+        "renderedStyleRevision": record.rendered_style_revision,
+        **font_status(chosen, available_fonts()),
+    }
+
+
+@router.get("/{task_id}/subtitle-style", dependencies=[Depends(require_api_token)])
+def get_subtitle_style(task_id: str, store: TaskStore = Depends(get_store)):
+    record = store.get(task_id)
+    if not record:
+        raise HTTPException(404, "任务不存在")
+    return _style_response(record)
+
+
+@router.put("/{task_id}/subtitle-style", dependencies=[Depends(require_api_token)])
+def put_subtitle_style(task_id: str, body: StyleUpdate, store: TaskStore = Depends(get_store)):
+    from src.core.subtitle_fonts import check_font
+    from src.core.subtitle_style import freeze
+
+    if not store.get(task_id):
+        raise HTTPException(404, "任务不存在")
+    try:
+        snapshot = freeze(body.selection)
+        check_font(snapshot["selection"])
+    except ValueError as exc:
+        raise HTTPException(422, "无效的字幕样式或字体不可用") from exc
+    lock = get_task_operation_lock(task_id)
+    if not lock.acquire(blocking=False):
+        raise HTTPException(409, "任务忙或样式已更改，请重新加载")
+    try:
+        try:
+            record = store.save_subtitle_style(task_id, body.expectedRevision, snapshot)
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise HTTPException(409, "任务样式损坏") from exc
+        if not record:
+            raise HTTPException(409, "任务忙或样式已更改，请重新加载")
+        if record.subtitle_style_revision != body.expectedRevision:
+            remove_ass_artifact(task_dir(task_id))
+    finally:
+        lock.release()
+    return _style_response(record)

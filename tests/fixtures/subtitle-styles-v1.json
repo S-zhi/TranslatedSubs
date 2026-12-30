@@ -1,0 +1,146 @@
+[
+  {
+    "version": 1,
+    "basePreset": "classic_bilingual",
+    "fontId": "noto-sans-cjk-sc",
+    "primary": {
+      "size720": 37,
+      "text": {
+        "rgb": "#FFFFFF",
+        "opacity": 100
+      },
+      "outline": {
+        "rgb": "#000000",
+        "opacity": 100,
+        "width720": 2.4
+      }
+    },
+    "secondary": {
+      "size720": 26,
+      "text": {
+        "rgb": "#FFE4B8",
+        "opacity": 100
+      },
+      "outline": {
+        "rgb": "#000000",
+        "opacity": 100,
+        "width720": 1.8
+      }
+    },
+    "box": {
+      "rgb": "#000000",
+      "opacity": 61,
+      "enabled": false
+    },
+    "bottomPercent": 4.2,
+    "order": "translation_top"
+  },
+  {
+    "version": 1,
+    "basePreset": "dark_box",
+    "fontId": "noto-sans-cjk-sc",
+    "primary": {
+      "size720": 36,
+      "text": {
+        "rgb": "#FFFFFF",
+        "opacity": 100
+      },
+      "outline": {
+        "rgb": "#000000",
+        "opacity": 50,
+        "width720": 6.0
+      }
+    },
+    "secondary": {
+      "size720": 25,
+      "text": {
+        "rgb": "#E8E0D8",
+        "opacity": 100
+      },
+      "outline": {
+        "rgb": "#000000",
+        "opacity": 50,
+        "width720": 4.5
+      }
+    },
+    "box": {
+      "rgb": "#000000",
+      "opacity": 50,
+      "enabled": true
+    },
+    "bottomPercent": 4.2,
+    "order": "translation_top"
+  },
+  {
+    "version": 1,
+    "basePreset": "mobile_large",
+    "fontId": "noto-sans-cjk-sc",
+    "primary": {
+      "size720": 49,
+      "text": {
+        "rgb": "#FFFFFF",
+        "opacity": 100
+      },
+      "outline": {
+        "rgb": "#101010",
+        "opacity": 100,
+        "width720": 3.2
+      }
+    },
+    "secondary": {
+      "size720": 33,
+      "text": {
+        "rgb": "#FFE8AE",
+        "opacity": 100
+      },
+      "outline": {
+        "rgb": "#101010",
+        "opacity": 100,
+        "width720": 2.4
+      }
+    },
+    "box": {
+      "rgb": "#000000",
+      "opacity": 53,
+      "enabled": false
+    },
+    "bottomPercent": 5.5,
+    "order": "translation_top"
+  },
+  {
+    "version": 1,
+    "basePreset": "classic_bilingual",
+    "fontId": "noto-serif-cjk-sc",
+    "primary": {
+      "size720": 40,
+      "text": {
+        "rgb": "#FF0000",
+        "opacity": 50
+      },
+      "outline": {
+        "rgb": "#000000",
+        "opacity": 100,
+        "width720": 2.4
+      }
+    },
+    "secondary": {
+      "size720": 26,
+      "text": {
+        "rgb": "#FFE4B8",
+        "opacity": 100
+      },
+      "outline": {
+        "rgb": "#000000",
+        "opacity": 100,
+        "width720": 0.0
+      }
+    },
+    "box": {
+      "rgb": "#000000",
+      "opacity": 50,
+      "enabled": true
+    },
+    "bottomPercent": 12.3,
+    "order": "original_top"
+  }
+]

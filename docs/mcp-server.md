@@ -66,3 +66,5 @@ check_subtitle_setup → probe_video → start_subtitle_pipeline
 `check_subtitle_setup` 返回 `agent_action=ask_user_to_configure` 时，根据 `config_file` 和 `missing` 提示用户通过业务设置页面或 API 配置。模型依赖、模型文件或 API 配置完成后无需重启业务服务，再调用检查工具验证就绪状态。
 
 Agent 不应把 API Key 作为工具参数传递，也不应直接读写业务数据库或底层流水线。完整行为规范见 [MCP Agent 指南](./mcp-agent-guide.md)。
+
+创建字幕任务时可省略 `subtitle_style` 使用业务实例的默认样式，也可指定 `classic_bilingual`、`dark_box` 或 `mobile_large`。任务创建后保留当时的选择。硬字幕环境需[验证可用字体](./subtitle-styles.md)。

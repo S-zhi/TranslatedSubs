@@ -958,3 +958,27 @@ test("Api.downloadUrl supports subtitle locale and format options while keeping 
     "http://localhost:8000/api/tasks/task_42/download",
   );
 });
+
+test("style catalog, task CAS, default reset and revision-only reburn use separate routes", async () => {
+  const calls = [];
+  mockFetchHandler = async (url, options) => {
+    calls.push({ url: new URL(url).pathname, method: options.method || "GET",
+      body: options.body && JSON.parse(options.body), headers: options.headers });
+    return { ok: true, json: async () => ({ revision: 2 }) };
+  };
+  const selection = { kind: "preset", preset: "classic_bilingual" };
+  await Api.subtitleStyles();
+  await Api.taskStyle("t1");
+  await Api.taskStyle("t1", { expectedRevision: 1, selection });
+  await Api.setDefaultStyle(null, 4);
+  await Api.reburnSubtitles("t1", { mode: "hard", expectedStyleRevision: 2 });
+  assert.deepEqual(calls.map(c => [c.method, c.url]), [
+    ["GET", "/api/settings/subtitle-styles"], ["GET", "/api/tasks/t1/subtitle-style"],
+    ["PUT", "/api/tasks/t1/subtitle-style"], ["PATCH", "/api/settings/runtime"],
+    ["POST", "/api/tasks/t1/subtitles/burn"],
+  ]);
+  assert.deepEqual(calls[2].body, { expectedRevision: 1, selection });
+  assert.deepEqual(calls[3].body, { default_subtitle_style: null });
+  assert.equal(calls[3].headers["If-Match"], "4");
+  assert.deepEqual(calls[4].body, { mode: "hard", expectedStyleRevision: 2 });
+});

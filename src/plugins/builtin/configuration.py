@@ -108,11 +108,17 @@ class BuiltinFactory:
             fields = (
                 {
                     "mode": _string("字幕模式", enum=["hard", "soft"]),
+                    "styleFingerprint": _string("样式指纹"),
                     "style": _string("字幕样式", nullable=True),
                 }
                 if purpose == "render.subtitle"
                 else {"original_voice_mode": _string("原声音轨", enum=["keep", "lower", "replace"])}
             )
+        if purpose == "render.subtitle" and "styleSnapshot" in config:
+            from src.core.subtitle_style import validate_snapshot
+            config = dict(config)
+            snapshot = validate_snapshot(config.pop("styleSnapshot"))
+            return {**validate_fields(config, fields, partial=partial), "styleSnapshot": snapshot}
         return validate_fields(config, fields, partial=partial)
 
     def preflight(self, config, *, operation, purpose, source_lang="", target_lang=""):

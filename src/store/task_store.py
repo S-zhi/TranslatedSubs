@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 import uuid
 from dataclasses import asdict, dataclass
 from pathlib import PurePosixPath, PureWindowsPath
@@ -15,6 +16,8 @@ from typing import List, Optional
 from .sqlite_base import SqliteStore
 from .sqlite_base import calc_url_hash as _calc_url_hash
 from .sqlite_base import now_ms as _now_ms
+
+_schema_lock = threading.Lock()
 
 # 与流水线状态机一致
 STATUSES = (
@@ -87,6 +90,9 @@ class TaskRecord:
     tts_error: Optional[str] = None
     output_dubbed_video: Optional[str] = None
     subtitle_style: Optional[str] = None
+    subtitle_style_json: Optional[str] = None
+    subtitle_style_revision: int = 0
+    rendered_style_revision: Optional[int] = None
     plugin_plan_json: Optional[str] = None
     # Non-sensitive runtime routing snapshot captured at task creation.
     runtime_config_json: Optional[str] = None
@@ -95,6 +101,7 @@ class TaskRecord:
     def to_dict(self) -> dict:
         # The plugin plan is internal execution data, never part of API payloads.
         record = asdict(self)
+        record.pop("subtitle_style_json", None)
         record.pop("plugin_plan_json", None)
         record.pop("runtime_config_json", None)
         return record
@@ -122,7 +129,7 @@ def _portable_artifact_name(value: Optional[str], task_id: str) -> Optional[str]
 class TaskStore(SqliteStore):
     """任务表的增删改查。每次操作开一个短连接，交给 SQLite 处理文件锁。"""
 
-    SCHEMA_VERSION = 3
+    SCHEMA_VERSION = 4
 
     def _ensure_tasks_table(self, conn: sqlite3.Connection) -> None:
         conn.execute(
@@ -163,6 +170,9 @@ class TaskStore(SqliteStore):
                 tts_error TEXT,
                 output_dubbed_video TEXT,
                 subtitle_style TEXT,
+                subtitle_style_json TEXT,
+                subtitle_style_revision INTEGER NOT NULL DEFAULT 0,
+                rendered_style_revision INTEGER,
                 plugin_plan_json TEXT,
                 runtime_config_json TEXT,
                 webhook_url TEXT
@@ -223,6 +233,12 @@ class TaskStore(SqliteStore):
                 conn.execute(f"ALTER TABLE tasks ADD COLUMN {name} {declaration}")
         if "output_dubbed_video" not in cols:
             conn.execute("ALTER TABLE tasks ADD COLUMN output_dubbed_video TEXT")
+        if "subtitle_style_json" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN subtitle_style_json TEXT")
+        if "subtitle_style_revision" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN subtitle_style_revision INTEGER NOT NULL DEFAULT 0")
+        if "rendered_style_revision" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN rendered_style_revision INTEGER")
         if "subtitle_style" not in cols:
             conn.execute("ALTER TABLE tasks ADD COLUMN subtitle_style TEXT")
         if "plugin_plan_json" not in cols:
@@ -246,7 +262,9 @@ class TaskStore(SqliteStore):
                 )
 
     def _init_schema(self) -> None:
-        with self._connect() as conn:
+        # Two concurrent journal_mode=WAL upgrades can fail before BEGIN IMMEDIATE.
+        # Serialize initialization in this process and keep the DB migration lock.
+        with _schema_lock, self._connect() as conn:
             version = conn.execute("PRAGMA user_version").fetchone()[0]
             if version >= self.SCHEMA_VERSION:
                 self._ensure_tasks_table(conn)
@@ -285,6 +303,7 @@ class TaskStore(SqliteStore):
         tts_voice: str = "auto",
         original_voice_mode: str = "keep",
         subtitle_style: Optional[str] = None,
+        subtitle_style_json: Optional[str] = None,
         plugin_plan_json: Optional[str] = None,
         runtime_config_json: Optional[str] = None,
         webhook_url: Optional[str] = None,
@@ -308,6 +327,7 @@ class TaskStore(SqliteStore):
                 tts_voice=tts_voice,
                 original_voice_mode=original_voice_mode,
                 subtitle_style=subtitle_style,
+                subtitle_style_json=subtitle_style_json,
                 plugin_plan_json=plugin_plan_json,
                 runtime_config_json=runtime_config_json,
                 webhook_url=webhook_url,
@@ -359,6 +379,8 @@ class TaskStore(SqliteStore):
             runtime_config_json=kwargs.get("runtime_config_json"),
             tts_status="PENDING" if kwargs.get("tts_enabled", False) else "DISABLED",
             subtitle_style=kwargs.get("subtitle_style"),
+            subtitle_style_json=kwargs.get("subtitle_style_json"),
+            subtitle_style_revision=int(kwargs.get("subtitle_style_json") is not None),
             plugin_plan_json=kwargs.get("plugin_plan_json"),
             webhook_url=kwargs.get("webhook_url"),
             status="PENDING",
@@ -450,6 +472,27 @@ class TaskStore(SqliteStore):
                 )
                 row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         return _row_to_record(row) if row else None
+
+    def save_subtitle_style(self, task_id: str, expected: int, snapshot: dict) -> TaskRecord | None:
+        from src.core.subtitle_style import effective, style_fields
+
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+            if (not row or row["status"] not in ("SUCCESS", "FAILED", "CANCELLED")
+                    or row["is_cancelling"] or not row["need_subtitle"]
+                    or row["subtitle_style_revision"] != expected):
+                return None
+            record = _row_to_record(row)
+            if effective(record) == snapshot:
+                return record
+            fields = style_fields(snapshot)
+            conn.execute(
+                "UPDATE tasks SET subtitle_style = ?, subtitle_style_json = ?, "
+                "subtitle_style_revision = subtitle_style_revision + 1, updated_at = ? WHERE id = ?",
+                (fields["subtitle_style"], fields["subtitle_style_json"], _now_ms(), task_id),
+            )
+            return _row_to_record(conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone())
 
     def claim_operation(
         self,

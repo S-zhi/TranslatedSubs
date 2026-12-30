@@ -65,6 +65,10 @@ def validate_instance_plan(value: object) -> dict[str, Any]:
         if not isinstance(config, dict) or len(config) > 64:
             raise ValueError("invalid plugin configuration")
         for key, item in config.items():
+            if purpose == "render.subtitle" and key == "styleSnapshot":
+                from src.core.subtitle_style import validate_snapshot
+                validate_snapshot(item)
+                continue
             if not isinstance(key, str) or not _IDENTIFIER.fullmatch(key):
                 raise ValueError("invalid plugin configuration field")
             if _SECRET_FIELD.search(key) and key not in {"cookies_ref", "cookies_mode"}:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Mapping, Protocol, TypeAlias, runtime_checkable
 
@@ -131,6 +131,8 @@ class SubtitleRenderRequest(PluginRequest):
     output_video: Path
     mode: Literal["hard", "soft"]
     style: str | None = None
+    style_snapshot: dict | None = None
+    style_fingerprint: str | None = None
     bilingual: bool | None = None
 
 
@@ -192,6 +194,7 @@ class TTSResult:
 @dataclass(frozen=True)
 class SubtitleRenderResult:
     video_path: Path
+    ass_text: str | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)

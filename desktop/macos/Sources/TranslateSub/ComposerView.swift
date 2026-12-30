@@ -17,6 +17,16 @@ struct ComposerView: View {
                     linkEntry
                     if store.file == nil, !store.link.isEmpty { DownloadProbeView(store: store) }
                     outputSettings
+                    Picker("字幕样式", selection: $store.subtitlePreset) {
+                        let label = store.subtitleStyles?.defaultLabel ?? ""
+                        Text(label.isEmpty ? "我的默认样式" : "我的默认样式 · " + label).tag("")
+                        if let catalog = store.subtitleStyles {
+                            ForEach(catalog.templates, id: \.preset) { item in
+                                Text(item.label).tag(item.preset)
+                            }
+                        }
+                    }
+                    .disabled(store.isSubmitting)
                     actionBar
                 }
                 .frame(maxWidth: 1080, alignment: .leading)

@@ -89,9 +89,13 @@ extension BackendClient {
         }
     }
 
-    func reburn(_ id: String) async throws {
+    func fetchSubtitleStyles() async throws -> SubtitleStyleCatalog {
+        try await sendJSON(SubtitleStyleCatalog.self, path: "api/settings/subtitle-styles")
+    }
+
+    func reburn(_ id: String, revision: Int? = nil) async throws {
         let response = try await sendJSON(ReburnAcknowledgement.self,
-            path: "api/tasks/\(id)/subtitles/burn", method: "POST", body: Data(#"{"background":true}"#.utf8))
+            path: "api/tasks/\(id)/subtitles/burn", method: "POST", body: try SubtitleStyleCatalog.reburnBody(revision: revision))
         guard response.ok && response.background else { throw DesktopError.invalidResponse }
     }
 
@@ -116,24 +120,27 @@ extension BackendClient {
         return result
     }
 
-    func submit(_ input: StudioInput) async throws -> StudioTask {
+    func submit(_ input: StudioInput, preset: String = "") async throws -> StudioTask {
+        let styleFields = SubtitleStyleCatalog.creationFields(preset)
         switch input {
         case .link(let value):
             let link = value.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let url = URL(string: link), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
                   url.host != nil else { throw StudioAPIError.invalidInput }
-            let body = try JSONSerialization.data(withJSONObject: [
+            var fields: [String: Any] = [
                 "url": link, "sourceLang": "en", "targetLang": "zh-CN",
                 "mode": "bilingual", "burn": "hard", "model": "local:base.en",
                 "engine": "local-opus-en-zh", "needSubtitle": true
-            ])
+            ]
+            for (key, value) in styleFields { fields[key] = value }
+            let body = try JSONSerialization.data(withJSONObject: fields)
             return try await sendJSON(StudioTask.self, path: "api/tasks", method: "POST", body: body)
         case .file(let url):
-            return try await uploadStudioFile(url)
+            return try await uploadStudioFile(url, styleFields: styleFields)
         }
     }
 
-    private func uploadStudioFile(_ file: URL) async throws -> StudioTask {
+    private func uploadStudioFile(_ file: URL, styleFields: [String: String]) async throws -> StudioTask {
         let access = file.startAccessingSecurityScopedResource()
         defer { if access { file.stopAccessingSecurityScopedResource() } }
         let boundary = "TranslateSub-\(UUID().uuidString)"
@@ -152,7 +159,7 @@ extension BackendClient {
                 "burn": "hard", "model": "local:base.en", "engine": "local-opus-en-zh",
                 "needSubtitle": "true", "ttsEnabled": "false"
             ]
-            for (key, value) in fields {
+            for (key, value) in fields.merging(styleFields, uniquingKeysWith: { _, new in new }) {
                 try write("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(key)\"\r\n\r\n\(value)\r\n")
             }
             let filename = file.lastPathComponent.replacingOccurrences(of: "\\", with: "_")

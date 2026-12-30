@@ -527,3 +527,34 @@ def test_hard_burn_persists_ass_for_canonical_output_and_protects_temporary_rebu
         persist_ass=False,
     )
     assert ass_path.read_text(encoding="utf-8") == "; previous published ass\n"
+
+
+@pytest.mark.skipif(not _has_subtitles_filter(), reason="requires libass")
+@pytest.mark.parametrize("width,height", [(1280, 720), (720, 1280)])
+def test_custom_box_and_outline_real_frames(tmp_path, monkeypatch, width, height):
+    from src.core.subtitle_fonts import available_fonts
+    from src.core.subtitle_style import freeze, template
+
+    fonts = available_fonts()
+    if not fonts:
+        pytest.skip("No verified CJK face")
+    video = tmp_path / "source.mp4"
+    subprocess.run(["ffmpeg", "-f", "lavfi", "-i", f"color=white:s={width}x{height}:d=1:r=2",
+                    "-y", str(video)], capture_output=True, check=True)
+    srt = tmp_path / "translated.srt"
+    write_srt([Subtitle(1, 0, 1, "English\n中文字幕")], srt)
+    style = template("classic_bilingual")
+    style.update(fontId=next(iter(fonts)), order="original_top", bottomPercent=10)
+    style["box"].update(enabled=True, opacity=100, rgb="#0000FF")
+    style["primary"]["text"]["rgb"] = "#FF0000"
+    style["primary"]["outline"].update(width720=3, rgb="#00FF00")
+    monkeypatch.setattr(sb, "ensure_task_dir", _ensure(tmp_path / "out"))
+    result = burn_subtitles(video, srt, "task_custom", bilingual=True, verify_output=True,
+                            style_snapshot=freeze({"kind": "custom", "style": style}))
+    raw = subprocess.check_output(["ffmpeg", "-loglevel", "error", "-i", str(result.output_path),
+                                   "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+    # Colored cores, border and box must all survive encoding near the 10% baseline.
+    rows = raw[int(height * 0.9 - 35)*width*3:int(height * 0.9)*width*3]
+    pixels = list(zip(rows[::3], rows[1::3], rows[2::3]))
+    for channel in range(3):
+        assert sum(p[channel] > 160 and sum(p) - p[channel] < 180 for p in pixels) > 30

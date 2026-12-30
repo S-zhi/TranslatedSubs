@@ -8,6 +8,7 @@ import { $, el, formatBytes } from "./utils.js";
 import { createTask } from "./store.js";
 import { toast } from "./toast.js";
 import { Api } from "./api.js";
+import { initStyleSample } from "./ui-subtitle-style.js";
 import { LANG_LABEL } from "./constants.js";
 import { resolveTaskWhisperState } from "./task-whisper.js";
 import { collectTaskPluginInstances, createTaskPluginController } from "./task-plugins.js";
@@ -312,7 +313,7 @@ export function collectTaskPayload(form) {
     payload.autoSegment = form.elements.autoSegment.checked;
   }
   const subtitleStyle = ($("#subtitleStyle")?.value ?? form.elements?.subtitleStyle?.value ?? "").trim();
-  if (payload.needSubtitle && subtitleStyle) {
+  if (payload.needSubtitle && payload.burn === "hard" && subtitleStyle) {
     payload.subtitleStyle = subtitleStyle;
   }
   if (!payload.needSubtitle) {
@@ -555,7 +556,9 @@ async function initSrtOptions() {
   engineLanguageController?.sync();
 }
 
+
 export function initConsole({ desktop = null } = {}) {
+  initStyleSample();
   // 初始化控制台表单交互。
   engineLanguageController = createEngineLanguageController({
     engineSelect: $("#engine"),

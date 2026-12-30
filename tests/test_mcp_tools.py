@@ -544,3 +544,12 @@ def test_cancel_task_success_and_error_cases():
     assert conflict_res["ok"] is False
     assert conflict_res["error_code"] == "TASK_NOT_READY"
     assert "无法取消" in conflict_res["message"]
+
+
+def test_mcp_inherits_default_or_forwards_explicit_preset():
+    api = FakeBusinessApi()
+    tools = SubtitleMcpTools(api)
+    _run(tools.start_subtitle_pipeline("https://example.com/video"))
+    assert "subtitleStyle" not in api.created_payload
+    _run(tools.start_subtitle_pipeline("https://example.com/video", subtitle_style="dark_box"))
+    assert api.created_payload["subtitleStyle"] == "dark_box"
