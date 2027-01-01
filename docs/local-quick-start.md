@@ -146,3 +146,9 @@ uv run python -m src.config.migrate_legacy \
 ```
 
 只传入实际存在的旧文件参数。迁移 CLI 是唯一读取这些旧文件的路径；Redis 中已有的自定义值和模型/引擎 ID 始终优先。已初始化但仍使用 schema 默认值的 Redis 字段默认也保留；确认要从旧文件补入这些字段时，显式追加 `--merge-defaults`。旧来源冲突时按 `runtime:audio`、runtime JSON、`.env` 的顺序确定优先级。迁移后移除旧 `.env`；不要把 API Key、Cookie 或 `config.local.json` 提交到 Git。
+
+## 独立媒体 CLI
+
+在 Linux 或 macOS 使用 Python 3.10–3.12、FFmpeg 和 FFprobe。无需创建引导配置或运行 Redis。基础环境执行 `uv sync` 后可登记本地媒体、抽帧、生成 HTML。运行 `uv run python -m src.media_cli --version`、`ffmpeg -version`、`ffprobe -version` 验证。音频转写需要预先准备本地 faster-whisper 模型。
+
+Linux 可运行 `uv sync --extra ocr-rapid --extra media-render`，macOS 可将 `ocr-rapid` 换成 `ocr-macos`。视频叠字需准备字体。安装检查、外部 bundle 发布协议和离线验收步骤见[媒体 CLI](media-cli.md)。

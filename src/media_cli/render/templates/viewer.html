@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'">
+<title>TranslatedSubs · 画面核对</title>
+<style>
+/*FONT*/
+*{box-sizing:border-box}body{margin:0;background:#10151c;color:#eef3f8;font:15px/1.5 system-ui,sans-serif}
+header,nav,footer{display:flex;gap:8px;align-items:center}header{justify-content:space-between;flex-wrap:wrap;padding:18px 3vw;border-bottom:1px solid #35404c}
+h1{font-size:19px;margin:0;overflow-wrap:anywhere}button{background:#222c39;color:inherit;font:inherit;cursor:pointer;border:1px solid #384757;border-radius:6px;padding:6px 12px}
+button:hover,button[aria-pressed=true]{color:#83e5cb;border-color:#63c5ad;background:#14332e}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,27vw);gap:24px;padding:24px 3vw}
+#stage{position:relative}#photo{width:100%;display:block}#caption,small{color:#97afc6}#caption{margin:12px 0}
+.box{position:absolute;display:grid;place-items:center;text-align:center;white-space:pre-line;line-height:1.14;font-family:Review,system-ui,sans-serif;overflow-wrap:anywhere}
+#controls{display:flex;align-items:center;gap:14px;margin:12px 0}
+input{flex:1;accent-color:#85e4cd;min-width:50px}
+#speech{white-space:pre-line;text-align:center;font-size:17px}
+aside{max-height:65vh;overflow:auto}article{padding:12px;border-bottom:1px solid #303d4e;overflow-wrap:anywhere}
+b{display:block;color:#85e4cd;font-size:17px}em{color:#ffca7e;font-style:normal;font-size:13px}
+.hot{outline:3px solid #ffcb69;outline-offset:-3px;z-index:2}footer{padding:16px 3vw;overflow:auto;border-block:1px solid #35404c}footer img{display:block;width:128px;height:72px;object-fit:contain}
+details{margin:20px 3vw}summary{cursor:pointer}#notes{white-space:pre-wrap}
+@media(max-width:840px){main{grid-template-columns:1fr}aside{max-height:40vh}nav{flex-wrap:wrap}}
+</style>
+<header><h1></h1><nav><button>原画面</button><button>译文</button><button>双语对照</button></nav></header>
+<main><section><div id="stage"><img id="photo" alt=""></div><div id="controls"><button id="play">播放关键帧</button><input type="range" min="0" step="1" value="0" aria-label="时间"><output></output></div><div id="speech"></div><div id="caption"></div><div id="notes"></div></section><aside></aside></main>
+<footer></footer><details open><summary>完整口播时间轴</summary><div id="timeline"></div></details>
+<script type="application/json" id="data">/*DATA*/</script>
+<script>
+'use strict';
+const $=q=>document.querySelector(q), data=JSON.parse($('#data').textContent);
+const stage=$('#stage'), photo=$('#photo'), panel=$('aside'), modes=[...document.querySelectorAll('nav button')];
+let current=0,mode=1;
+function add(parent,tag,text=''){
+  const el=document.createElement(tag);
+  el.textContent=text;parent.append(el);return el;
+}
+function time(ms){return Math.floor(ms/60000)+':'+(ms/1000%60).toFixed(3).padStart(6,'0')}
+function row(parent,e,meta){
+  const el=add(parent,'article');
+  add(el,'small',meta);
+  add(el,'div',e.source||e.raw_text||'');
+  add(el,'b',e.translation||'');
+  if(e.raw_text && e.raw_text!==e.source)add(el,'small','识别原文 · '+e.raw_text);
+  return el;
+}
+function fit(box){
+  let lo=11,hi=Math.floor(box.clientHeight),size=0;
+  while(lo<=hi){
+    const mid=Math.floor((lo+hi)/2);box.style.fontSize=mid+'px';
+    if(box.scrollWidth<=box.clientWidth && box.scrollHeight<=box.clientHeight){size=mid;lo=mid+1}
+    else hi=mid-1;
+  }
+  if(size)box.style.fontSize=size+'px';
+  return size;
+}
+function draw(){
+  modes.forEach((b,i)=>b.setAttribute('aria-pressed',mode===i));
+  const f=data.frames[current];if(!f)return;
+  stage.querySelectorAll('.box').forEach(el=>el.remove());panel.replaceChildren();
+  $('#caption').textContent=time(f.time)+'　'+f.title;
+  for(const {element:e,area,color,reason,flags} of f.items){
+    const item=row(panel,e,e.type+' · '+time(e.start_ms)+' – '+time(e.end_ms));
+    const box=add(stage,'div');box.className='box';
+    ['left','top','width','height'].forEach((key,i)=>box.style[key]=area[i]+'%');
+    const labels=[reason||e.reason,...flags];
+    if(e.disposition==='needs_review')labels.unshift('待核对');
+    if(/\d/.test(e.source||''))labels.push('数字核对');
+    if(mode && !reason){
+      box.textContent=(mode===2?e.source+'\n':'')+e.translation;
+      if(fit(box)){
+        box.style.background=color;
+        const [r,g,b]=color.slice(1).match(/../g).map(v=>parseInt(v,16));
+        box.style.color=r*.299+g*.587+b*.114>145?'black':'white';
+      }else{box.textContent='';labels.push('画面空间不足')}
+    }
+    add(item,'em',labels.filter(Boolean).join(' · '));
+    for(const el of [box,item]){
+      el.onmouseenter=()=>{item.classList.add('hot');box.classList.add('hot');if(el===box)item.scrollIntoView({block:'nearest'})};
+      el.onmouseleave=()=>{item.classList.remove('hot');box.classList.remove('hot')};
+    }
+  }
+}
+const seek=$('input'), play=$('#play');
+seek.max=data.duration;
+let timer=null;
+function pause(){
+  clearInterval(timer);timer=null;play.textContent='播放关键帧';
+}
+function sync(ms){
+  seek.value=ms;$('output').textContent=time(ms);
+  const active=data.speech.filter(e=>e.start_ms<=ms && ms<e.end_ms);
+  $('#speech').textContent=active.map(e=>[e.source,e.translation].filter(Boolean).join('\n')).join('\n');
+}
+function jump(ms){
+  let i=0;
+  while(i+1<data.frames.length && data.frames[i+1].time<=ms)i++;
+  if(i!==current)select(i);
+  sync(ms);
+}
+seek.oninput=()=>{pause();jump(Number(seek.value))};
+play.onclick=()=>{
+  if(timer!==null){pause();return}
+  const origin=performance.now()-(Number(seek.value)>=data.duration?0:Number(seek.value));
+  play.textContent='暂停';
+  timer=setInterval(()=>{
+    const ms=Math.round(performance.now()-origin);
+    jump(Math.min(ms,data.duration));
+    if(ms>=data.duration)pause();
+  },80);
+};
+function select(i){
+  sync(data.frames[i].time);
+  current=i;panel.scrollTop=0;
+  [...$('footer').children].forEach((b,j)=>b.setAttribute('aria-pressed',i===j));
+  photo.src=data.frames[i].image;draw();
+}
+$('h1').textContent=data.title||'画面核对';
+$('#notes').textContent=data.notes.join('\n');
+data.frames.forEach((f,i)=>{
+  const b=add($('footer'),'button',time(f.time));add(b,'img').src=f.image;b.onclick=()=>{pause();select(i)};
+});
+data.speech.forEach(e=>row($('#timeline'),e,time(e.start_ms)+' – '+time(e.end_ms)));
+modes.forEach((b,i)=>b.onclick=()=>{mode=i;draw()});
+photo.onload=draw;new ResizeObserver(draw).observe(photo);
+if(data.frames.length)select(0);else draw();sync(0);
+</script>
+</html>

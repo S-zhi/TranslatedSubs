@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://translatedsubs.local/schemas/transcript.schema.json",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "media_sha256": {
+      "$ref": "common.schema.json#/$defs/sha256"
+    },
+    "duration_ms": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 0
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "empty"
+      ]
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "enum": [
+            "no_audio_stream",
+            "no_speech"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "language": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "language_probability": {
+      "anyOf": [
+        {
+          "$ref": "common.schema.json#/$defs/confidence"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "engine": {
+      "const": "faster-whisper"
+    },
+    "model_id": {
+      "anyOf": [
+        {
+          "$ref": "common.schema.json#/$defs/relative_path"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "segmentation": {
+      "enum": [
+        "rules",
+        "original"
+      ]
+    },
+    "words": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "text": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "start_ms": {
+            "$ref": "common.schema.json#/$defs/ms"
+          },
+          "end_ms": {
+            "$ref": "common.schema.json#/$defs/ms"
+          },
+          "source_segment": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "start_ms",
+          "end_ms",
+          "source_segment"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "segments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "text": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "start_ms": {
+            "$ref": "common.schema.json#/$defs/ms"
+          },
+          "end_ms": {
+            "$ref": "common.schema.json#/$defs/ms"
+          },
+          "word_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "source_segment": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "fallback_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "start_ms",
+          "end_ms",
+          "word_ids",
+          "source_segment",
+          "fallback_reason"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    }
+  },
+  "required": [
+    "schema_version",
+    "media_sha256",
+    "duration_ms",
+    "warnings",
+    "status",
+    "reason",
+    "language",
+    "language_probability",
+    "engine",
+    "model_id",
+    "segmentation",
+    "words",
+    "segments"
+  ],
+  "additionalProperties": false
+}
