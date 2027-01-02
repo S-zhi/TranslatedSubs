@@ -113,7 +113,7 @@
 
 .stage__checking-kicker {
   margin-bottom: 10px;
-  color: #596270;
+  color: #a3aebf;
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 650;
@@ -121,7 +121,7 @@
 }
 
 .stage__checking-title {
-  color: #838c9a;
+  color: #c2cbd9;
   font-size: 16px;
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -129,13 +129,13 @@
 
 .stage__checking p {
   margin: 8px 0 0;
-  color: #596270;
+  color: #a3aebf;
   font-size: 12.5px;
 }
 
 .stage__missing-kicker {
   margin-bottom: 10px;
-  color: #505866;
+  color: #9aa5b5;
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 650;
@@ -143,7 +143,7 @@
 }
 
 .stage__missing-title {
-  color: #8a92a0;
+  color: #c2cbd9;
   font-size: 18px;
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -156,8 +156,8 @@
   line-height: 1.7;
 }
 
-.stage__missing-desc { margin-top: 10px; color: #68717f; }
-.stage__missing-hint { margin-top: 1px; color: #4f5866; }
+.stage__missing-desc { margin-top: 10px; color: #acb6c5; }
+.stage__missing-hint { margin-top: 1px; color: #9aa5b5; }
 
 .stage__bar {
   display: grid;

@@ -703,3 +703,143 @@ test("desktop preview routes all 4 subtitle variants through native export bridg
     setLocale("zh-CN", { persist: false });
   }
 });
+
+const defaults = { currentTime: 0, volume: 1, muted: false, playbackRate: 1 };
+const custom = { currentTime: 42.5, volume: 0.45, muted: true, playbackRate: 1.5 };
+
+function assertPlayback(video, expected) {
+  assert.equal(video.tag, "video");
+  for (const [key, value] of Object.entries(expected)) {
+    assert.equal(video[key], value, key);
+  }
+}
+
+async function screenContent() {
+  await new Promise((resolve) => setImmediate(resolve));
+  return stageEl.children[0].children[0].children[0];
+}
+
+async function startPreview(t) {
+  const originalFetch = globalThis.fetch;
+  const createElement = document.createElement;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    document.createElement = createElement;
+    state.tasks = [];
+    state.previewId = null;
+    state.view = "tasks";
+  });
+  globalThis.fetch = async () => ({ ok: true });
+  document.createElement = (tag) => {
+    const node = makeElement(tag);
+    if (tag === "video") Object.assign(node, defaults, { paused: true, readyState: 0 });
+    return node;
+  };
+  initPreview();
+  state.tasks = ["first", "second"].map((id) => ({
+    id, title: id, status: "SUCCESS", ttsStatus: "SUCCESS", targetLang: "en", burn: "hard",
+  }));
+  state.previewId = "first";
+  setView("preview");
+  const video = await screenContent();
+  assertPlayback(video, defaults);
+  return Object.assign(video, custom);
+}
+
+function fire(node, type, target = node) {
+  for (const listener of node.listeners[type] || []) listener({ target });
+}
+
+function switchTrack(track) {
+  const tracks = stageEl.children[0].children[1].children[1].children[0];
+  const button = tracks.children.find((item) => item.dataset.track === track);
+  button.closest = (selector) => selector === "[data-track]" ? button : null;
+  fire(tracks, "click", button);
+  return screenContent();
+}
+
+test("track switch restores playback after metadata and tolerates denied playback", async (t) => {
+  const original = await startPreview(t);
+  original.paused = false;
+  const source = await switchTrack("source");
+  assert.notEqual(source, original);
+  assertPlayback(source, defaults);
+  let plays = 0;
+  source.play = async () => { plays++; throw new Error("Playback denied"); };
+  fire(source, "loadedmetadata");
+  assertPlayback(source, custom);
+  assert.equal(plays, 1);
+});
+
+test("changing tasks discards playback even when a track is still loading", async (t) => {
+  await startPreview(t);
+  const pending = await switchTrack("source");
+  setPreviewId("second");
+  const next = await screenContent();
+  fire(pending, "loadedmetadata");
+  fire(next, "loadedmetadata");
+  assertPlayback(pending, defaults);
+  assertPlayback(next, defaults);
+  setPreviewId("first");
+  const back = await screenContent();
+  fire(back, "loadedmetadata");
+  assertPlayback(back, defaults);
+});
+
+test("rapid track changes ignore late metadata and keep the original position", async (t) => {
+  await startPreview(t);
+  const source = await switchTrack("source");
+  const dubbed = await switchTrack("dubbed");
+  fire(source, "loadedmetadata");
+  assertPlayback(source, defaults);
+  assertPlayback(dubbed, defaults);
+  fire(dubbed, "loadedmetadata");
+  assertPlayback(dubbed, custom);
+});
+
+test("failed preflight and video errors preserve the last usable playback state", async (t) => {
+  await startPreview(t);
+  globalThis.fetch = async () => ({ ok: false });
+  assert.equal((await switchTrack("source")).className, "stage__missing");
+  globalThis.fetch = async () => ({ ok: true });
+  const failed = await switchTrack("dubbed");
+  fire(failed, "error");
+  fire(failed, "loadedmetadata");
+  assertPlayback(failed, defaults);
+  const back = await switchTrack("subtitled");
+  fire(back, "loadedmetadata");
+  assertPlayback(back, custom);
+});
+
+test("shorter tracks clamp time and subsequent switches ignore non-finite time", async (t) => {
+  await startPreview(t);
+  const source = await switchTrack("source");
+  source.duration = 12;
+  fire(source, "loadedmetadata");
+  assertPlayback(source, { ...custom, currentTime: 12 });
+  source.currentTime = NaN;
+  const dubbed = await switchTrack("dubbed");
+  fire(dubbed, "loadedmetadata");
+  assertPlayback(dubbed, { ...custom, currentTime: 0 });
+});
+
+test("unchanged artifact rows retain DOM identity until visible data changes", async (t) => {
+  await startPreview(t);
+  const rows = [...listEl.children];
+  state.tasks = state.tasks.map((task) => ({ ...task, progress: 100 }));
+  setPreviewId(state.previewId);
+  rows.forEach((row, index) => assert.equal(listEl.children[index], row));
+  state.tasks[1].title = "Updated";
+  setPreviewId(state.previewId);
+  assert.match(listEl.children[1].innerHTML, /Updated/);
+});
+
+test("stale selection highlights the first remaining artifact shown on stage", async (t) => {
+  await startPreview(t);
+  state.tasks.shift();
+  setPreviewId(state.previewId);
+  assert.equal(state.previewId, "first");
+  assert.equal(listEl.children[0].dataset.id, "second");
+  assert.match(listEl.children[0].className, /\bis-active\b/);
+  assert.equal((await screenContent()).getAttribute("aria-label"), "second");
+});
