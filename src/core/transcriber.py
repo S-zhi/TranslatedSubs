@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import re
 import sys
 import threading
@@ -105,7 +106,25 @@ class TranscriberService(Protocol):
 # 便于调用方按 backend 语义引用协议。
 TranscriberBackend = TranscriberService
 
-_LOCAL_WHISPER_SERVICES: dict[tuple[str, str, str, Optional[str], int, int], "LocalWhisperTranscriber"] = {}
+_LOCAL_WHISPER_SERVICES: dict[tuple, LocalWhisperTranscriber] = {}
+_LOCAL_WHISPER_CACHE_LOCK = threading.RLock()
+
+
+def _whisper_limit(env_name: str) -> int:
+    try:
+        return max(1, int(os.environ.get(env_name, "2")))
+    except ValueError:
+        return 2
+
+
+def _new_whisper_inference_gate() -> threading.BoundedSemaphore:
+    return threading.BoundedSemaphore(
+        _whisper_limit("TRANSLATEDSUBS_WHISPER_MAX_CONCURRENT_INFERENCE")
+    )
+
+
+_WHISPER_INFERENCE_GATE = _new_whisper_inference_gate()
+
 
 def _safe_callback(hook: ProgressHook, pct: Optional[float], status: str) -> None:
     try:
@@ -366,6 +385,7 @@ class LocalWhisperTranscriber:
         self._loaded_model_name: Optional[str] = None
         self._loaded_model_identity: Optional[tuple[int, int]] = None
         self._model_lock = threading.Lock()
+        self._hf_pipeline_lock = threading.Lock()
 
     def _load_model_engine(self, model_ref: str, *, is_hf: bool, device: str, compute_type: str):
         if is_hf:
@@ -468,7 +488,11 @@ class LocalWhisperTranscriber:
         _do_cancel_check(cancel_check)
         if on_progress is not None:
             _safe_callback(on_progress, 5.0, "processing")
+        gate = _WHISPER_INFERENCE_GATE
+        while not gate.acquire(timeout=0.05):
+            _do_cancel_check(cancel_check)
         try:
+            _do_cancel_check(cancel_check)
             selected_model = request.model_name or self.model_name
             engine = self._get_model(selected_model)
             normalized = []
@@ -478,7 +502,14 @@ class LocalWhisperTranscriber:
                 kwargs = {"return_timestamps": True, "generate_kwargs": {"task": "transcribe"}}
                 if request.language:
                     kwargs["generate_kwargs"]["language"] = request.language
-                result = engine(audio_str, **kwargs)
+                # A shared Transformers pipeline may mutate generation state.
+                while not self._hf_pipeline_lock.acquire(timeout=0.05):
+                    _do_cancel_check(cancel_check)
+                try:
+                    _do_cancel_check(cancel_check)
+                    result = engine(audio_str, **kwargs)
+                finally:
+                    self._hf_pipeline_lock.release()
                 if not isinstance(result, dict) or not isinstance(result.get("text"), str):
                     raise TranscribeError("本地 Whisper 输出格式无效", code="model_error")
                 audio_duration = _probe_wav_duration(audio_str) or 0.0
@@ -553,6 +584,8 @@ class LocalWhisperTranscriber:
             if type(exc).__name__ == "PipelineCancelledError":
                 raise
             raise TranscribeError(f"本地 Whisper 转写失败: {exc}", code="model_error") from exc
+        finally:
+            gate.release()
         if not normalized:
             raise TranscribeError("本地 Whisper 返回空字幕列表", code="empty_response")
         return TranscribeResponse(
@@ -561,6 +594,49 @@ class LocalWhisperTranscriber:
             language_probability=probability,
             duration=duration,
         )
+
+
+def clear_local_whisper_cache() -> None:
+    """Drop cache ownership without unloading engines still used by callers."""
+    with _LOCAL_WHISPER_CACHE_LOCK:
+        _LOCAL_WHISPER_SERVICES.clear()
+
+
+def get_or_create_local_whisper_transcriber(
+    *,
+    model_name: str = "small",
+    device: str = "cpu",
+    compute_type: str = "int8",
+    download_root: Path | str | None = None,
+    beam_size: int = 5,
+    word_timestamps: bool = False,
+    cpu_threads: int = 0,
+    require_model_ready: bool = False,
+) -> LocalWhisperTranscriber:
+    """Share lazy services by normalized configuration and current constructor."""
+    root = str(download_root or "").strip()
+    config = dict(
+        model_name=model_name.strip(),
+        device=device.strip().lower(),
+        compute_type=compute_type.strip().lower(),
+        download_root=str(Path(root).expanduser().resolve()) if root else None,
+        beam_size=max(1, int(beam_size)),
+        word_timestamps=bool(word_timestamps),
+        cpu_threads=0 if isinstance(cpu_threads, bool) else max(0, int(cpu_threads)),
+        require_model_ready=bool(require_model_ready),
+    )
+    factory = LocalWhisperTranscriber
+    key = (factory, *config.values())
+    capacity = _whisper_limit("TRANSLATEDSUBS_WHISPER_MODEL_CACHE_SIZE")
+    with _LOCAL_WHISPER_CACHE_LOCK:
+        # Reinsertion promotes a hit to the newest position in a plain dict.
+        service = _LOCAL_WHISPER_SERVICES.pop(key, None)
+        if service is None:
+            service = factory(**config)
+        _LOCAL_WHISPER_SERVICES[key] = service
+        while len(_LOCAL_WHISPER_SERVICES) > capacity:
+            del _LOCAL_WHISPER_SERVICES[next(iter(_LOCAL_WHISPER_SERVICES))]
+        return service
 
 
 def _build_transcriber_service(backend: Optional[str] = None) -> TranscriberService:
@@ -573,27 +649,15 @@ def _build_transcriber_service(backend: Optional[str] = None) -> TranscriberServ
     if backend in {"local_whisper", "local", "whisper", "faster_whisper"}:
         raw_threads = getattr(settings, "local_whisper_cpu_threads", 0)
         cpu_threads = max(0, raw_threads) if type(raw_threads) is int else 0
-        config = (
-            getattr(settings, "local_whisper_model", "small"),
-            getattr(settings, "local_whisper_device", "cpu"),
-            getattr(settings, "local_whisper_compute_type", "int8"),
-            getattr(settings, "local_whisper_download_root", None),
-            getattr(settings, "local_whisper_beam_size", 5),
-            cpu_threads,
+        return get_or_create_local_whisper_transcriber(
+            model_name=getattr(settings, "local_whisper_model", "small"),
+            device=getattr(settings, "local_whisper_device", "cpu"),
+            compute_type=getattr(settings, "local_whisper_compute_type", "int8"),
+            download_root=getattr(settings, "local_whisper_download_root", None),
+            beam_size=getattr(settings, "local_whisper_beam_size", 5),
+            cpu_threads=cpu_threads,
+            require_model_ready=True,
         )
-        service = _LOCAL_WHISPER_SERVICES.get(config)
-        if service is None:
-            service = LocalWhisperTranscriber(
-                model_name=config[0],
-                device=config[1],
-                compute_type=config[2],
-                download_root=config[3],
-                beam_size=config[4],
-                cpu_threads=config[5],
-                require_model_ready=True,
-            )
-            _LOCAL_WHISPER_SERVICES[config] = service
-        return service
     raise TranscribeError(f"不支持的识别服务: {backend}", code="invalid_service_config")
 
 

@@ -268,7 +268,7 @@ class WhisperSession(BuiltinSessionBase):
                 timeout=self._config["timeout_seconds"],
                 request_word_timestamps=self._config.get("request_word_timestamps", False),
             )
-        return transcriber.LocalWhisperTranscriber(
+        return transcriber.get_or_create_local_whisper_transcriber(
             model_name=self._config["model"],
             device=self._config["device"],
             compute_type=self._config["compute_type"],
