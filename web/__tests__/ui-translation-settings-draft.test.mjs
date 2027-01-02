@@ -308,3 +308,98 @@ test("API key drafts stay in memory and survive redraws without storage writes",
   assert.ok(!list.html.includes("memory-only-secret"));
   assert.deepEqual(writes, []);
 });
+
+function mountToast(t) {
+  const node = new Element("div", { id: "toast" }, document);
+  node.classList = { add() {}, remove() {} };
+  globalThis.requestAnimationFrame = callback => callback();
+  t.after(() => { delete globalThis.requestAnimationFrame; });
+  return () => node.querySelector("span")?.textContent;
+}
+
+const requestCounts = () => [
+  Api.listTranslationEngines, Api.createTranslationEngine, Api.updateTranslationEngine,
+  Api.validateTranslationEngine, Api.deleteTranslationEngine, Api.downloadTranslationEngine,
+].map(method => method.mock.callCount());
+
+test("changing a saved key's destination requires re-entry even after a draft redraw", async t => {
+  const { rows, field, click, refresh } = await setup(t);
+  rows[1].hasApiKey = true;
+  await refresh();
+  const message = mountToast(t);
+  editCard(field, b);
+  field(b, "apiKey").value = "";
+  const expected = draftOf(field, b);
+  for (const key of ["", "   "]) {
+    field(b, "apiKey").value = key;
+    field(b, "baseUrl").focus();
+    const before = requestCounts();
+    await click(b, "save");
+    assert.deepEqual(requestCounts(), before);
+    assert.equal(message(), "修改接口地址（Base URL）时必须同时重新填写 API Key，以防已有密钥被发送到新地址");
+    for (const redraw of [false, true]) {
+      if (redraw) await refresh();
+      assert.deepEqual(draftOf(field, b), { ...expected, apiKey: key });
+      assert.equal(document.activeElement, field(b, "apiKey"));
+    }
+  }
+  field(b, "apiKey").value = "  replacement  ";
+  await click(b, "save");
+  assert.equal(Api.updateTranslationEngine.mock.callCount(), 1);
+  assert.deepEqual(Api.updateTranslationEngine.mock.calls[0].arguments, [b, { ...expected, apiKey: "replacement" }]);
+  assert.equal(field(b, "apiKey").value, "");
+});
+
+const endpoint = "https://example.org/v1";
+for (const [label, original, url, key] of [
+  ["key only", endpoint, endpoint, "replacement"],
+  ["remove trailing slashes", `  ${endpoint}///  `, endpoint, ""],
+  ["add trailing slashes and spaces", endpoint, `  ${endpoint}///  `, ""],
+]) {
+  test("saved key permits equivalent URL edits: " + label, async t => {
+    const { rows, field, click, refresh } = await setup(t);
+    Object.assign(rows[0], { hasApiKey: true, baseUrl: original });
+    await refresh();
+    field(a, "baseUrl").value = url;
+    field(a, "apiKey").value = key;
+    await click(a, "save");
+    assert.equal(Api.updateTranslationEngine.mock.callCount(), 1);
+    const [id, payload] = Api.updateTranslationEngine.mock.calls[0].arguments;
+    assert.equal(id, a);
+    assert.equal(payload.baseUrl, url.trim());
+    assert.equal(payload.apiKey, key);
+  });
+}
+
+test("keyless updates and new engines allow local network addresses, CPU saves without a URL", async t => {
+  const { field, click, append } = await setup(t);
+  field(a, "baseUrl").value = "http://localhost:8080/v1";
+  await click(a, "save");
+  const id = append();
+  editCard(field, id);
+  field(id, "apiKey").value = "";
+  field(id, "baseUrl").value = "https://192.168.1.10:8443";
+  await click(id, "save");
+  await click(local, "save");
+  assert.deepEqual(Api.updateTranslationEngine.mock.calls.map(({ arguments: [id, payload] }) =>
+    [id, payload.baseUrl, payload.apiKey]), [[a, "http://localhost:8080/v1", ""], [local, "", null]]);
+  assert.equal(Api.createTranslationEngine.mock.callCount(), 1);
+  assert.equal(Api.createTranslationEngine.mock.calls[0].arguments[0].baseUrl, "https://192.168.1.10:8443");
+});
+
+test("invalid cloud URLs show a warning before create or update", async t => {
+  const { field, click, append } = await setup(t);
+  const message = mountToast(t);
+  const id = append();
+  editCard(field, id);
+  const before = requestCounts();
+  for (const target of [a, id]) {
+    for (const url of ["example.org", "ftp://example.org", "https://", "http:///path", "http:example.org",
+      "https://host:65536", "https://host:abc", "http://host/a b", "http://host\\suffix", "https://host/a\u0001b"]) {
+      field(target, "baseUrl").value = url;
+      await click(target, "save");
+      assert.deepEqual(requestCounts(), before, url);
+      assert.match(message(), /有效.*https?:\/\//i);
+    }
+  }
+});
