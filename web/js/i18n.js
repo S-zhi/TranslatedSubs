@@ -56,7 +56,84 @@ export function preferredLocale({ saved, configured, languages = [] } = {}) {
 
 export function getLocale() { return locale; }
 
+const missingWhisperModel = {
+  en: (model = "The current model") => `${model} is not ready or no longer exists. Fix it in model settings.`,
+  hi: (model = "मौजूदा मॉडल") => `${model} तैयार नहीं है या अब मौजूद नहीं है। मॉडल की सेटिंग में जाकर इसे ठीक करें।`,
+  es: (model = "El modelo actual") => `${model} no está listo o ya no existe. Corrige el problema en la configuración del modelo.`,
+  ar: (model = "النموذج الحالي") => `${model} غير جاهز أو لم يعد موجودًا. أصلح المشكلة في إعدادات النموذج.`,
+  fr: (model = "Le modèle actuel") => `${model} n’est pas prêt ou n’existe plus. Corrigez le problème dans les paramètres du modèle.`,
+  pt: (model = "O modelo atual") => `${model} não está pronto ou não existe mais. Corrija o problema nas configurações do modelo.`,
+  ru: (model = "Текущая модель") => `${model} не готова или больше не существует. Исправьте это в настройках модели.`,
+};
+
+const missingWhisperOption = {
+  en: "(not ready or missing)", hi: "(तैयार नहीं है या मौजूद नहीं है)",
+  es: "(no está listo o no existe)", ar: "(غير جاهز أو غير موجود)",
+  fr: "(non prêt ou introuvable)", pt: "(não está pronto ou não existe)",
+  ru: "(не готова или отсутствует)",
+};
+
 const MANUAL_TEXT = {
+  "无法确认 Whisper 模型状态，请检查模型设置与服务连接。": {
+    en: "Could not verify the Whisper model status. Check the model settings and the connection to the service.",
+    hi: "Whisper मॉडल की स्थिति की पुष्टि नहीं हो सकी। मॉडल की सेटिंग और सेवा से कनेक्शन जाँचें।",
+    es: "No se pudo verificar el estado del modelo Whisper. Comprueba la configuración del modelo y la conexión al servicio.",
+    ar: "تعذّر التحقق من حالة نموذج Whisper. تحقق من إعدادات النموذج والاتصال بالخدمة.",
+    fr: "Impossible de vérifier l’état du modèle Whisper. Vérifiez les paramètres du modèle et la connexion au service.",
+    pt: "Não foi possível verificar o estado do modelo Whisper. Verifique as configurações do modelo e a conexão com o serviço.",
+    ru: "Не удалось проверить состояние модели Whisper. Проверьте настройки модели и подключение к сервису.",
+  },
+  "由模型设置控制": {
+    en: "Controlled by model settings", hi: "मॉडल की सेटिंग से नियंत्रित",
+    es: "Se controla desde la configuración del modelo", ar: "يتم التحكم فيه من إعدادات النموذج",
+    fr: "Géré dans les paramètres du modèle", pt: "Controlado pelas configurações do modelo",
+    ru: "Управляется через настройки модели",
+  },
+  "没有已就绪的 Whisper 模型，请先从模型商店下载或导入。": {
+    en: "No Whisper models are ready. Download or import one from the model store first.",
+    hi: "कोई भी Whisper मॉडल तैयार नहीं है। पहले मॉडल स्टोर से कोई मॉडल डाउनलोड या इम्पोर्ट करें।",
+    es: "No hay modelos Whisper listos. Primero descarga o importa uno desde la tienda de modelos.",
+    ar: "لا توجد نماذج Whisper جاهزة. نزّل نموذجًا من متجر النماذج أو استورده أولًا.",
+    fr: "Aucun modèle Whisper n’est prêt. Téléchargez ou importez d’abord un modèle depuis la boutique de modèles.",
+    pt: "Nenhum modelo Whisper está pronto. Primeiro, baixe ou importe um modelo da loja de modelos.",
+    ru: "Нет готовых моделей Whisper. Сначала скачайте или импортируйте модель из магазина моделей.",
+  },
+  "当前模型 未就绪或已不存在，请在模型设置中修复。": Object.fromEntries(
+    Object.entries(missingWhisperModel).map(([code, format]) => [code, format()]),
+  ),
+  "所选 Whisper 模型已不可用，请在模型设置中修复。": {
+    en: "The selected Whisper model is no longer available. Fix it in model settings.",
+    hi: "चुना गया Whisper मॉडल अब उपलब्ध नहीं है। मॉडल की सेटिंग में जाकर इसे ठीक करें।",
+    es: "El modelo Whisper seleccionado ya no está disponible. Corrige el problema en la configuración del modelo.",
+    ar: "لم يعد نموذج Whisper المحدد متاحًا. أصلح المشكلة في إعدادات النموذج.",
+    fr: "Le modèle Whisper sélectionné n’est plus disponible. Corrigez le problème dans les paramètres du modèle.",
+    pt: "O modelo Whisper selecionado não está mais disponível. Corrija o problema nas configurações do modelo.",
+    ru: "Выбранная модель Whisper больше недоступна. Исправьте это в настройках модели.",
+  },
+  "读取 Whisper 模型状态失败，请检查服务连接。": {
+    en: "Could not read the Whisper model status. Check the connection to the service.",
+    hi: "Whisper मॉडल की स्थिति पढ़ी नहीं जा सकी। सेवा से कनेक्शन जाँचें।",
+    es: "No se pudo leer el estado del modelo Whisper. Comprueba la conexión al servicio.",
+    ar: "تعذّرت قراءة حالة نموذج Whisper. تحقق من الاتصال بالخدمة.",
+    fr: "Impossible de lire l’état du modèle Whisper. Vérifiez la connexion au service.",
+    pt: "Não foi possível ler o estado do modelo Whisper. Verifique a conexão com o serviço.",
+    ru: "Не удалось получить состояние модели Whisper. Проверьте подключение к сервису.",
+  },
+  "正在读取 Whisper 模型状态…": {
+    en: "Reading Whisper model status…", hi: "Whisper मॉडल की स्थिति पढ़ी जा रही है…",
+    es: "Leyendo el estado del modelo Whisper…", ar: "جارٍ قراءة حالة نموذج Whisper…",
+    fr: "Lecture de l’état du modèle Whisper…", pt: "Lendo o estado do modelo Whisper…",
+    ru: "Получение состояния модели Whisper…",
+  },
+  "无法确认 Whisper 模型状态，请稍后重试。": {
+    en: "Could not verify the Whisper model status. Try again later.",
+    hi: "Whisper मॉडल की स्थिति की पुष्टि नहीं हो सकी। थोड़ी देर बाद फिर कोशिश करें।",
+    es: "No se pudo verificar el estado del modelo Whisper. Vuelve a intentarlo más tarde.",
+    ar: "تعذّر التحقق من حالة نموذج Whisper. أعد المحاولة لاحقًا.",
+    fr: "Impossible de vérifier l’état du modèle Whisper. Réessayez plus tard.",
+    pt: "Não foi possível verificar o estado do modelo Whisper. Tente novamente mais tarde.",
+    ru: "Не удалось проверить состояние модели Whisper. Повторите попытку позже.",
+  },
   "界面语言": {
     en: "Interface language", hi: "इंटरफ़ेस भाषा", es: "Idioma de la interfaz",
     ar: "لغة الواجهة", fr: "Langue de l’interface",
@@ -105,6 +182,15 @@ export function translate(source, selectedLocale = locale) {
   }
   if (source.startsWith("• ")) {
     return `• ${translate(source.slice(2), selectedLocale)}`;
+  }
+  // Keep model names and option labels opaque, even when they resemble other templates.
+  const modelSuffix = " 未就绪或已不存在，请在模型设置中修复。";
+  const optionSuffix = "（未就绪或不存在）";
+  if (source.length > modelSuffix.length && source.endsWith(modelSuffix) && Object.hasOwn(missingWhisperModel, selectedLocale)) {
+    return missingWhisperModel[selectedLocale](source.slice(0, -modelSuffix.length));
+  }
+  if (source.length > optionSuffix.length && source.endsWith(optionSuffix) && Object.hasOwn(missingWhisperOption, selectedLocale)) {
+    return `${source.slice(0, -optionSuffix.length)} ${missingWhisperOption[selectedLocale]}`;
   }
   const pair = source.split(" → ");
   if (pair.length === 2 && pair.every((name) => LANGUAGE_CODES.has(name))) {
