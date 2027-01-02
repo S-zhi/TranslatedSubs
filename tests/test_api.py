@@ -2281,6 +2281,39 @@ def test_upload_enqueue_exception_500_and_cleanup(client, monkeypatch):
     assert _count_task_dirs(client._tmp) == before
 
 
+def test_upload_enqueue_failure_keeps_claimed_task_and_source(client, monkeypatch):
+    def fail_after_claim(task_id):
+        client._store.update(task_id, status="TRANSCRIBING", current_step="TRANSCRIBING")
+        raise RuntimeError("queue unavailable")
+
+    monkeypatch.setattr(tasks_routes, "enqueue_pipeline", fail_after_claim)
+
+    response = _upload(client, _filename="clip.mp4", _content=b"VIDEO")
+    assert response.status_code == 500
+    assert "提交上传任务失败" in response.json()["detail"]
+    records = client._store.list()
+    assert len(records) == 1
+    assert records[0].status == "TRANSCRIBING"
+    assert (client._tmp / records[0].id / "source.mp4").read_bytes() == b"VIDEO"
+
+
+def test_upload_enqueue_failure_preserves_error_when_cleanup_fails(client, monkeypatch):
+    def fail_enqueue(task_id):
+        raise RuntimeError("queue unavailable")
+
+    def fail_delete(task_id, expected_statuses):
+        raise RuntimeError("store unavailable")
+
+    monkeypatch.setattr(tasks_routes, "enqueue_pipeline", fail_enqueue)
+    monkeypatch.setattr(client._store, "delete_if_status", fail_delete)
+
+    response = _upload(client, _filename="clip.mp4", _content=b"VIDEO")
+    assert response.status_code == 500
+    assert "提交上传任务失败" in response.json()["detail"]
+    (record,) = client._store.list()
+    assert (client._tmp / record.id / "source.mp4").read_bytes() == b"VIDEO"
+
+
 # ---------- to_out() 链路新增字段透出 ----------
 
 def test_to_out_exposes_source_type_and_need_subtitle():
