@@ -147,7 +147,6 @@ Compose 会启动工作台和 Redis，镜像已包含 FFmpeg 和 Deno。宿主�
 [![Instagram](https://img.shields.io/badge/Instagram-E4405F?style=plastic&logo=instagram&logoColor=white)](https://www.instagram.com/)
 [![AcFun](https://img.shields.io/badge/AcFun-FD4C5D?style=plastic)](https://www.acfun.cn/)
 [![Niconico](https://img.shields.io/badge/Niconico-252525?style=plastic&logo=niconico&logoColor=white)](https://www.nicovideo.jp/)
-[![Pornhub](https://img.shields.io/badge/Pornhub-FF9900?style=plastic)](https://www.pornhub.com/)
 
 [工作台全图](../assets/readme-demo-1.png) · [字幕效果示例](../assets/readme-demo-2.png)
 
