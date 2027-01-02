@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from queue import Queue
+from types import SimpleNamespace
+
 import pytest
 
 from src.service import runner
@@ -471,6 +476,126 @@ def test_get_executor_dynamic_worker_update(monkeypatch):
 
     runner.shutdown_executor(wait=True)
     assert runner._executor is None
+
+
+@pytest.fixture
+def resize_pool(monkeypatch):
+    runner.shutdown_executor()
+    settings = SimpleNamespace()
+    monkeypatch.setattr(runner, "settings", settings)
+
+    def resize(workers):
+        settings.pipeline_workers = workers
+        return runner.get_executor()
+
+    try:
+        yield resize
+    finally:
+        runner.shutdown_executor()
+
+
+@pytest.mark.parametrize("initial,target", [(3, 1), (1, 3)])
+def test_resize_limits_new_and_queued_work(resize_pool, monkeypatch, initial, target):
+    old = resize_pool(initial)
+    release = [threading.Event() for _ in range(initial)]
+    started = threading.Barrier(initial + 1)
+    unblock = threading.Event()
+    arrivals = Queue()
+    waiting = set()
+    admitted = threading.Event()
+
+    def hold(event):
+        started.wait(timeout=5)
+        assert event.wait(timeout=10)
+
+    def work(label):
+        arrivals.put(label)
+        admitted.set()
+        assert unblock.wait(timeout=10)
+        return label
+
+    # Observe a worker reaching the gate without relying on scheduler timing.
+    condition = runner._pipeline_gate.condition
+    wait = condition.wait
+
+    def observe_wait(timeout=None):
+        worker = threading.get_ident()
+        if worker not in waiting:
+            waiting.add(worker)
+            arrivals.put("waiting")
+        return wait(timeout)
+
+    try:
+        running = [old.submit(hold, event) for event in release]
+        started.wait(timeout=5)
+        queued = [old.submit(work, "queued") for _ in range(initial)]
+        new = resize_pool(target)
+        monkeypatch.setattr(condition, "wait", observe_wait)
+        fresh = [new.submit(work, "fresh") for _ in range(target)]
+        first = [arrivals.get(timeout=5) for _ in fresh]
+        assert first.count("fresh") == max(0, target - initial)
+        assert first.count("waiting") == min(initial, target)
+
+        # Each released worker dequeues another old task. It must wait
+        # while the remaining running count is above or equal to target.
+        for index in range(initial - target):
+            release[index].set()
+            running[index].result(timeout=5)
+            assert arrivals.get(timeout=5) == "waiting"
+        if initial > target:
+            assert not admitted.is_set()
+
+        for event in release:
+            event.set()
+        assert admitted.wait(timeout=5)
+        unblock.set()
+        for future in running:
+            future.result(timeout=5)
+        assert [future.result(timeout=5) for future in queued] == ["queued"] * initial
+        assert [future.result(timeout=5) for future in fresh] == ["fresh"] * target
+    finally:
+        unblock.set()
+        for event in release:
+            event.set()
+
+
+def test_shutdown_waits_for_retired_pool_after_nonblocking_close(resize_pool, monkeypatch):
+    old = resize_pool(1)
+    started = threading.Event()
+    release = threading.Event()
+    joining = threading.Event()
+
+    def hold():
+        started.set()
+        assert release.wait(timeout=10)
+
+    with ThreadPoolExecutor(max_workers=1) as control:
+        try:
+            running = old.submit(hold)
+            assert started.wait(timeout=5)
+            queued = old.submit(lambda: "done")
+            resize_pool(2)
+            control.submit(runner.shutdown_executor, wait=False).result(timeout=5)
+            assert runner._executor is None
+            assert runner._current_max_workers == 0
+
+            shutdown = old.shutdown
+
+            def observe_shutdown(wait=True):
+                if wait:
+                    joining.set()
+                shutdown(wait=wait)
+
+            monkeypatch.setattr(old, "shutdown", observe_shutdown)
+            closing = control.submit(runner.shutdown_executor, wait=True)
+            assert joining.wait(timeout=5)
+            assert not closing.done()
+            release.set()
+            closing.result(timeout=5)
+            running.result(timeout=0)
+            assert queued.result(timeout=0) == "done"
+        finally:
+            release.set()
 
 
 def test_shutdown_executor_clears_state():

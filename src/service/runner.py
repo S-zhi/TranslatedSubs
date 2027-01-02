@@ -20,6 +20,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Optional
+from weakref import WeakSet
 
 from src.config import OUTPUT_VIDEO_NAMES, artifact_name, settings, task_dir
 from src.config.config import settings_scope
@@ -46,6 +47,45 @@ logger = logging.getLogger(__name__)
 _executor: ThreadPoolExecutor | None = None
 _current_max_workers: int = 0
 _executor_lock = threading.Lock()
+_retired_executors: WeakSet[ThreadPoolExecutor] = WeakSet()
+
+
+class _PipelineGate:
+    """所有代际线程池共享执行额度，缩容时只限制新任务进入。"""
+
+    def __init__(self):
+        self.condition = threading.Condition()
+        self.limit = 0
+        self.active = 0
+
+    def resize(self, limit):
+        with self.condition:
+            self.limit = limit
+            self.condition.notify_all()
+
+    def run(self, fn, args, kwargs):
+        with self.condition:
+            self.condition.wait_for(lambda: self.active < self.limit)
+            self.active += 1
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            with self.condition:
+                self.active -= 1
+                self.condition.notify()
+
+
+_pipeline_gate = _PipelineGate()
+
+
+class _PipelineExecutor(ThreadPoolExecutor):
+    def submit(self, fn, /, *args, **kwargs):
+        # 绑定方法让排队和运行中的任务持有旧池，排空后弱引用自动释放。
+        return super().submit(self._execute, fn, args, kwargs)
+
+    def _execute(self, fn, args, kwargs):
+        return _pipeline_gate.run(fn, args, kwargs)
+
 
 _store: TaskStore | None = None
 _store_lock = threading.Lock()
@@ -69,18 +109,20 @@ def get_executor() -> ThreadPoolExecutor:
     并按新配置创建新线程池。
     """
     global _executor, _current_max_workers
-    target_workers = settings.pipeline_workers
     with _executor_lock:
+        target_workers = settings.pipeline_workers
         if _executor is None or (
             hasattr(_executor, "_max_workers") and _current_max_workers != target_workers
         ):
             old_executor = _executor
-            _executor = ThreadPoolExecutor(
+            _executor = _PipelineExecutor(
                 max_workers=target_workers,
                 thread_name_prefix="pipeline",
             )
+            _pipeline_gate.resize(target_workers)
             _current_max_workers = target_workers
             if old_executor is not None and hasattr(old_executor, "shutdown"):
+                _retired_executors.add(old_executor)
                 try:
                     old_executor.shutdown(wait=False)
                 except Exception as e:
@@ -90,18 +132,32 @@ def get_executor() -> ThreadPoolExecutor:
 
 
 def shutdown_executor(wait: bool = True) -> None:
-    """关闭当前线程池。"""
+    """停止接收任务，可选等待当前和所有退役线程池排空。"""
     global _executor, _current_max_workers
     with _executor_lock:
-        if _executor is not None:
-            if hasattr(_executor, "shutdown"):
-                try:
-                    _executor.shutdown(wait=wait)
-                except Exception as e:
-                    logger.warning("关闭线程池失败: %s", e)
-            _executor = None
-            _current_max_workers = 0
-            logger.info("流水线线程池已关闭")
+        pools = list(_retired_executors)
+        if _executor is not None and hasattr(_executor, "shutdown"):
+            pools.append(_executor)
+            if isinstance(_executor, _PipelineExecutor):
+                _retired_executors.add(_executor)
+        _executor = None
+        _current_max_workers = 0
+        # 保留最后的执行额度，确保排队任务在关闭后仍能完成。
+        for pool in pools:
+            try:
+                pool.shutdown(wait=False)
+            except Exception as e:
+                logger.warning("关闭线程池失败: %s", e)
+
+    # 等待时不持有管理锁，任务及其回调可以安全访问执行器。
+    if wait:
+        for pool in pools:
+            try:
+                pool.shutdown(wait=True)
+            except Exception as e:
+                logger.warning("等待线程池关闭失败: %s", e)
+
+
 _RECOVERABLE_STATUSES = set(STATUSES) - {"SUCCESS", "FAILED", "CANCELLED"}
 _engine_store: TranslationEngineStore | None = None
 
