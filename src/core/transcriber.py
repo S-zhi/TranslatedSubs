@@ -287,6 +287,20 @@ def _probe_torch_accelerators(*, allow_import: bool = True) -> tuple[bool, bool]
 def _probe_ctranslate2_cuda() -> bool:
     """Safely check whether CTranslate2 reports at least one CUDA device."""
     try:
+        if "ctranslate2" not in sys.modules:
+            from src.core.ffmpeg_utils import cuda_driver_available
+
+            # ROCm builds also report devices through get_cuda_device_count().
+            if sys.platform.startswith("linux"):
+                if not (
+                    cuda_driver_available()
+                    or Path("/dev/kfd").exists()
+                    or Path("/sys/class/kfd/kfd").exists()
+                ):
+                    return False
+            elif sys.platform in ("darwin", "win32") and not cuda_driver_available():
+                return False
+
         import ctranslate2  # type: ignore[import-not-found]
         getter = getattr(ctranslate2, "get_cuda_device_count", None)
         return bool(callable(getter) and int(getter()) > 0)
