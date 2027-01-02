@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
+from contextlib import closing
 from dataclasses import asdict, dataclass
 from typing import List, Optional
 
@@ -78,7 +79,9 @@ class ProbeStore(SqliteStore):
     """probe_records 表的增删改查。每次操作短连接，SQLite 自带文件锁。"""
 
     def _init_schema(self) -> None:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
+            # 在检查列之前取得写锁，避免多个进程重复添加同一列。
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS probe_records (

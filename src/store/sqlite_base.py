@@ -8,6 +8,7 @@ busy_timeout）、毫秒时间戳、url 的 sha256 短哈希。改一处要改�
 from __future__ import annotations
 
 import hashlib
+import random
 import sqlite3
 import time
 from pathlib import Path
@@ -36,12 +37,27 @@ class SqliteStore:
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        # WAL + busy_timeout，便于多进程并发。
-        conn = sqlite3.connect(self.db_path, timeout=10)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=5000")
-        return conn
+        deadline = time.monotonic() + 10
+        while True:
+            conn = None
+            try:
+                conn = sqlite3.connect(self.db_path, timeout=10)
+                conn.row_factory = sqlite3.Row
+                conn.execute("PRAGMA busy_timeout=10000")
+                if conn.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+                    conn.execute("PRAGMA journal_mode=WAL")
+                return conn
+            except BaseException as exc:
+                if conn is not None:
+                    conn.close()
+                # 并发切换 WAL 可能不等 busy_timeout 就返回 SQLITE_BUSY。
+                if not isinstance(exc, sqlite3.OperationalError) or str(exc).lower() not in (
+                    "database is locked", "database is busy",
+                ):
+                    raise
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(random.uniform(0.01, 0.05))
 
     def _init_schema(self) -> None:
         """建表与轻量迁移，由子类实现各自的表结构。"""
