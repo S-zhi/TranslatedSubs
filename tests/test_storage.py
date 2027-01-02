@@ -305,6 +305,7 @@ def test_cleanup_preview_and_execute_skip_running(client):
     # 执行：清掉 2 个；运行中保留
     res = _post_cleanup(client, taskIds=[success_id, running_id, failed_id])
     assert res["deletedTasks"] == 2
+    assert set(res["deletedTaskIds"]) == {success_id, failed_id}
     assert res["deletedBytes"] > 0
     assert {t["taskId"] for t in res["skippedTasks"]} == {running_id}
 
@@ -337,6 +338,7 @@ def test_cleanup_respects_kind_filter_and_keeps_task(client):
     # 只清 audio
     res = _post_cleanup(client, kinds=["audio"])
     assert res["deletedTasks"] == 0  # 不是整任务清理
+    assert res["deletedTaskIds"] == []
     assert res["deletedBytes"] == 300
     assert len(res["partial"]) == 1
     assert res["partial"][0]["taskId"] == cid

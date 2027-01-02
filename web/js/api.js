@@ -1706,6 +1706,7 @@ const MockApi = (() => {
       const probeReq = payload && payload.cleanupProbeRecordsOlderThanDays !== undefined && payload.cleanupProbeRecordsOlderThanDays !== null;
       return {
         deletedTasks: 0,
+        deletedTaskIds: [],
         deletedBytes: 0,
         skippedTasks: [],
         partial: [],

@@ -203,17 +203,25 @@ export async function createTask(payload, options = {}) {
 export async function deleteTask(id) {
   // 后端确认删除成功后再更新本地状态，避免失败时任务从界面消失。
   await Api.deleteTask(id);
-  const u = subs.get(id);
-  if (u) u();
-  subs.delete(id);
-  notifications?.forget(id);
-  state.tasks = state.tasks.filter((t) => t.id !== id);
-  for (const page of Object.values(state.pages)) {
-    page.ids = (page.ids || []).filter((taskId) => taskId !== id);
-    if (page.cursor === id) page.cursor = page.ids.at(-1);
+  removeTasks([id]);
+}
+
+// 只移除后端确认删除的记录，过滤或分页缺失的任务仍供其他视图使用。
+export function removeTasks(ids) {
+  if (!ids?.length) return;
+  const deleted = new Set(ids);
+  for (const id of deleted) {
+    subs.get(id)?.();
+    subs.delete(id);
+    notifications?.forget(id);
   }
-  if (state.previewId === id) state.previewId = null;
-  emit({ type: "deleted", id });
+  state.tasks = state.tasks.filter((t) => !deleted.has(t.id));
+  for (const page of Object.values(state.pages)) {
+    page.ids = (page.ids || []).filter((id) => !deleted.has(id));
+    if (deleted.has(page.cursor)) page.cursor = page.ids.at(-1);
+  }
+  if (deleted.has(state.previewId)) state.previewId = null;
+  for (const id of deleted) emit({ type: "deleted", id });
 }
 
 function updateTask(i, update) {
