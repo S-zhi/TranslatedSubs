@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from src.core.translator import DEFAULT_CLOUD_CONCURRENCY
 from src.plugin_system import (
     FakeContext,
     PluginCancelled,
@@ -205,7 +206,19 @@ def test_adapter_redacts_secret_from_public_error_but_keeps_cause(tmp_path, monk
     assert exc_info.value.__cause__ is failure
 
 
-def test_translator_session_forwards_concurrency_and_validates_bounds(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({}, DEFAULT_CLOUD_CONCURRENCY),
+        ({"concurrency": None}, DEFAULT_CLOUD_CONCURRENCY),
+        ({"concurrency": 1}, 1),
+        ({"concurrency": 5}, 5),
+        ({"concurrency": 256}, 256),
+    ],
+)
+def test_translator_session_forwards_concurrency_and_validates_bounds(
+    tmp_path, monkeypatch, overrides, expected,
+):
     task_dir = tmp_path / "task"
     task_dir.mkdir()
     source = task_dir / "original.srt"
@@ -225,18 +238,19 @@ def test_translator_session_forwards_concurrency_and_validates_bounds(tmp_path, 
 
     monkeypatch.setattr(translator_engine.translator, "translate_srt", fake_translate)
 
-    legacy_session = translator_engine.factory.create_session(_config(), context)
-    legacy_session.run(_request(task_dir, source))
-    assert captured["engine_config"].concurrency == 1
+    session = translator_engine.factory.create_session({**_config(), **overrides}, context)
+    session.run(_request(task_dir, source))
+    assert captured["engine_config"].concurrency == expected
 
-    concurrent_cfg = {**_config(), "concurrency": 5}
-    concurrent_session = translator_engine.factory.create_session(concurrent_cfg, context)
-    concurrent_session.run(_request(task_dir, source))
-    assert captured["engine_config"].concurrency == 5
 
-    for bad_concurrency in (True, 0, 257, "3"):
-        bad_cfg = {**_config(), "concurrency": bad_concurrency}
-        bad_session = translator_engine.factory.create_session(bad_cfg, context)
-        with pytest.raises(PluginError) as exc_info:
-            bad_session.validate(_request(task_dir, source))
-        assert exc_info.value.code == "invalid_input"
+@pytest.mark.parametrize("concurrency", [True, False, 0, 257, "3", 3.0])
+def test_translator_session_rejects_invalid_concurrency(tmp_path, concurrency):
+    source = tmp_path / "original.srt"
+    source.write_text("input", encoding="utf-8")
+    context = FakeContext(task_id="task", task_dir=tmp_path)
+    config = {**_config(), "concurrency": concurrency}
+    session = translator_engine.factory.create_session(config, context)
+
+    with pytest.raises(PluginError) as exc_info:
+        session.validate(_request(tmp_path, source))
+    assert exc_info.value.code == "invalid_input"

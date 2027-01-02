@@ -46,7 +46,7 @@ class _EngineSnapshot:
     model: str
     api_key: str | None
     timeout: int
-    concurrency: int = 1
+    concurrency: int = translator.DEFAULT_CLOUD_CONCURRENCY
 
 
 class TranslatorEngineFactory(BuiltinFactory):
@@ -198,10 +198,13 @@ class TranslatorEngineSession(BuiltinSessionBase):
             value = self._config[key]
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"translation {key} must be a positive integer")
-        if "concurrency" in self._config:
-            concurrency = self._config["concurrency"]
-            if isinstance(concurrency, bool) or not isinstance(concurrency, int) or not 1 <= concurrency <= 256:
-                raise ValueError("translation concurrency must be an integer between 1 and 256")
+        concurrency = self._config.get("concurrency")
+        if concurrency is not None and (
+            isinstance(concurrency, bool)
+            or not isinstance(concurrency, int)
+            or not 1 <= concurrency <= 256
+        ):
+            raise ValueError("translation concurrency must be an integer between 1 and 256")
         expected_ref = f"translation_engine:{engine_id}:api_key"
         credential_ref = self._config["credential_ref"]
         if api_type == "local_ct2":
@@ -231,13 +234,16 @@ class TranslatorEngineSession(BuiltinSessionBase):
                     "translation credential is unavailable",
                 )
         self._secret = secret
+        concurrency = self._config.get("concurrency")
+        if concurrency is None:
+            concurrency = translator.DEFAULT_CLOUD_CONCURRENCY
         return _EngineSnapshot(
             api_type=api_type,
             base_url=self._config["base_url"],
             model=self._config["model"],
             api_key=secret,
             timeout=self._config["timeout_seconds"],
-            concurrency=self._config.get("concurrency", 1),
+            concurrency=concurrency,
         )
 
     def _on_progress(self, percent: float | None) -> None:
