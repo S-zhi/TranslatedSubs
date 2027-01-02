@@ -6,6 +6,10 @@ on:
       - main
   pull_request:
 
+concurrency:
+  group: unit-tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   python-unit-test:
     runs-on: ubuntu-latest
@@ -22,12 +26,10 @@ jobs:
           cache-dependency-path: pyproject.toml
 
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install . pytest
+        run: python -m pip install . pytest pytest-xdist
 
       - name: Run Python unit tests
-        run: python -m pytest -q
+        run: python -m pytest -q -n auto --dist loadscope
 
   frontend-unit-test:
     runs-on: ubuntu-latest
