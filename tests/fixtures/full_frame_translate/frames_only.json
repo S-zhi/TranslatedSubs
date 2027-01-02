@@ -1,0 +1,11 @@
+{
+  "titles": {"f000001": "欢迎"},
+  "visual_checked": true,
+  "face_checked": true,
+  "elements": [
+    {"key":"heading","type":"banner","frame_ids":["f000001"],"source":"Welcome","translation":"欢迎","disposition":"translated","bbox":[10,10,55,25],"background_color":"#DD0011"}
+  ],
+  "excluded_candidates": {},
+  "protected_regions": [],
+  "notes": []
+}

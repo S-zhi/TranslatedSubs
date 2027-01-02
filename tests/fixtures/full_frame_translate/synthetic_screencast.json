@@ -1,0 +1,6 @@
+[
+  {"key":"menu","source":"File","translation":"文件","disposition":"translated","bbox":[0,0,10,5]},
+  {"key":"button","source":"Open","translation":"打开","disposition":"translated","bbox":[0,6,10,5]},
+  {"key":"command","source":"git status","translation":null,"disposition":"preserved","reason":"保留命令语法","bbox":[5,20,30,5]},
+  {"key":"code","source":"    return True","translation":null,"disposition":"preserved","reason":"保留缩进","bbox":[5,30,30,5]}
+]
