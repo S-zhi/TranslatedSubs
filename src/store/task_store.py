@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
+from contextlib import closing
 from dataclasses import asdict, dataclass
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import List, Optional
@@ -246,7 +247,7 @@ class TaskStore(SqliteStore):
                 )
 
     def _init_schema(self) -> None:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             version = conn.execute("PRAGMA user_version").fetchone()[0]
             if version >= self.SCHEMA_VERSION:
                 self._ensure_tasks_table(conn)

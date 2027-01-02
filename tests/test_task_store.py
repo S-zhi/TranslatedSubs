@@ -593,3 +593,54 @@ def test_v1_database_migrates_subtitle_style_column_and_bumps_user_version(tmp_p
     assert rec.subtitle_style is None
     with sqlite3.connect(db_path) as conn:
         assert conn.execute("PRAGMA user_version").fetchone()[0] == TaskStore.SCHEMA_VERSION
+
+
+def test_wal_switch_retries_after_writer_releases_lock(tmp_path, monkeypatch):
+    from contextlib import closing
+
+    db_path = tmp_path / "locked.db"
+    with closing(sqlite3.connect(db_path)) as writer:
+        writer.execute("PRAGMA journal_mode=DELETE")
+        writer.execute("BEGIN IMMEDIATE")
+
+        def release_lock(delay):
+            assert delay > 0
+            writer.rollback()
+
+        monkeypatch.setattr("src.store.sqlite_base.time.sleep", release_lock)
+        store = TaskStore(db_path)
+        assert not writer.in_transaction
+
+    with closing(store._connect()) as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 10000
+
+
+@pytest.mark.parametrize("round_no", range(5))
+def test_concurrent_wal_switch_and_probe_migration(tmp_path, round_no):
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import closing
+    from threading import Barrier
+
+    from src.store import ProbeStore
+
+    db_path = tmp_path / f"shared-{round_no}.db"
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute("PRAGMA journal_mode=DELETE")
+        conn.execute(
+            "CREATE TABLE probe_records (id TEXT PRIMARY KEY, url TEXT, created_at INTEGER)"
+        )
+
+    start = Barrier(8, timeout=10)
+
+    def initialize(store_type):
+        start.wait()
+        return store_type(db_path)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(initialize, [TaskStore, ProbeStore] * 4))
+
+    with closing(sqlite3.connect(db_path)) as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == TaskStore.SCHEMA_VERSION
+        assert "url_hash" in {row[1] for row in conn.execute("PRAGMA table_info(probe_records)")}
