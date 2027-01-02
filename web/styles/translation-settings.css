@@ -218,6 +218,12 @@
 }
 
 /* ---------- 独立模型设置工作区 ---------- */
+.model-settings { --model-tts-text:#7138ac; }
+:root[data-theme="dark"] .model-settings { --model-tts-text:#c39cf6; }
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="auto"] .model-settings { --model-tts-text:#c39cf6; }
+}
+
 .model-settings { display:flex; flex-direction:column; gap:22px; max-width:1120px; }
 .model-settings__head { display:flex; align-items:flex-end; justify-content:space-between; gap:24px; padding:4px 0 18px; border-bottom:1px solid var(--border); }
 .model-settings__intro { max-width:700px; }
@@ -240,9 +246,9 @@
 .model-settings__rail-item.is-active::before { content:""; position:absolute; top:12px; bottom:12px; left:-1px; width:3px; border-radius:0 4px 4px 0; background:var(--accent); }
 .model-settings__rail-item:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .model-settings__rail-icon { display:grid; place-items:center; width:38px; height:38px; flex:none; border:1px solid var(--border); border-radius:12px; background:var(--surface-2); font-size:19px; }
-.model-settings__rail-icon--llm { color:#8eaaff; }
-.model-settings__rail-icon--whisper { color:#67c6a1; }
-.model-settings__rail-icon--tts { color:#c39cf6; }
+.model-settings__rail-icon--llm { color:var(--accent-text); }
+.model-settings__rail-icon--whisper { color:var(--ok-text); }
+.model-settings__rail-icon--tts { color:var(--model-tts-text); }
 .model-settings__rail-copy { display:grid; gap:3px; min-width:0; }
 .model-settings__rail-copy strong { color:inherit; font-size:12px; font-weight:650; white-space:nowrap; }
 .model-settings__rail-copy small { color:var(--text-3); font-size:10px; white-space:nowrap; }
@@ -262,9 +268,9 @@
 .model-panel__head { display:flex; align-items:flex-start; justify-content:space-between; gap:18px; padding:2px 0 18px; border-bottom:1px solid var(--border); }
 .model-panel__identity { display:flex; align-items:center; gap:12px; min-width:0; }
 .model-panel__icon { display:grid; place-items:center; width:44px; height:44px; flex:none; border:1px solid var(--border); border-radius:14px; background:var(--surface-2); font-size:22px; }
-.model-panel__icon--llm { color:#8eaaff; background:color-mix(in srgb,#4c86ff 12%,var(--surface-2)); }
-.model-panel__icon--whisper { color:#67c6a1; background:color-mix(in srgb,#45b27d 12%,var(--surface-2)); }
-.model-panel__icon--tts { color:#c39cf6; background:color-mix(in srgb,#9b6ce8 12%,var(--surface-2)); }
+.model-panel__icon--llm { color:var(--accent-text); background:color-mix(in srgb,#4c86ff 12%,var(--surface-2)); }
+.model-panel__icon--whisper { color:var(--ok-text); background:color-mix(in srgb,#45b27d 12%,var(--surface-2)); }
+.model-panel__icon--tts { color:var(--model-tts-text); background:color-mix(in srgb,#9b6ce8 12%,var(--surface-2)); }
 .model-panel h2 { margin:5px 0 4px; font-size:clamp(23px,2.5vw,31px); letter-spacing:-.045em; }
 .model-panel__identity p { margin:0; color:var(--text-2); font-size:12px; line-height:1.55; }
 .model-panel__head > .engine-status { flex:none; margin-top:5px; }
@@ -318,10 +324,10 @@
 .model-card.is-current { border-color:color-mix(in srgb,var(--accent) 58%,var(--border)); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 12%,transparent); }
 .model-card__top, .model-card__foot { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .model-card__icon { display:grid; place-items:center; width:30px; height:30px; border:1px solid var(--border); border-radius:9px; background:var(--surface-2); font-size:15px; }
-.model-card__icon--llm { color:#8eaaff; } .model-card__icon--whisper { color:#67c6a1; } .model-card__icon--tts { color:#c39cf6; }
+.model-card__icon--llm { color:var(--accent-text); } .model-card__icon--whisper { color:var(--ok-text); } .model-card__icon--tts { color:var(--model-tts-text); }
 .model-card__status { display:inline-flex; align-items:center; gap:5px; color:var(--text-3); font-size:10px; white-space:nowrap; }
 .model-card__status i { width:6px; height:6px; border-radius:50%; background:currentColor; }
-.model-card__status--available { color:var(--ok); } .model-card__status--unconfigured { color:var(--amber); }
+.model-card__status--available { color:var(--ok-text); } .model-card__status--unconfigured { color:var(--amber-text); }
 .model-card__body { min-width:0; } .model-card__body h4 { overflow:hidden; margin:0 0 4px; color:var(--text); font-size:12px; text-overflow:ellipsis; white-space:nowrap; }
 .model-card__body p { overflow:hidden; margin:0; color:var(--text-3); font:10px var(--font-mono); text-overflow:ellipsis; white-space:nowrap; }
 .model-card__foot { padding-top:8px; border-top:1px solid var(--border); color:var(--text-3); font-size:10px; }
@@ -392,8 +398,8 @@
 .model-settings__switch:hover { color:var(--text); border-color:var(--border); background:var(--surface-2); transform:translateY(-1px); }
 .model-settings__switch.is-active { color:var(--accent-text); border-color:color-mix(in srgb,var(--accent) 36%,var(--border)); background:color-mix(in srgb,var(--accent-soft) 76%,var(--surface)); box-shadow:0 5px 16px color-mix(in srgb,var(--accent) 10%,transparent); }
 .model-settings__switch:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-.model-settings__switch:nth-child(2).is-active { color:#67c6a1; border-color:color-mix(in srgb,#67c6a1 42%,var(--border)); background:color-mix(in srgb,#67c6a1 10%,var(--surface)); }
-.model-settings__switch:nth-child(3).is-active { color:#c39cf6; border-color:color-mix(in srgb,#c39cf6 42%,var(--border)); background:color-mix(in srgb,#c39cf6 10%,var(--surface)); }
+.model-settings__switch:nth-child(2).is-active { color:var(--ok-text); border-color:color-mix(in srgb,#67c6a1 42%,var(--border)); background:color-mix(in srgb,#67c6a1 10%,var(--surface)); }
+.model-settings__switch:nth-child(3).is-active { color:var(--model-tts-text); border-color:color-mix(in srgb,#c39cf6 42%,var(--border)); background:color-mix(in srgb,#c39cf6 10%,var(--surface)); }
 .model-settings__workspace { grid-template-columns:1fr; }
 .model-settings__rail { display:none; }
 .model-settings__main { width:100%; }
