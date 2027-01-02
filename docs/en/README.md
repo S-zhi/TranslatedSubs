@@ -3,12 +3,30 @@
 <div align="center">
   <img src="../assets/eye-subtitles-logo.svg" width="88" alt="TranslatedSubs Logo" />
   <h1>TranslatedSubs</h1>
-  <p><strong>Turn a video link or local file into bilingual subtitles.</strong></p>
-  <p>Review subtitles line by line or ask an AI assistant to deliver a subtitled video and an SRT file.</p>
-  <p><a href="#ways-to-use-translatedsubs">Ways to use</a> · <a href="#capabilities">Capabilities</a> · <a href="#demo">Demo</a> · <a href="#product-video">Product video</a> · <a href="#quick-start">Quick start</a></p>
+  <p><strong>More than subtitles. Translate everything heard and seen in a video.</strong></p>
+  <p>TranslatedSubs is an open-source, self-hosted bilingual subtitle workbench. The stable subtitle workflow is available on the web, in the native macOS preview, via MCP, and through Grok Bot. Full-frame translation and open-source Agent Skills are in development for v2.0.</p>
+  <p>
+    <a href="https://github.com/S-zhi/TranslatedSubs/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/S-zhi/TranslatedSubs" /></a>
+    <a href="../../LICENSE"><img alt="MIT License" src="https://img.shields.io/github/license/S-zhi/TranslatedSubs" /></a>
+    <a href="https://github.com/S-zhi/TranslatedSubs/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/S-zhi/TranslatedSubs?style=flat" /></a>
+    <img alt="Python 3.10–3.12" src="https://img.shields.io/badge/Python-3.10--3.12-3776AB?logo=python&logoColor=white" />
+    <a href="../zh/README.md#mcp-server"><img alt="MCP Ready" src="https://img.shields.io/badge/MCP-Ready-0F766E" /></a>
+  </p>
+  <p><a href="#ways-to-use">Ways to use</a> · <a href="#capabilities">Capabilities</a> · <a href="#comparison">Comparison</a> · <a href="#quick-start">Quick start</a> · <a href="#demo">Demo</a> · <a href="#product-video">Product video</a> · <a href="#roadmap">Roadmap</a> · <a href="#build">Build</a> · <a href="#contribute">Contribute</a></p>
 </div>
 
-## Ways to use TranslatedSubs
+## How it works
+
+```mermaid
+flowchart LR
+  A["Video input<br/>YouTube / X / local files<br/>GitHub recordings (planned #598)"]
+  B["Transcription and text recognition<br/>Whisper model store<br/>+ Vision OCR (v2 in development)"]
+  C["Translation and review<br/>Offline CPU / OpenAI / Anthropic<br/>Edit each line and fine-tune timing"]
+  D["Delivery<br/>Web workbench · native macOS app · MCP<br/>v2 offline HTML & burned-in MP4"]
+  A --> B --> C --> D
+```
+
+## Ways to use
 
 | Interface | What you can do | Get started |
 | --- | --- | --- |
@@ -25,7 +43,63 @@
 - **Subtitle editing** lets you submit your own cues via API, compare both languages, adjust timing, and save versions.
 - **Exports** include SRT, WebVTT, ASS, and MP4 with selectable or burned-in subtitles.
 - **Dubbing** pairs Kokoro speech in English or Chinese with optional Demucs vocal separation.
+- **[Downloads and networking](../local-quick-start.md#下载与网络)** let you manage sessions, test proxies, and resume failed downloads on the web or macOS. `uv sync` installs HTTPX and httpx-socks.
 - **Job management** supports parallel processing, per-stage plugins, and Google Drive sync.
+
+## Comparison
+
+| Workflow | TranslatedSubs | VideoLingo | VideoCaptioner | OpenCreator (ex-KrillinAI) |
+| --- | --- | --- | --- | --- |
+| How it runs | Self-hosted web workbench, native Apple Silicon Mac preview, REST API and MCP. A CLI for individual pipeline steps is in development for v2 | Streamlit web UI and Python pipeline | Cross-platform PyQt desktop app | Self-hosted web service or desktop app with a Go backend |
+| Offline translation without an API key | Built-in offline English-to-Chinese CPU engine. Also supports OpenAI- and Anthropic-compatible APIs | Primarily cloud LLM APIs or self-hosted models via services such as Ollama | Key-free online translation or a custom LLM API | Primarily OpenAI-compatible APIs or local LLM endpoints |
+| On-screen text | v2.0 work covers subtitles, on-screen text and cards (#609 / #610) | Focuses on translating dialogue and dubbing | Focuses on speech recognition, line breaks, translation and subtitle rendering | Focuses on multilingual subtitles, dubbing and landscape or portrait video |
+| Review before burn-in | Review both languages line by line on the web or Mac, keep revisions and render again | Automated pipeline with manual adjustments between stages | Built-in timeline and bilingual editor for review before rendering | Automated jobs with subtitle export for external editing |
+| AI agents and Skills | Native MCP server and Grok Bot workflow. Open-source Skills planned for Codex, Claude Code and Grok Bot in v2 | Native MCP and Agent Skills are outside its stated focus | Primarily a desktop GUI | Primarily web, desktop and API jobs |
+
+This comparison summarizes each project’s public documentation and stated focus. It makes no claims about relative speed or accuracy.
+
+## Quick start
+
+Choose either Linux or macOS below, then go to step 3.
+
+### 1) One-command Linux install (recommended)
+
+```sh
+curl -fsSL https://github.com/S-zhi/TranslatedSubs/releases/latest/download/install.sh | sudo bash
+```
+
+[Linux installation guide](../quick-start-linux.md)
+
+### 2) Native macOS app for Apple Silicon (DMG)
+
+Download `TranslateSub-macos-arm64.dmg` and `TranslateSub-macos-arm64.dmg.sha256` from the [latest release](https://github.com/S-zhi/TranslatedSubs/releases/latest). Follow the [installation guide](../macos-desktop-install.md) to verify the checksum. The community preview is ad-hoc signed and hasn’t been notarized by Apple. It bundles Python, FFmpeg and SQLite. Local English-to-Chinese translation needs no Redis or API key.
+
+### 3) Make your first bilingual video in three steps
+
+1. Open the [workbench](http://127.0.0.1:8000/). In Model Settings, download **Whisper Tiny** and select it as the active model.
+2. Under Settings → Translation Engine, download and convert the local CPU English-to-Chinese model. Once ready, enable it and save.
+3. Upload the [sample clip](../../site/public/media/learn/flower.mp4), choose English → Simplified Chinese and bilingual subtitles, then start processing. Preview the result and export the MP4 and SRT.
+
+### Run from source with uv
+
+On macOS or Linux, install Git, Python 3.10–3.12, uv, FFmpeg with FFprobe and libass, and start Redis. For Windows, see the [PowerShell instructions](../zh/README.md#windows-构建).
+
+```sh
+git clone https://github.com/S-zhi/TranslatedSubs.git
+cd TranslatedSubs
+cp -n config.example.json config.local.json
+uv run --locked --extra local-translation python -m src.cli --host 127.0.0.1 --port 8000
+```
+
+### Docker
+
+Configure Redis and the data directory using the [Docker Compose guide](../zh/README.md#docker-快速启动).
+
+```sh
+docker compose up -d --build
+```
+
+> The self-hosted workbench does not check API tokens. Keep it on localhost or [restrict remote access](../zh/README.md#rest-api) with an authenticated reverse proxy or private network.
 
 ## Demo
 
@@ -70,29 +144,31 @@ You can also [submit timed cues via the API](../zh/README.md#提交自己的字�
 
 https://github.com/user-attachments/assets/82191676-d7cf-45a3-b30a-22bf60ba1179
 
-## Quick start
+## Roadmap
 
-On macOS or Linux, install Git, Python 3.10–3.12, uv, FFmpeg with FFprobe and libass, and start Redis. For Windows, see the [PowerShell instructions](../zh/README.md#windows-构建).
+### v2.0 full-frame translation and open-source Skills
 
-```sh
-git clone https://github.com/S-zhi/TranslatedSubs.git
-cd TranslatedSubs
-cp -n config.example.json config.local.json
-uv run --locked --extra local-translation python -m src.cli --host 127.0.0.1 --port 8000
-```
+The goal is to let agents translate dialogue alongside on-screen text and cards. None of the following work has merged into `main`.
 
-Open the [workbench](http://127.0.0.1:8000/), download and select Whisper Tiny, then enable the [local translation model](../local-translation.md). Upload the [sample clip](../../site/public/media/learn/flower.mp4), select English to Simplified Chinese and bilingual subtitles, then start the job.
-
-The self-hosted workbench no longer checks API tokens. Keep it on localhost or restrict remote access with an authenticated reverse proxy or private network.
+| Project | Tracker | Status |
+| --- | --- | --- |
+| `subtrans-media` CLI for individual media operations (fetch / transcribe / vision / render) | [#609](https://github.com/S-zhi/TranslatedSubs/issues/609) · [PR #611](https://github.com/S-zhi/TranslatedSubs/pull/611) | In development (PR under review) |
+| `full-frame-translate` Skill for translating subtitles and on-screen elements, with standalone static HTML and MP4 output | [#610](https://github.com/S-zhi/TranslatedSubs/issues/610) | In development / Preview |
+| `demo-to-playbook` Skill for turning technical demos or bug recordings into step-by-step guides | [#612](https://github.com/S-zhi/TranslatedSubs/issues/612) | Planned |
+| `video-knowledge-pack` Skill for organizing long videos into structured knowledge packs | [#613](https://github.com/S-zhi/TranslatedSubs/issues/613) | Planned |
+| Video link parsing on public GitHub pages (README, issue, PR or release) | [#598](https://github.com/S-zhi/TranslatedSubs/issues/598) | Planned / Roadmap (#598) |
 
 ## Build
 
-- [Source setup](../zh/README.md#源码运行准备) · [Docker Compose](../zh/README.md#docker-快速启动) · [macOS installation and development](../macos-desktop-install.md) · [Product site](../../site/README.md)
-
-The macOS community preview uses an ad-hoc signature and has no Apple notarization. Verify the DMG against the SHA-256 file from the same release. Older releases may only include the Linux installer.
+- **Source setup** · [macOS](../zh/README.md#macos-构建) · [Windows](../zh/README.md#windows-构建) · [Linux](../zh/README.md#linux)
+- **Product site** · Run `npm ci --prefix site` and `npm --prefix site run build:no-trial`. See the [site guide](../../site/README.md).
 
 ## Contribute
 
-[Report an issue](https://github.com/S-zhi/TranslatedSubs/issues) or fork the repository and branch from `main`. Run the relevant tests and open a pull request against `main` with a summary and test results.
+1. [Open an issue](https://github.com/S-zhi/TranslatedSubs/issues) with reproduction steps or a proposal.
+2. Fork the repository and branch from `main`. Run relevant tests, such as `uv run pytest -q tests/test_config.py` for the backend or `npm --prefix web test` for the frontend.
+3. Follow the [contributing guide](../../.github/CONTRIBUTING.md) and open a PR against `main` with a summary and test results. [Report security issues privately](../../.github/SECURITY.md).
 
-[Contributing guide](../../.github/CONTRIBUTING.md) · [Security policy](../../.github/SECURITY.md) · [MIT license](../../LICENSE)
+[Chinese documentation](../README.md) · [API reference](../zh/README.md#rest-api) · [FAQ](../zh/README.md#常见问题) · [MIT license](../../LICENSE)
+
+Only process and distribute media you have permission to use.
