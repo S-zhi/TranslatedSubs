@@ -499,7 +499,6 @@ def test_translate_texts_concurrency_one_uses_serial_path(fake_settings, monkeyp
     fake_settings.set_complete(_echo_complete)
 
     for cfg in (
-        fake_settings.engine_config,
         SimpleNamespace(**vars(fake_settings.engine_config), concurrency=1),
         {"api_type": "openai_compatible", "api_key": "test-key", "base_url": "https://api.deepseek.com", "model": "deepseek-chat", "concurrency": True},
     ):
@@ -807,3 +806,35 @@ def test_translate_fallback_preserves_upstream_last_error_priority(monkeypatch):
         "upstream_error: 上游 502",
         "invalid_response: 格式无效",
     )
+
+
+@pytest.mark.parametrize("raw,expected", [
+    (None, 4), (1, 1), (12, 12), (-2, 1), (0, 1), (256, 256), (500, 256),
+    (True, 1), (False, 1), ("4", 1), (4.0, 1),
+])
+def test_cloud_concurrency_values(raw, expected):
+    assert translator._extract_concurrency({"concurrency": raw}) == expected
+    assert translator._extract_concurrency(SimpleNamespace(concurrency=raw)) == expected
+
+
+def test_default_cloud_concurrency_preserves_order(fake_settings):
+    import threading
+
+    assert translator._extract_concurrency({}) == 4
+    assert translator._extract_concurrency(fake_settings.engine_config) == 4
+    barrier = threading.Barrier(4, timeout=5)
+    last_ready = threading.Event()
+
+    def complete(system, user):
+        barrier.wait()
+        if user.endswith("1. d"):
+            last_ready.set()
+        else:
+            assert last_ready.wait(timeout=5)
+        return _echo_complete(system, user)
+
+    fake_settings.set_complete(complete)
+    assert translate_texts(
+        ["a", "b", "c", "d"], "en", "zh-CN",
+        engine_config=fake_settings.engine_config, batch_size=1,
+    ) == ["T-a", "T-b", "T-c", "T-d"]

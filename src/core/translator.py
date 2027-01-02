@@ -34,6 +34,8 @@ from src.service.translation_model_manager import (
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_CLOUD_CONCURRENCY = 4
+
 
 class TranslateError(RuntimeError):
     """翻译阶段失败。"""
@@ -61,6 +63,8 @@ def _extract_concurrency(engine_config: Any) -> int:
         if isinstance(engine_config, dict)
         else getattr(engine_config, "concurrency", None)
     )
+    if raw is None:
+        return DEFAULT_CLOUD_CONCURRENCY
     if isinstance(raw, bool) or not isinstance(raw, int):
         return 1
     return max(1, min(256, raw))

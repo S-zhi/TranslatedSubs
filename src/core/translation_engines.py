@@ -2,8 +2,58 @@
 
 from __future__ import annotations
 
+import atexit
+import threading
 from dataclasses import dataclass
-from typing import Any
+from http.cookiejar import CookieJar, DefaultCookiePolicy
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import httpx
+
+
+_client_lock = threading.Lock()
+_shared_client: httpx.Client | None = None
+
+
+def _get_shared_http_client() -> httpx.Client:
+    import httpx
+
+    global _shared_client
+    with _client_lock:
+        if _shared_client is None or _shared_client.is_closed:
+            _shared_client = httpx.Client(
+                limits=httpx.Limits(
+                    max_connections=256,
+                    max_keepalive_connections=64,
+                    keepalive_expiry=30,
+                ),
+                # Share connections without carrying cookies between engine configs.
+                cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
+            )
+        return _shared_client
+
+
+def close_shared_http_client() -> None:
+    """Release pooled connections after translation workers have stopped."""
+    global _shared_client
+    with _client_lock:
+        if _shared_client is not None:
+            _shared_client.close()
+            _shared_client = None
+
+
+atexit.register(close_shared_http_client)
+
+
+def _post(url: str, **kwargs: Any) -> httpx.Response:
+    import httpx
+    from httpx._api import post as original_post
+
+    # Honor overrides even when httpx.post was patched before the first call.
+    if httpx.post is not original_post:
+        return httpx.post(url, **kwargs)
+    return _get_shared_http_client().post(url, **kwargs)
 
 
 class TranslationEngineError(RuntimeError):
@@ -31,7 +81,7 @@ class EngineClient:
                 url = self.base_url.rstrip("/")
                 if not url.endswith("/chat/completions"):
                     url += "/chat/completions"
-                response = httpx.post(
+                response = _post(
                     url,
                     headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
                     json={
@@ -51,7 +101,7 @@ class EngineClient:
                 url = self.base_url.rstrip("/")
                 if not url.endswith("/messages"):
                     url += "/v1/messages" if not url.endswith("/v1") else "/messages"
-                response = httpx.post(
+                response = _post(
                     url,
                     headers={
                         "x-api-key": self.api_key,
