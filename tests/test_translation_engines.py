@@ -748,3 +748,95 @@ def test_unrelated_tasks_do_not_block_engine_disable_or_delete(tmp_path):
         delete_resp = client.delete(f"/api/settings/translation-engines/{rec.id}")
         assert delete_resp.status_code == 204
         assert engine_store.get(rec.id) is None
+
+
+@pytest.fixture
+def pooled_clients(monkeypatch):
+    import httpx
+    from src.core import translation_engines
+
+    translation_engines.close_shared_http_client()
+    real_client = httpx.Client
+    clients = []
+
+    def install(handler):
+        def create(**kwargs):
+            client = real_client(transport=httpx.MockTransport(handler), **kwargs)
+            clients.append(client)
+            return client
+
+        monkeypatch.setattr(httpx, "Client", create)
+        return clients
+
+    try:
+        yield install
+    finally:
+        translation_engines.close_shared_http_client()
+
+
+def test_pool_reuse_timeout_and_cleanup(pooled_clients, monkeypatch):
+    import httpx
+    from src.core.translation_engines import close_shared_http_client
+
+    timeouts = []
+
+    def respond(request):
+        assert "cookie" not in request.headers
+        timeouts.append(request.extensions["timeout"]["read"])
+        if request.url.path.endswith("/messages"):
+            payload = {"content": [{"text": "Claude"}]}
+        else:
+            payload = {"choices": [{"message": {"content": "GPT"}}]}
+        return httpx.Response(200, json=payload, headers={"Set-Cookie": "session=secret"})
+
+    clients = pooled_clients(respond)
+    url = "https://example.test/v1"
+    first = EngineClient("openai_compatible", url, "demo", "a", timeout=7)
+    second = EngineClient("anthropic_compatible", url, "demo", "b", timeout=19)
+    assert first.complete("sys", "user") == "GPT"
+    assert first.complete("sys", "user") == "GPT"
+    assert second.complete("sys", "user") == "Claude"
+    assert timeouts == [7, 7, 19]
+    assert len(clients) == 1
+
+    def patched_post(url, **kwargs):
+        assert kwargs["timeout"] == 19
+        return httpx.Response(200, request=httpx.Request("POST", url),
+                              json={"content": [{"text": "patched"}]})
+
+    with monkeypatch.context() as patch:
+        patch.setattr(httpx, "post", patched_post)
+        assert second.complete("sys", "user") == "patched"
+
+    close_shared_http_client()
+    assert clients[0].is_closed
+    assert first.complete("sys", "user") == "GPT"
+    assert len(clients) == 2
+    clients[1].close()
+    assert second.complete("sys", "user") == "Claude"
+    assert len(clients) == 3
+
+
+def test_concurrent_completions_share_one_client(pooled_clients):
+    import json
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    import httpx
+
+    barrier = threading.Barrier(4, timeout=5)
+
+    def respond(request):
+        barrier.wait()
+        message = json.loads(request.content)["messages"][-1]
+        return httpx.Response(200, json={"choices": [{"message": message}]})
+
+    def complete(text):
+        client = EngineClient("openai_compatible", "https://example.test", "demo", "key")
+        return client.complete("sys", text)
+
+    clients = pooled_clients(respond)
+    texts = [str(i) for i in range(16)]
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        assert list(executor.map(complete, texts)) == texts
+    assert len(clients) == 1
