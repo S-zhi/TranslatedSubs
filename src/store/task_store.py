@@ -387,6 +387,9 @@ class TaskStore(SqliteStore):
         before_id: Optional[str] = None,
         after_id: Optional[str] = None,
         task_origin: Optional[str] = None,
+        q: Optional[str] = None,
+        status: Optional[str] = None,
+        target_lang: Optional[str] = None,
     ) -> List[TaskRecord]:
         where_clauses = []
         params = []
@@ -409,6 +412,29 @@ class TaskStore(SqliteStore):
             where_clauses.append("task_origin = ?")
             params.append(task_origin)
 
+        keyword = (q or "").strip().lower()
+        if keyword:
+            escaped = keyword.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+            where_clauses.append(
+                "(search_lower(title) LIKE ? ESCAPE '!' OR "
+                "search_lower(url) LIKE ? ESCAPE '!' OR search_lower(id) LIKE ? ESCAPE '!')"
+            )
+            params.extend([f"%{escaped}%"] * 3)
+
+        group = (status or "all").strip().lower()
+        if group == "active":
+            where_clauses.append("status NOT IN ('SUCCESS', 'FAILED', 'CANCELLED')")
+        elif group == "failed":
+            where_clauses.append("status IN ('FAILED', 'CANCELLED')")
+        elif group != "all":
+            where_clauses.append("status = ?")
+            params.append("SUCCESS" if group == "done" else group.upper())
+
+        language = (target_lang or "").strip()
+        if language and language.lower() != "all":
+            where_clauses.append("target_lang = ? COLLATE NOCASE")
+            params.append(language)
+
         sql = "SELECT * FROM tasks"
         if where_clauses:
             sql += " WHERE " + " AND ".join(where_clauses)
@@ -429,6 +455,9 @@ class TaskStore(SqliteStore):
             params.append(int(offset))
 
         with self._connect() as conn:
+            if keyword:
+                # SQLite 内置 lower/LIKE 仅处理 ASCII 大小写。
+                conn.create_function("search_lower", 1, lambda value: (value or "").lower())
             rows = conn.execute(sql, params).fetchall()
 
         records = [_row_to_record(r) for r in rows]

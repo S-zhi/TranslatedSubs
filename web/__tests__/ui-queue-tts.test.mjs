@@ -418,8 +418,10 @@ test("same-category SUCCESS update and retry reset refresh actions and meta", as
   assert.ok(!rowActionLabels(row).includes("下载配音视频"));
 
   // 同为 SUCCESS 分类下收到 ttsStatus=SUCCESS 原地刷新（不经过 loadTasks 骨架重建），应复用行并刷新 meta 与下载按钮
-  state.tasks[0] = {
-    ...state.tasks[0],
+  const index = state.tasks.findIndex((task) => task.id === "task_same_cat");
+  assert.ok(index >= 0);
+  state.tasks[index] = {
+    ...state.tasks[index],
     status: "SUCCESS",
     progress: 100,
     ttsStatus: "SUCCESS",
@@ -431,7 +433,7 @@ test("same-category SUCCESS update and retry reset refresh actions and meta", as
   assert.ok(rowActionLabels(sameRow).includes("下载配音视频"));
 
   // 若任务曾失败后重试重置为 PENDING，meta 应同步回到 配音中
-  state.tasks[0] = baseTask({
+  state.tasks[index] = baseTask({
     id: "task_same_cat",
     status: "FAILED",
     progress: 50,

@@ -284,8 +284,16 @@
                 <button class="chip" data-filter="done" role="tab">已完成</button>
                 <button class="chip" data-filter="failed" role="tab">失败</button>
               </div>
+              <div class="queue__tools">
+                <div class="queue__search">
+                  <input id="webSearch" type="search" placeholder="搜索标题、网址或 ID" aria-label="搜索标题、网址或 ID" aria-controls="taskList">
+                  <button id="webClear" type="button" aria-label="清空搜索" hidden>×</button>
+                </div>
+                <select id="webLanguage" aria-label="按目标语言筛选" aria-controls="taskList"></select>
+              </div>
             </div>
             <div class="queue__list" id="taskList" aria-live="polite"></div>
+            <button type="button" class="btn btn--ghost btn--sm queue__more" id="webMore" aria-controls="taskList" hidden>加载更多</button>
           </section>
         </section>
 
@@ -344,8 +352,16 @@
                 <button class="chip" data-filter="done" role="tab">已完成</button>
                 <button class="chip" data-filter="failed" role="tab">失败</button>
               </div>
+              <div class="queue__tools">
+                <div class="queue__search">
+                  <input id="mcpSearch" type="search" placeholder="搜索标题、网址或 ID" aria-label="搜索标题、网址或 ID" aria-controls="mcpTaskList">
+                  <button id="mcpClear" type="button" aria-label="清空搜索" hidden>×</button>
+                </div>
+                <select id="mcpLanguage" aria-label="按目标语言筛选" aria-controls="mcpTaskList"></select>
+              </div>
             </div>
             <div class="queue__list" id="mcpTaskList" aria-live="polite"></div>
+            <button type="button" class="btn btn--ghost btn--sm queue__more" id="mcpMore" aria-controls="mcpTaskList" hidden>加载更多</button>
           </section>
         </section>
 

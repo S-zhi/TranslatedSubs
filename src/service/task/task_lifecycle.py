@@ -47,7 +47,7 @@ from src.service.plugin_plan import (
 from src.service.plugin_preflight import preflight_plugin_plan
 from src.plugin_system import PluginError
 from src.service.task_operations import get_task_operation_lock
-from src.store import DEFAULT_TRANSLATION_ENGINE_ID, ProbeStore, TaskStore, TranslationEngineStore
+from src.store import DEFAULT_TRANSLATION_ENGINE_ID, STATUSES, ProbeStore, TaskStore, TranslationEngineStore
 from src.service.asset_resolver import AssetResolver
 from src.service.task.task import task_error_boundary
 
@@ -687,6 +687,9 @@ def list_tasks(
     before_id: str | None = None,
     after_id: str | None = None,
     origin: str | None = None,
+    q: str | None = None,
+    status: str | None = None,
+    target_lang: str | None = None,
 ) -> list[Any]:
     return [
         to_out(r)
@@ -696,6 +699,9 @@ def list_tasks(
             before_id=before_id,
             after_id=after_id,
             task_origin=origin,
+            q=q,
+            status=status,
+            target_lang=target_lang,
         )
     ]
 
@@ -976,10 +982,15 @@ def list_tasks_route(
     before_id: Optional[str] = Query(None, description="游标：仅返回 ID 早于该任务的记录"),
     after_id: Optional[str] = Query(None, description="游标：仅返回 ID 晚于该任务的记录"),
     origin: Optional[Literal["web", "mcp"]] = Query(None, description="任务来源"),
+    q: Optional[str] = Query(None, description="按标题、来源 URL 或任务 ID 搜索"),
+    status: Optional[str] = Query(None, description="all、active、done、failed 或具体任务状态"),
+    target_lang: Optional[str] = Query(None, description="目标语言代码"),
     store: TaskStore = Depends(get_store),
 ) -> List[TaskOut]:
     from src.handler import tasks as compat
 
+    if status is not None and status.strip().upper() not in (*STATUSES, "ALL", "ACTIVE", "DONE"):
+        raise HTTPException(status_code=422, detail="无效的任务状态")
     return compat._task_lifecycle.list_tasks(
         store=store,
         to_out=compat.to_out,
@@ -988,6 +999,9 @@ def list_tasks_route(
         before_id=before_id,
         after_id=after_id,
         origin=origin,
+        q=q,
+        status=status,
+        target_lang=target_lang,
     )
 
 

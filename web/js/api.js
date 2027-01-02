@@ -410,6 +410,22 @@ function filterModelSettingsPayload(payload = {}) {
   return output;
 }
 
+// 示例数据与 SSE 更新后的本地列表共用同一组筛选规则。
+export function matchesTask(task, { origin, q, status, target_lang } = {}) {
+  if (origin && (task.taskOrigin || "web") !== origin) return false;
+  const language = target_lang?.trim().toLowerCase();
+  if (language && language !== "all" && task.targetLang?.toLowerCase() !== language) return false;
+  const keyword = q?.trim().toLowerCase();
+  if (keyword && ![task.title, task.url, task.id].some((v) => v?.toLowerCase().includes(keyword))) return false;
+  switch (status?.trim().toLowerCase()) {
+    case undefined: case "all": return true;
+    case "active": return !TERMINAL.has(task.status);
+    case "done": return task.status === "SUCCESS";
+    case "failed": return task.status === "FAILED" || task.status === "CANCELLED";
+    default: return task.status === status.trim().toUpperCase();
+  }
+}
+
 const RealApi = {
   base: CFG.API_BASE_URL,
 
@@ -526,8 +542,12 @@ const RealApi = {
     if (!res.ok) throw await readError(res, "删除测试记录失败");
   },
 
-  async listTasks() {
-    const res = await request(this.base, "/api/tasks");
+  async listTasks(params = {}) {
+    const query = new URLSearchParams();
+    for (const key of ["limit", "before_id", "q", "status", "target_lang", "origin"]) {
+      if (params[key] != null && params[key] !== "") query.set(key, params[key]);
+    }
+    const res = await request(this.base, "/api/tasks" + (query.size ? "?" + query : ""));
     if (!res.ok) throw await readError(res, "获取任务列表失败");
     return res.json();
   },
@@ -1391,7 +1411,14 @@ const MockApi = (() => {
       const arr = _loadProbe().filter((r) => r.id !== id);
       _saveProbe(arr);
     },
-    async listTasks() { await delay(300); return tasks.map((t) => ({ ...t })); },
+    async listTasks(params = {}) {
+      await delay(300);
+      const sorted = [...tasks].sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1));
+      const cursor = params.before_id ? sorted.findIndex((t) => t.id === params.before_id) : -1;
+      if (params.before_id && cursor < 0) return [];
+      return sorted.slice(cursor + 1).filter((t) => matchesTask(t, params))
+        .slice(0, params.limit ?? 50).map((t) => ({ ...t }));
+    },
     // 示例模式下返回常用源语言选项。
     async listVideoLanguages() { await delay(80); return ["en", "zh", "hi", "es", "ar", "fr", "pt", "ru", "de", "ko", "ja"]; },
     // 示例模式下返回目标语言选项。

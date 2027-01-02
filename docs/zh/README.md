@@ -188,7 +188,7 @@ uv run uvicorn src.transcriber_server:app --host 127.0.0.1 --port 8010
 | `GET /api/health/ready` | 就绪状态、缺失依赖和能力标志 |
 | `POST /api/tasks` | 用 URL 创建任务。返回 HTTP `201`，任务编号在 `id` 字段中 |
 | `POST /api/tasks/upload` | 用上传的本地视频创建任务 |
-| `GET /api/tasks` | 列出任务 |
+| `GET /api/tasks` | 按创建时间和 ID 倒序列出任务。可组合 `origin`、`q`（标题、URL 或 ID，不区分大小写，% 和 _ 按字面匹配）、`target_lang`（空或 all 不限）和 `status`（all、active、done、failed 或具体状态，非法值返回 422）。failed 包含已取消任务。用 `limit` 指定页大小，下一页保留筛选条件并传入末条任务 ID 作为 `before_id`。 |
 | `GET /api/tasks/{task_id}` | 查询任务状态和进度 |
 | `GET /api/tasks/{task_id}/stream` | 服务端推送进度事件 |
 | `POST /api/tasks/{task_id}/cancel` | 取消排队或运行中的任务 |
