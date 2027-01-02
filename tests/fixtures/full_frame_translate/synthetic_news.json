@@ -1,0 +1,14 @@
+[
+  ["banner", ["1,000,000","SIMULATIONS","OF NEXT YEAR"], "1,000,000 SIMULATIONS OF NEXT YEAR", "对明年进行 100 万次模拟"],
+  ["badge", ["CUEA"], "CUBA", "古巴"],
+  ["subheadline", ["BASIS"], "BASIS", "依据"],
+  ["data_box", ["CLAUDE'S ODDS 49%"], "CLAUDE'S ODDS 60%", "Claude 概率 60%"],
+  ["data_box", ["$38.000"], "$58,000", "58,000 美元"],
+  ["data_box", ["$37.000"], "$57,000", "57,000 美元"],
+  ["ticker", ["MARKETS G00GL +5"], "MARKETS GOOGL +5", "行情 GOOGL +5"],
+  ["in_frame_text", ["NOT","HERE"], "NOT HERE", "别在这里"],
+  ["in_frame_text", ["LOUD"], "TOO LOUD", "太吵了"],
+  ["in_frame_text", ["TURNIT","OFF"], "TURN IT OFF", "把它关掉"],
+  ["in_frame_text", ["ENOUGH"], "ENOUGH", "够了"],
+  ["in_frame_text", ["OUR WATER"], "OUR WATER", "我们的水"]
+]
