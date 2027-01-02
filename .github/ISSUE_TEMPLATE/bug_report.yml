@@ -1,0 +1,58 @@
+name: "缺陷报告 / Bug report"
+description: "报告可复现的问题 / Report a reproducible problem"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请勿公开报告安全漏洞。请按[安全策略](https://github.com/S-zhi/TranslatedSubs/blob/HEAD/.github/SECURITY.md)私下报告。
+        Report vulnerabilities privately as described in the security policy linked above. Do not open a public issue.
+        **提交前请删除 API 密钥、Cookie、令牌和个人信息。Redact API keys, cookies, tokens and personal information from all text and attachments first.**
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: "运行环境 / Runtime"
+      multiple: true
+      options:
+        - "Web"
+        - "macOS DMG"
+        - "Docker"
+        - "MCP"
+        - "CLI"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: "操作系统及版本 / OS and version"
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: "Python 和 FFmpeg 版本 / Python and FFmpeg versions"
+      description: "不适用或未知可填 N/A / Enter N/A if unavailable."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "复现步骤 / Steps to reproduce"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "预期结果 / Expected behavior"
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: "实际结果 / Actual behavior"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: "脱敏日志片段 / Redacted log excerpts"
+      render: text
