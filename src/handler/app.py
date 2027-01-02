@@ -54,6 +54,7 @@ from src.handler import (
     translation_engines,
 )
 
+from src.handler.security_headers import SecurityHeadersFastAPI
 from src.handler.deps import get_probe_store, get_store
 
 from src.service.retention_scheduler import start_retention_scheduler, stop_retention_scheduler
@@ -123,7 +124,7 @@ def _api_version() -> str:
 
 
 def create_app(debug: bool | None = None) -> FastAPI:
-    app = FastAPI(title="TranslatedSubs API", version=_api_version())
+    app = SecurityHeadersFastAPI(title="TranslatedSubs API", version=_api_version())
     desktop_mode = os.environ.get("SUBTRANS_DESKTOP") == "1"
     if desktop_mode:
         from src.desktop.api import create_desktop_router, require_desktop_session
