@@ -663,11 +663,16 @@ def create_upload_task(
     try:
         dest_part.replace(dest)
         enqueue_pipeline(rec.id)
-    except UploadTaskError:
-        _rollback_upload()
-        raise
     except Exception as exc:
-        _rollback_upload()
+        # A worker may have claimed the upload before enqueue reported failure.
+        try:
+            if store.delete_if_status(rec.id, ("PENDING",)):
+                shutil.rmtree(directory, ignore_errors=True)
+        except Exception:
+            # Preserve the submission error if cleanup itself fails.
+            pass
+        if isinstance(exc, UploadTaskError):
+            raise
         raise UploadTaskError(500, "提交上传任务失败") from exc
 
     return store.get(rec.id) or rec
