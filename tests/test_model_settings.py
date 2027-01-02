@@ -388,3 +388,61 @@ def test_put_local_whisper_without_models_creates_current_card(tmp_path, monkeyp
     card = active_model_card(store, "whisper")
     assert card is not None
     assert card["model"] == "local:base"
+
+
+def test_model_put_survives_retention_write(monkeypatch, memory_config_provider):
+    from src.handler import storage
+
+    original = ModelSettingsStore.update
+
+    def interleave_cleanup(self, *args, **kwargs):
+        monkeypatch.setattr(ModelSettingsStore, "update", original)
+        storage._record_retention_run(12345)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(ModelSettingsStore, "update", interleave_cleanup)
+    monkeypatch.setattr("src.handler.model_settings.model_manager.is_ready", lambda name: True)
+    response = TestClient(app).put("/api/settings/models", json={
+        "whisper": {"provider": "local", "model": "local:base", "enabled": True},
+    })
+    assert response.status_code == 200, response.text
+    saved = memory_config_provider.read().values
+    assert saved["business"]["retention_last_run_at"] == 12345
+    assert saved["models"]["whisper"]["model"] == "local:base"
+
+
+def test_model_put_rejects_stale_if_match(memory_config_provider):
+    before = memory_config_provider.read()
+    response = TestClient(app).put(
+        "/api/settings/models", json={"tts": {"voice": "changed"}},
+        headers={"If-Match": str(before.revision - 1)},
+    )
+    assert response.status_code == 409
+    assert memory_config_provider.read() == before
+
+
+def test_model_put_bounds_conflicts_and_never_rebases_if_match(monkeypatch, memory_config_provider):
+    from src.handler import storage
+
+    original = ModelSettingsStore.update
+    revisions = []
+
+    def interleave_every_write(self, *args, **kwargs):
+        revisions.append(kwargs["expected_revision"])
+        storage._record_retention_run(12345 + len(revisions))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(ModelSettingsStore, "update", interleave_every_write)
+    client = TestClient(app)
+    before = memory_config_provider.read()
+    payload = {"tts": {"voice": "changed"}}
+    response = client.put(
+        "/api/settings/models", json=payload, headers={"If-Match": str(before.revision)},
+    )
+    assert response.status_code == 409
+    assert revisions == [before.revision]
+
+    response = client.put("/api/settings/models", json=payload)
+    assert response.status_code == 409
+    assert revisions == list(range(before.revision, before.revision + 4))
+    assert memory_config_provider.read().values["models"] == before.values["models"]
