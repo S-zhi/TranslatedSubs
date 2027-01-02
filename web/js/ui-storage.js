@@ -4,7 +4,7 @@
 
 import { $, $$, el, escapeHtml } from "./utils.js";
 import { Api } from "./api.js";
-import { state, loadTasks } from "./store.js";
+import { state, loadTasks, removeTasks } from "./store.js";
 import { toast } from "./toast.js";
 import { translate } from "./i18n.js";
 
@@ -665,9 +665,9 @@ async function runApply() {
       : translate(`已清理 ${formatBytes(res.deletedBytes)} 产物`));
     toast(msg, "ph-trash");
     local.selected.clear();
-    await refresh();
-    // 任务列表也需要同步
-    await loadTasks();
+    removeTasks(res.deletedTaskIds);
+    // 立即启动新一轮查询，让清理前发出的列表和分页请求失效。
+    await Promise.all([loadTasks(), refresh()]);
   } catch (e) {
     toast(e.message || translate("执行清理失败"), "ph-warning-circle");
   } finally {

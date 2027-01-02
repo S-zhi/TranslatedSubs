@@ -159,3 +159,21 @@
   .skel { grid-template-columns: 32px minmax(0, 1fr); gap: 10px; padding: 15px 16px; }
   .skel__tile { width: 32px; height: 32px; }
 }
+
+.queue__tools { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; max-width: 100%; }
+.queue__search { position: relative; flex: 1 1 12rem; min-width: 0; }
+.queue__tools :is(input, select) {
+  height: 34px; max-width: 100%; padding-inline: 10px;
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--r-control);
+  font-size: 13px;
+}
+.queue__tools select { max-width: min(12rem, 100%); }
+.queue__search input { width: 100%; padding-inline-end: 32px; }
+.queue__search input::-webkit-search-cancel-button { display: none; }
+.queue__search button {
+  position: absolute; inset-block: 1px; inset-inline-end: 1px; width: 30px;
+  font-size: 18px; color: var(--text-2); background: transparent;
+}
+.queue__more:not([hidden]) { display: flex; margin: 14px auto 0; }
+.queue__more[hidden], .queue__search button[hidden] { display: none; }

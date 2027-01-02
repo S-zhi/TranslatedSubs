@@ -3334,3 +3334,33 @@ def test_retry_instance_proxy_and_default_after_transcription(client):
     assert result["downloadSettings"] == "latest" and result["proxyFromInstance"]
     config = json.loads(client._store.get(tid).plugin_plan_json)["slots"]["download"]["config"]
     assert config["proxy"] == proxy and config["cookies_mode"] == "always"
+
+
+def test_filtered_task_history(client):
+    ids = []
+    for i in range(4):
+        task_id = client.post("/api/tasks", json=_payload(url=f"https://x/Clip{i}")).json()["id"]
+        client._store.update(task_id, status="CANCELLED", title="Demo")
+        ids.append(task_id)
+
+    def listed(**params):
+        response = client.get("/api/tasks", params=params)
+        assert response.status_code == 200
+        return [task["id"] for task in response.json()]
+
+    filters = dict(q="demo", status="FAILED", target_lang="zh-CN", origin="web")
+    first = listed(limit=2, **filters)
+    assert len(first) == 2
+    assert first + listed(before_id=first[-1], limit=2, **filters) == listed()
+    assert listed(q="CLIP2") == [ids[2]]
+    assert listed(q=ids[3].upper()) == [ids[3]]
+    assert listed(status="done") == listed(target_lang="de") == []
+    assert client.get("/api/tasks", params={"status": "unknown"}).status_code == 422
+
+
+def test_task_history_ignores_blank_search_and_unrestricted_language(client):
+    task_id = client.post("/api/tasks", json=_payload()).json()["id"]
+    for language in ("", "  ", "all", " ALL "):
+        response = client.get("/api/tasks", params={"q": " \t ", "target_lang": language})
+        assert response.status_code == 200
+        assert [task["id"] for task in response.json()] == [task_id]

@@ -84,7 +84,7 @@ test("store 通知时序：存量活跃任务首条 SSE 静默，新建与重试
 
   let nextRoute = "load";
   globalThis.fetch = async (url) => {
-    if (url.endsWith("/api/tasks") && nextRoute === "load") {
+    if (new URL(url).pathname === "/api/tasks" && nextRoute === "load") {
       return jsonResponse([
         { id: "existing_running", title: "存量任务", status: "DOWNLOADING", progress: 20 },
       ]);

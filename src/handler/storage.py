@@ -195,6 +195,7 @@ class CleanupResponse(BaseModel):
     """执行清理后的结果。"""
 
     deletedTasks: int
+    deletedTaskIds: List[str] = Field(default_factory=list)
     deletedBytes: int
     skippedTasks: List[TaskStorage]
     partial: List[TaskStorage]  # 仅删了部分产物但任务被保留
@@ -623,7 +624,7 @@ def _execute_cleanup_unlocked(
         _build_task_storage(r, _scan_artifacts(r.id, r), skipped=True) for r in skipped
     ]
 
-    deleted_tasks = 0
+    deleted_task_ids: List[str] = []
     deleted_bytes = 0
     partial: List[TaskStorage] = []
 
@@ -658,7 +659,7 @@ def _execute_cleanup_unlocked(
                 store.delete(rec.id)
                 shutil.rmtree(d, ignore_errors=True)
                 release_lock(rec.id)
-                deleted_tasks += 1
+                deleted_task_ids.append(rec.id)
                 deleted_bytes += freed
                 continue
 
@@ -699,14 +700,15 @@ def _execute_cleanup_unlocked(
     note = _build_cleanup_note(
         probe_requested=body.cleanupProbeRecordsOlderThanDays is not None,
         deleted_probes=deleted_probes,
-        deleted_tasks=deleted_tasks,
+        deleted_tasks=len(deleted_task_ids),
         partial_count=len(partial),
         deleted_bytes=deleted_bytes,
         preserve_task_records=body.preserveTaskRecords,
     )
 
     return CleanupResponse(
-        deletedTasks=deleted_tasks,
+        deletedTasks=len(deleted_task_ids),
+        deletedTaskIds=deleted_task_ids,
         deletedBytes=deleted_bytes,
         skippedTasks=skipped_storage,
         partial=partial,

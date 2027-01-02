@@ -644,3 +644,42 @@ def test_concurrent_wal_switch_and_probe_migration(tmp_path, round_no):
         assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert conn.execute("PRAGMA user_version").fetchone()[0] == TaskStore.SCHEMA_VERSION
         assert "url_hash" in {row[1] for row in conn.execute("PRAGMA table_info(probe_records)")}
+
+
+def test_list_keyword_literal_and_case_insensitive(store):
+    hit = _create(store, title="Épisode 50%_! clip", url="https://x/VideoABC")
+    _create(store, title="Episode 50xxA clip", url="https://x/other")
+    for keyword in ("éPISODE", "50%", "%_!", "!", "_!", "videoabc", hit.id.upper()):
+        assert store.list(q=keyword) == [hit]
+    assert store.list(q="50_") == []
+
+
+def test_list_status_groups(store):
+    pending = _create(store)
+    running, success, failed, cancelled = [
+        store.update(_create(store).id, status=status)
+        for status in ("DUBBING", "SUCCESS", "FAILED", "CANCELLED")
+    ]
+    assert len(store.list(status="ALL")) == 5
+    assert {t.id for t in store.list(status="Active")} == {pending.id, running.id}
+    assert store.list(status="dubbing") == [running]
+    assert store.list(status="DONE") == [success]
+    assert {t.id for t in store.list(status="FaIlEd")} == {failed.id, cancelled.id}
+    assert store.list(status="cancelled") == [cancelled]
+
+
+def test_filtered_cursor_with_tied_timestamps(store, monkeypatch):
+    monkeypatch.setattr("src.store.task_store._now_ms", lambda: 123456)
+    expected = [_create(store, title="News", target_lang="fr").id for _ in range(7)]
+    _create(store, title="News", target_lang="fr", task_origin="mcp")
+    _create(store, title="News", target_lang="de")
+    _create(store, title="Other", target_lang="fr")
+    store.update(_create(store, title="News", target_lang="fr").id, status="FAILED")
+    filters = dict(task_origin="web", status="active", q="NEWS", target_lang="FR")
+    ids = []
+    for _ in range(5):
+        page = store.list(limit=2, before_id=ids[-1] if ids else None, **filters)
+        if not page:
+            break
+        ids.extend(t.id for t in page)
+    assert ids == sorted(expected, reverse=True)

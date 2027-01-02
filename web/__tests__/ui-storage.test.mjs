@@ -173,7 +173,7 @@ const {
   filterAndSortStorageTasks,
   initStorage,
 } = await import("../js/ui-storage.js");
-const { state } = await import("../js/store.js");
+const { state, loadTasks, loadMoreTasks, completedTasks, stopAll } = await import("../js/store.js");
 const { Api } = await import("../js/api.js");
 
 test("resolveTaskCreatedAt 优先使用 task.createdAt，缺失或为 0 时回退 fallbackTasksById", () => {
@@ -329,5 +329,50 @@ test("ui-storage 交互：直接渲染 createdAt、筛选剔除隐藏勾选、�
     Api.getStorageStats = origGetStats;
     Api.getRetention = origGetRetention;
     Api.runCleanup = origRunCleanup;
+  }
+});
+
+test("cleanup removes only confirmed IDs despite queue filters and a late page", async (t) => {
+  createStorageDom();
+  Object.assign(state, {
+    view: "storage", tasks: [], pages: { web: {}, mcp: {} }, previewId: "gone",
+  });
+  t.after(stopAll);
+  const done = (id) => ({ id, status: "SUCCESS" });
+  const close = t.mock.fn();
+  t.mock.method(Api, "subscribeProgress", () => close);
+  let resolvePage;
+  t.mock.method(Api, "listTasks", async ({ origin, q, before_id }) => {
+    if (before_id) return new Promise((resolve) => { resolvePage = resolve; });
+    if (q || origin === "mcp") return [];
+    return [done("older"), { id: "active", status: "DOWNLOADING" }, done("gone")];
+  });
+  await loadTasks();
+  state.searchQuery = "unrelated";
+  state.pages.web.hasMore = true;
+  const pending = loadMoreTasks();
+
+  const byTask = ["gone", "uncached"].map((taskId) => ({
+    taskId, title: taskId, status: "SUCCESS", size: 10, artifacts: [{ kind: "source" }],
+  }));
+  t.mock.method(Api, "getStorageStats", async () => ({ byTask, byKind: { source: 20 }, totalBytes: 20, totalTasks: 2 }));
+  t.mock.method(Api, "getRetention", async () => ({ days: null }));
+  t.mock.method(Api, "runCleanup", async () => ({
+    deletedTasks: 2, deletedTaskIds: ["gone", "uncached"], deletedBytes: 20,
+  }));
+  initStorage();
+  await new Promise((resolve) => setImmediate(resolve));
+  domBySelector.get("#storageSelectAll").dispatch("click");
+  await domBySelector.get("#storageApply").listeners.click[0]();
+  resolvePage([done("uncached")]);
+  await pending;
+
+  assert.deepEqual(state.tasks.map((task) => task.id), ["older", "active"]);
+  assert.deepEqual(completedTasks(), [done("older")]);
+  assert.equal(state.previewId, null);
+  assert.equal(close.mock.callCount(), 0);
+  for (const page of Object.values(state.pages)) {
+    assert.deepEqual(page.ids, []);
+    assert.equal(page.cursor, undefined);
   }
 });

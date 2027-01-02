@@ -4,7 +4,7 @@ import { appendDownloadLink, downloadHint } from "./ui-download-settings.js";
 import { STEPS, STATUS_META, LANG_LABEL, TERMINAL } from "./constants.js";
 import { $, el, escapeHtml, shortUrl, progressToStepIndex } from "./utils.js";
 import {
-  state, subscribe, visibleTasks,
+  state, subscribe, visibleTasks, loadMoreTasks, setSearchQuery, setLangFilter,
   cancelTask, retryTask, deleteTask, loadTasks, setView, setPreviewId,
 } from "./store.js";
 import { Api, USE_MOCK } from "./api.js";
@@ -14,10 +14,73 @@ import { getLocale, translate } from "./i18n.js";
 const queues = new Set();
 let localeListenerBound = false;
 
+let searchTimer;
+let languageRequest;
+const languages = new Set(Object.keys(LANG_LABEL).filter((code) => code !== "auto"));
+
+function renderLanguages(select) {
+  if (!select) return;
+  const names = new Intl.DisplayNames([getLocale()], { type: "language" });
+  const all = el("option");
+  all.value = "";
+  all.textContent = translate("全部目标语言");
+  select.replaceChildren(all);
+  for (const code of languages) {
+    const option = el("option");
+    option.value = code;
+    try {
+      option.textContent = names.of(code) || code;
+    } catch {
+      option.textContent = code;
+    }
+    select.append(option);
+  }
+  select.value = state.langFilter;
+}
+
+function bindFilters(queue) {
+  const { origin } = queue;
+  const input = queue.input = $("#" + origin + "Search");
+  const clear = queue.clear = $("#" + origin + "Clear");
+  const select = queue.language = $("#" + origin + "Language");
+  queue.more = $("#" + origin + "More");
+  input?.addEventListener("input", () => {
+    clear.hidden = !input.value;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      searchTimer = null;
+      setSearchQuery(input.value);
+    }, 275);
+  });
+  clear?.addEventListener("click", () => {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+    setSearchQuery("");
+    input.focus();
+  });
+  select?.addEventListener("change", () => setLangFilter(select.value));
+  queue.more?.addEventListener("click", () => loadMoreTasks(origin));
+  if (select) {
+    renderLanguages(select);
+    languageRequest ??= Api.listTargetLanguages().then((codes) => {
+      for (const code of codes) languages.add(code);
+      for (const q of queues) renderLanguages(q.language);
+    }).catch(() => {}); // 保留本地语言表
+  }
+}
+
 export function initQueue({ listSelector = "#taskList", origin = "web" } = {}) {
   const queue = { listEl: $(listSelector), rows: new Map(), renderedSpecial: false, origin };
   queues.add(queue);
-  subscribe(() => renderQueue(queue));
+  state.pages[origin] ??= {};
+  bindFilters(queue);
+  subscribe(({ type }) => {
+    if (type === "created") {
+      clearTimeout(searchTimer);
+      searchTimer = null;
+    }
+    renderQueue(queue);
+  });
   if (!localeListenerBound) {
     localeListenerBound = true;
     document?.addEventListener?.("localechange", () => {
@@ -29,7 +92,17 @@ export function initQueue({ listSelector = "#taskList", origin = "web" } = {}) {
 
 /* ---------- 整体渲染（复用节点） ---------- */
 function renderQueue(queue, { forceLocaleRefresh = false } = {}) {
-  const { listEl, rows } = queue;
+  const { listEl, rows, more, input, clear, language } = queue;
+  if (input && !searchTimer && input.value !== state.searchQuery) input.value = state.searchQuery;
+  if (clear) clear.hidden = !input.value;
+  if (forceLocaleRefresh) renderLanguages(language);
+  if (language) language.value = state.langFilter;
+  if (more) {
+    const page = state.pages[queue.origin];
+    more.hidden = state.loading || !!state.loadError || !page.hasMore;
+    more.disabled = !!page.loading;
+    more.textContent = translate(page.error ? "重试" : "加载更多");
+  }
   if (state.loading) {
     listEl.replaceChildren(skeleton());
     rows.clear();
@@ -483,7 +556,7 @@ function skeleton() {
 }
 
 function emptyState() {
-  const filtered = state.tasks.length > 0;
+  const filtered = state.filter !== "all" || state.searchQuery || state.langFilter;
   const e = el("div", "state");
   const title = translate(filtered ? "该筛选下没有任务" : "队列为空");
   const desc = translate(
