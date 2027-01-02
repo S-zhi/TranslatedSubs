@@ -3,29 +3,38 @@
 import { $ } from "./utils.js";
 
 const KEY = "subtrans_theme";
-
-function isDark(root) {
-  const t = root.getAttribute("data-theme");
-  return t === "dark" || (t === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-}
+let initializedButton;
 
 export function initTheme() {
   const btn = $("#themeToggle");
-  const root = document.documentElement;
+  if (btn === initializedButton) return;
 
+  const root = document.documentElement;
+  const system = window.matchMedia("(prefers-color-scheme: dark)");
   let saved = null;
   try { saved = localStorage.getItem(KEY); } catch (e) {}
-  if (saved) root.setAttribute("data-theme", saved);
+  const mode = saved || root.getAttribute("data-theme");
+  root.setAttribute("data-theme", mode === "dark" || mode === "light" ? mode : "auto");
 
+  const followsSystem = () => root.getAttribute("data-theme") === "auto";
+  const isDark = () => followsSystem() ? system.matches : root.getAttribute("data-theme") === "dark";
   const syncIcon = () => {
-    btn.innerHTML = `<i class="ph ${isDark(root) ? "ph-sun" : "ph-moon"}" aria-hidden="true"></i>`;
+    const dark = isDark();
+    btn.innerHTML = `<i class="ph ${dark ? "ph-sun" : "ph-moon"}" aria-hidden="true"></i>`;
   };
   syncIcon();
 
+  const onSystemChange = () => {
+    if (followsSystem()) syncIcon();
+  };
+  if (system.addEventListener) system.addEventListener("change", onSystemChange);
+  else system.addListener(onSystemChange);
+
   btn.addEventListener("click", () => {
-    const next = isDark(root) ? "light" : "dark";
+    const next = isDark() ? "light" : "dark";
     root.setAttribute("data-theme", next);
     try { localStorage.setItem(KEY, next); } catch (e) {}
     syncIcon();
   });
+  initializedButton = btn;
 }
