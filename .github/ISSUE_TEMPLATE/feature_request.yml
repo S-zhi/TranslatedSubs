@@ -1,0 +1,28 @@
+name: "功能建议 / Feature request"
+description: "描述使用场景和目标 / Describe your use case and goal"
+body:
+  - type: textarea
+    id: use_case
+    attributes:
+      label: "使用场景 / Use case"
+      description: "哪一步遇到了困难？ / Where does your workflow break down?"
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: "期望结果 / Desired outcome"
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: "考虑过的替代方案 / Alternatives considered"
+  - type: dropdown
+    id: contribution
+    attributes:
+      label: "愿意提交 PR 吗？ / Would you submit a PR?"
+      options:
+        - "愿意 / Yes"
+        - "需要指导 / With guidance"
+        - "暂不 / No"
