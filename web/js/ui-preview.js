@@ -10,6 +10,7 @@ import { translate, getLocale } from "./i18n.js";
 
 let stageEl, listEl;
 let lastStageId = undefined;
+let lastListKey;
 let selectedTrack = "subtitled";
 let currentStage = null;
 let stageMenuAbort = null;
@@ -101,6 +102,7 @@ export function initPreview() {
   stageEl = $("#previewStage");
   listEl = $("#previewList");
   lastStageId = undefined;
+  lastListKey = undefined;
   selectedTrack = "subtitled";
   currentStage = null;
   if (stageMenuAbort) {
@@ -120,9 +122,8 @@ export function initPreview() {
 function renderPreview() {
   if (!stageEl || !listEl || state.view !== "preview") return;
   const completed = completedTasks();
-  renderList(completed);
-
   const sel = completed.find((t) => t.id === state.previewId) || completed[0] || null;
+  renderList(completed, sel?.id);
   const selKey = sel ? `${sel.id}:${sel.resourceStatus || ""}` : null;
   if (selKey !== lastStageId) {
     renderStage(sel);
@@ -140,7 +141,12 @@ function renderPreview() {
   }
 }
 
-function renderList(completed) {
+function renderList(completed, selId) {
+  const key = JSON.stringify([
+    getLocale(), selId, completed.map((t) => [t.id, t.title, t.targetLang, t.burn]),
+  ]);
+  if (key === lastListKey) return;
+  lastListKey = key;
   listEl.replaceChildren();
   if (completed.length === 0) {
     const e = el("div", "state");
@@ -151,7 +157,6 @@ function renderList(completed) {
     listEl.append(e);
     return;
   }
-  const selId = state.previewId || (completed[0] && completed[0].id);
   completed.forEach((t) => {
     const item = el("button", "pvitem" + (t.id === selId ? " is-active" : ""));
     item.type = "button";
@@ -306,11 +311,21 @@ function applyStageCopy(stageRef) {
   }
 }
 
+function capturePlayback(sel) {
+  if (!sel || currentStage?.task?.id !== sel.id) return null;
+  // 快速切轨时，尚未恢复的播放器仍是默认值，继续沿用上次的快照。
+  const { video, pendingPlayback } = currentStage;
+  if (pendingPlayback || !video || !stageEl.contains(video)) return pendingPlayback;
+  const { currentTime, volume, muted, playbackRate, paused, ended } = video;
+  return { currentTime, volume, muted, playbackRate, playing: !paused && !ended };
+}
+
 function renderStage(sel) {
   if (stageMenuAbort) {
     stageMenuAbort.abort();
     stageMenuAbort = null;
   }
+  const pendingPlayback = capturePlayback(sel);
   stageEl.replaceChildren();
 
   if (!sel) {
@@ -363,6 +378,7 @@ function renderStage(sel) {
     stage,
     screen,
     video: null,
+    pendingPlayback,
     title,
     tracks,
     sourceTrack,
@@ -431,6 +447,26 @@ async function prepareStageVideo(stageRef, videoUrl) {
   stageRef.screen.replaceChildren(video);
   applyDownloadVideoButton(stageRef);
   video.src = videoUrl;
+
+  const saved = stageRef.pendingPlayback;
+  if (!saved) return;
+  const restore = () => {
+    if (currentStage !== stageRef || stageRef.video !== video || !stageEl.contains(video)) return;
+    stageRef.pendingPlayback = null;
+    video.volume = saved.volume;
+    video.muted = saved.muted;
+    video.playbackRate = saved.playbackRate;
+    if (Number.isFinite(saved.currentTime)) {
+      const duration = video.duration;
+      video.currentTime = Number.isFinite(duration) && duration > 0
+        ? Math.min(saved.currentTime, duration) : saved.currentTime;
+    }
+    if (saved.playing && state.view === "preview" && !document.hidden) {
+      video.play?.()?.catch(() => {});
+    }
+  };
+  if (video.readyState >= 1) restore();
+  else video.addEventListener("loadedmetadata", restore, { once: true });
 }
 
 function showStageVideoMissing(stageRef) {
