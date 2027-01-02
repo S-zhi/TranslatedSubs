@@ -163,3 +163,129 @@ test("createEditorSearchController navigates matches and notifies dirty replacem
   assert.equal(doc.translated[0].text, "托马斯到了");
   assert.equal(countEl.textContent, "0/0");
 });
+
+function setupSearch(doc, query, replacement, locale = "both") {
+  const searchInput = makeControl(query);
+  const caseBtn = makeControl();
+  const countEl = makeControl();
+  const replaceOneBtn = makeControl();
+  const events = [];
+  const ctrl = createEditorSearchController({
+    searchInput,
+    replaceInput: makeControl(replacement),
+    localeSelect: makeControl(locale),
+    caseBtn,
+    countEl,
+    replaceOneBtn,
+    getDoc: () => doc,
+    onMatchesChange: (matches, active) => events.push(["matches", matches, active]),
+    onNavigate: (index) => events.push(["navigate", index]),
+    onReplace: ({ changedIndices, isAll = false }) => events.push(["replace", changedIndices, isAll]),
+  });
+  return { ctrl, searchInput, caseBtn, countEl, replaceOneBtn, events };
+}
+
+test("Replace advances past a still-matching row in both languages and wraps once", () => {
+  const doc = {
+    original: [{ text: "AI ai" }, { text: "-" }, { text: "-" }],
+    translated: [{ text: "AI" }, { text: "-" }, { text: "AI" }],
+  };
+  const { ctrl, replaceOneBtn, countEl, events } = setupSearch(doc, "AI", "AI tool");
+  ctrl.refresh();
+  events.length = 0;
+  replaceOneBtn.dispatch("click");
+  assert.equal(countEl.textContent, "2/2");
+  assert.equal(ctrl.getState().activeMatchIndex, 2);
+  replaceOneBtn.dispatch("click");
+  assert.equal(countEl.textContent, "1/2");
+  assert.equal(doc.original[0].text, "AI tool AI tool");
+  assert.equal(doc.translated[0].text, "AI tool");
+  assert.equal(doc.translated[2].text, "AI tool");
+  assert.deepEqual(events, [
+    ["replace", [0], false], ["matches", [0, 2], 2], ["navigate", 2],
+    ["replace", [2], false], ["matches", [0, 2], 0], ["navigate", 0],
+  ]);
+});
+
+test("deletion selects the next surviving row, wraps, then clears without navigating", () => {
+  const doc = [{ text: "x" }, { text: "xx" }, { text: "-" }, { text: "x" }];
+  const { ctrl, countEl, events } = setupSearch(doc, "x", "");
+  ctrl.refresh();
+  ctrl.stepMatch(1);
+  events.length = 0;
+  assert.equal(ctrl.applyReplaceOne().replacements, 2);
+  assert.equal(countEl.textContent, "2/2");
+  ctrl.applyReplaceOne();
+  ctrl.applyReplaceOne();
+  assert.equal(countEl.textContent, "0/0");
+  assert.equal(ctrl.getState().cursor, -1);
+  assert.deepEqual(doc.map((entry) => entry.text), ["", "", "-", ""]);
+  assert.deepEqual(events, [
+    ["replace", [1], false], ["matches", [0, 3], 3], ["navigate", 3],
+    ["replace", [3], false], ["matches", [0], 0], ["navigate", 0],
+    ["replace", [0], false], ["matches", [], -1],
+  ]);
+});
+
+test("case-sensitive Replace and Replace All respect scope and literal text", () => {
+  const doc = {
+    original: [{ text: "[A]" }, { text: "[a]" }, { text: "-" }, { text: "[A]" }],
+    translated: [{ text: "[A]" }, { text: "-" }, { text: "[A]" }],
+  };
+  const { ctrl, caseBtn, events } = setupSearch(doc, "[A]", "[A]$&", "original");
+  caseBtn.dispatch("click");
+  ctrl.applyReplaceOne();
+  assert.equal(ctrl.getState().activeMatchIndex, 3);
+  events.length = 0;
+  assert.deepEqual(ctrl.applyReplaceAll(), {
+    changedCount: 2, totalReplacements: 2, changedIndices: [0, 3],
+  });
+  assert.deepEqual(doc.original.map((entry) => entry.text), ["[A]$&$&", "[a]", "-", "[A]$&"]);
+  assert.equal(doc.translated[0].text, "[A]");
+  assert.deepEqual(events, [["replace", [0, 3], true], ["matches", [0, 3], 0]]);
+});
+
+test("a lone translated match wraps to itself with one notification per callback", () => {
+  const doc = { original: [{ text: "AI" }], translated: [{ text: "AI" }] };
+  const { ctrl, events } = setupSearch(doc, "AI", "AI tool", "translated");
+  ctrl.applyReplaceOne();
+  assert.equal(doc.original[0].text, "AI");
+  assert.equal(doc.translated[0].text, "AI tool");
+  assert.deepEqual(events, [
+    ["matches", [0], 0],
+    ["replace", [0], false], ["matches", [0], 0], ["navigate", 0],
+  ]);
+});
+
+test("external refresh keeps the active row or falls forward when it disappears", () => {
+  const doc = [{ text: "-" }, { text: "AI" }, { text: "AI" }];
+  const { ctrl } = setupSearch(doc, "AI", "AI tool");
+  ctrl.refresh();
+  doc[0].text = "AI";
+  ctrl.refresh();
+  assert.equal(ctrl.getState().activeMatchIndex, 1);
+  doc[1].text = "-";
+  ctrl.refresh({ preserveCursor: true });
+  assert.equal(ctrl.getState().activeMatchIndex, 2);
+  ctrl.refresh({ preserveCursor: false });
+  assert.equal(ctrl.getState().activeMatchIndex, 0);
+});
+
+test("IME Enter leaves default handling intact while Enter and Shift+Enter navigate", () => {
+  const { ctrl, searchInput, events } = setupSearch([{ text: "中" }, { text: "中" }, { text: "中" }], "中");
+  ctrl.refresh();
+  events.length = 0;
+  let prevented = 0;
+  const enter = { key: "Enter", preventDefault() { prevented += 1; } };
+  searchInput.dispatch("keydown", { ...enter, isComposing: true });
+  searchInput.dispatch("keydown", { ...enter, keyCode: 229, shiftKey: true });
+  assert.equal(prevented, 0);
+  assert.deepEqual(events, []);
+  searchInput.dispatch("keydown", enter);
+  searchInput.dispatch("keydown", { ...enter, shiftKey: true });
+  assert.equal(prevented, 2);
+  assert.deepEqual(events, [
+    ["matches", [0, 1, 2], 1], ["navigate", 1],
+    ["matches", [0, 1, 2], 0], ["navigate", 0],
+  ]);
+});

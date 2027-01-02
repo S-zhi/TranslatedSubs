@@ -188,7 +188,7 @@ export function createEditorSearchController({
     caseBtn.setAttribute("aria-pressed", String(caseSensitive));
   }
 
-  function refresh({ preserveCursor = true, navigate = false } = {}) {
+  function refresh({ preserveCursor = true, navigate = false, afterIndex = -1 } = {}) {
     const doc = getDoc();
     const query = searchInput?.value || "";
     const prevIndex = cursor >= 0 ? matches[cursor] : -1;
@@ -196,6 +196,9 @@ export function createEditorSearchController({
 
     if (matches.length === 0) {
       cursor = -1;
+    } else if (afterIndex >= 0) {
+      const nextPos = matches.findIndex((idx) => idx > afterIndex);
+      cursor = nextPos >= 0 ? nextPos : 0;
     } else if (preserveCursor && prevIndex >= 0) {
       const exact = matches.indexOf(prevIndex);
       if (exact >= 0) {
@@ -246,7 +249,7 @@ export function createEditorSearchController({
     });
     if (result.changed) {
       onReplace({ changedIndices: [targetIndex], result });
-      refresh({ preserveCursor: true, navigate: true });
+      refresh({ afterIndex: targetIndex, navigate: true });
     }
     return result;
   }
@@ -272,7 +275,7 @@ export function createEditorSearchController({
     listenersBound = true;
     searchInput?.addEventListener("input", () => refresh({ preserveCursor: false, navigate: true }));
     searchInput?.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") {
+      if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) {
         event.preventDefault?.();
         stepMatch(event.shiftKey ? -1 : 1);
       }
