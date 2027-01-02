@@ -7,7 +7,9 @@ import json
 import tempfile
 from dataclasses import dataclass
 from enum import Enum
+from functools import lru_cache
 from pathlib import Path
+from time import time_ns
 from typing import BinaryIO, Optional, Tuple
 
 from src.config import (
@@ -107,16 +109,37 @@ class ResourceError(RuntimeError):
         self.state = state
 
 
+def _file_identity(stat: os.stat_result) -> tuple[int, ...]:
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+@lru_cache(maxsize=128)
+def _cached_sha256(path: Path, identity: tuple[int, ...]) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+        # Check both in-place writes and replacement of the path. Exceptions
+        # leave the LRU untouched, so a partial digest can never be reused.
+        if (_file_identity(os.fstat(source.fileno())) != identity
+                or _file_identity(path.stat()) != identity):
+            raise ResourceError("插件输入文件在读取时发生变化", ResourceState.UNREADABLE)
+    return digest.hexdigest()
+
+
 class AssetResolver:
     _PLUGIN_META_SCHEMA = 1
 
     @staticmethod
     def _sha256_file(path: Path) -> str:
-        digest = hashlib.sha256()
-        with path.open("rb") as source:
-            for chunk in iter(lambda: source.read(1024 * 1024), b""):
-                digest.update(chunk)
-        return digest.hexdigest()
+        path = path.resolve()
+        stat = path.stat()
+        identity = _file_identity(stat)
+        # Same-size writes can share a timestamp tick. Bypass both lookup and
+        # insertion until even a one-second tick has elapsed before reading.
+        if time_ns() - max(stat.st_mtime_ns, stat.st_ctime_ns) < 1_000_000_000:
+            return _cached_sha256.__wrapped__(path, identity)
+        return _cached_sha256(path, identity)
 
     @staticmethod
     def plugin_meta_path(task_id: str, purpose: str) -> Path:
