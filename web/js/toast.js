@@ -2,18 +2,24 @@
 
 import { $ } from "./utils.js";
 
-let timer;
+let dismissTimer, hideTimer, showFrame;
 
 export function toast(msg, icon = "ph-info") {
+  clearTimeout(dismissTimer);
+  clearTimeout(hideTimer);
+  if (showFrame != null) globalThis.cancelAnimationFrame?.(showFrame);
+
   const node = $("#toast");
   if (!node) return;
   node.innerHTML = `<i class="ph ${icon}" aria-hidden="true"></i><span></span>`;
   node.querySelector("span").textContent = msg;
   node.hidden = false;
-  requestAnimationFrame(() => node.classList.add("is-show"));
-  clearTimeout(timer);
-  timer = setTimeout(() => {
+  showFrame = requestAnimationFrame(() => {
+    showFrame = null;
+    node.classList.add("is-show");
+  });
+  dismissTimer = setTimeout(() => {
     node.classList.remove("is-show");
-    setTimeout(() => (node.hidden = true), 240);
+    hideTimer = setTimeout(() => (node.hidden = true), 240);
   }, 2600);
 }
