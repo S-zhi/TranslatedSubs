@@ -337,6 +337,20 @@ function values(card) {
   };
 }
 
+function normalizedBaseUrl(value) {
+  return (value || "").trim().replace(/\/+$/, "");
+}
+
+function isValidBaseUrl(value) {
+  // URL 构造器会自动修正缺失的斜杠、反斜杠和部分空白字符。
+  if (!/^https?:\/\/[^/]/i.test(value) || /[\s\\\x00-\x1f\x7f]/.test(value)) return false;
+  try {
+    return Boolean(new URL(value).hostname);
+  } catch {
+    return false;
+  }
+}
+
 async function refresh(autoCheck = false) {
   try {
     const previousLocal = engines.find((engine) => engine.id === LOCAL_ENGINE_ID);
@@ -447,6 +461,14 @@ async function onAction(event) {
       }
       const payload = values(card);
       if (!payload.name || !payload.baseUrl || !payload.model) throw new Error("请填写名称、Base URL 和模型");
+      if (!isValidBaseUrl(payload.baseUrl)) throw new Error("请填写有效的接口地址（Base URL），以 http:// 或 https:// 开头");
+      // 重绘后的 baselines 可能已经包含草稿，必须与服务端保存的地址比较。
+      const engine = engines.find(item => item.id === id);
+      if (engine?.hasApiKey && !payload.apiKey && normalizedBaseUrl(engine.baseUrl) !== normalizedBaseUrl(payload.baseUrl)) {
+        toast("修改接口地址（Base URL）时必须同时重新填写 API Key，以防已有密钥被发送到新地址", "ph-warning-circle");
+        card.querySelector('[data-field="apiKey"]').focus();
+        return;
+      }
       const savedKey = keyOfCard(card) || id;
       const saved = id === "new" ? await Api.createTranslationEngine(payload) : await Api.updateTranslationEngine(id, payload);
       // 保存成功后丢弃该卡片草稿，让它显示服务端保存后的值；其他卡片的草稿保留。
