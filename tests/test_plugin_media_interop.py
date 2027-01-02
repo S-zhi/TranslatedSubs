@@ -2,12 +2,13 @@
 
 import array
 import dataclasses
-import json
 import shutil
 import subprocess
+from itertools import chain
 from pathlib import Path
 from types import SimpleNamespace
 
+import av
 import pytest
 
 from src.config import settings
@@ -29,31 +30,59 @@ def _run(args):
     subprocess.run(args, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
 
-def _tone(path, frequency, amplitude, sample_rate=48000):
+@pytest.fixture(scope="module")
+def media_dir(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("media")
+    source_video = directory / "source.mp4"
     _run([
-        FFMPEG, "-y", "-f", "lavfi", "-i", f"sine=frequency={frequency}:duration=1:sample_rate={sample_rate}",
-        "-filter:a", f"volume={amplitude}", "-ac", "1", "-c:a", "pcm_s16le", str(path),
+        FFMPEG, "-y", "-f", "lavfi", "-i", "color=c=black:s=160x120:r=25:d=1",
+        "-f", "lavfi", "-i", "sine=frequency=330:duration=1:sample_rate=48000",
+        "-shortest", "-c:v", "mpeg4", "-c:a", "aac", str(source_video),
     ])
+
+    # Generate all one-second PCM inputs in a single FFmpeg invocation.
+    tones = [
+        ("tts_source.wav", 440, 0.5, 48000),
+        ("background.wav", 220, 0.2, 48000),
+        ("vocal_stem.wav", 880, 0.4, 48000),
+        ("dubbed.wav", 1320, 0.05, 48000),
+        ("tts.wav", 1320, 0.05, tts_kokoro.tts_core.SAMPLE_RATE),
+    ]
+    inputs, outputs = [], []
+    for index, (name, frequency, amplitude, rate) in enumerate(tones):
+        inputs.extend(["-f", "lavfi", "-i", f"sine=frequency={frequency}:duration=1:sample_rate={rate}"])
+        outputs.extend([
+            "-map", f"{index}:a", "-filter:a", f"volume={amplitude}",
+            "-ac", "1", "-c:a", "pcm_s16le", str(directory / name),
+        ])
+    _run([FFMPEG, "-y", *inputs, *outputs])
+    return directory
 
 
 def _rms(path):
-    decoded = subprocess.run([
-        FFMPEG, "-v", "error", "-i", str(path), "-f", "f32le", "-ac", "1", "-ar", "48000", "pipe:1",
-    ], check=True, capture_output=True).stdout
     samples = array.array("f")
-    samples.frombytes(decoded[: len(decoded) - len(decoded) % samples.itemsize])
+    with av.open(str(path)) as container:
+        stream = container.streams.audio[0]
+        if container.format.name == "wav" and stream.codec_context.name == "pcm_s16le":
+            resampler = av.AudioResampler(format="flt", layout="mono", rate=48000)
+            # A final None flushes any samples buffered during resampling.
+            for frame in chain(container.decode(stream), [None]):
+                for mono in resampler.resample(frame):
+                    samples.frombytes(mono.to_ndarray().tobytes())
+        else:
+            decoded = subprocess.run([
+                FFMPEG, "-v", "error", "-i", str(path), "-f", "f32le", "-ac", "1", "-ar", "48000", "pipe:1",
+            ], check=True, capture_output=True).stdout
+            samples.frombytes(decoded[: len(decoded) - len(decoded) % samples.itemsize])
     return (sum(value * value for value in samples) / len(samples)) ** 0.5
 
 
 def _probe(path):
-    result = subprocess.run([
-        FFPROBE, "-v", "error", "-show_entries", "stream=codec_type,codec_name",
-        "-of", "json", str(path),
-    ], check=True, capture_output=True, text=True)
-    return json.loads(result.stdout)["streams"]
+    with av.open(str(path)) as container:
+        return [{"codec_type": stream.type} for stream in container.streams]
 
 
-def test_real_subtitle_and_dub_artifacts_interoperate(tmp_path, monkeypatch):
+def test_real_subtitle_and_dub_artifacts_interoperate(tmp_path, monkeypatch, media_dir):
     task_dir = tmp_path / "task-real"
     task_dir.mkdir()
     monkeypatch.setattr(subtitle_ffmpeg, "settings", dataclasses.replace(
@@ -63,11 +92,7 @@ def test_real_subtitle_and_dub_artifacts_interoperate(tmp_path, monkeypatch):
     monkeypatch.setattr(subtitle_ffmpeg.subtitle_burner, "ensure_task_dir", lambda task_id: task_dir)
 
     source_video = task_dir / "source.mp4"
-    _run([
-        FFMPEG, "-y", "-f", "lavfi", "-i", "color=c=black:s=160x120:r=25:d=1",
-        "-f", "lavfi", "-i", "sine=frequency=330:duration=1:sample_rate=48000",
-        "-shortest", "-c:v", "mpeg4", "-c:a", "aac", str(source_video),
-    ])
+    shutil.copyfile(media_dir / "source.mp4", source_video)
     subtitle = task_dir / "translated.srt"
     subtitle.write_text("1\n00:00:00,000 --> 00:00:00,800\nhello\n", encoding="utf-8")
     context = FakeContext(task_id="task-real", task_dir=task_dir, purpose="render.subtitle")
@@ -94,10 +119,8 @@ def test_real_subtitle_and_dub_artifacts_interoperate(tmp_path, monkeypatch):
     background = task_dir / "background.wav"
     vocal = task_dir / "vocal_stem.wav"
     speech = task_dir / "dubbed.wav"
-    _tone(source_audio, 440, 0.5)
-    _tone(background, 220, 0.2)
-    _tone(vocal, 880, 0.4)
-    _tone(speech, 1320, 0.05)
+    for path in (source_audio, background, vocal, speech):
+        shutil.copyfile(media_dir / path.name, path)
 
     measured = {}
     for mode in ("keep", "lower", "replace"):
@@ -130,7 +153,7 @@ def test_real_subtitle_and_dub_artifacts_interoperate(tmp_path, monkeypatch):
     assert measured["keep"] > measured["replace"] * 1.5
 
 
-def test_official_adapters_interoperate_through_plugin_manager(tmp_path, monkeypatch):
+def test_official_adapters_interoperate_through_plugin_manager(tmp_path, monkeypatch, media_dir):
     """Use official A2/A3/A6/A7 adapters, Manager validation, real WAV and FFmpeg.
 
     Demucs and Kokoro inference are stubbed at their expensive backend boundary;
@@ -148,11 +171,7 @@ def test_official_adapters_interoperate_through_plugin_manager(tmp_path, monkeyp
     monkeypatch.setattr(vocal_demucs.vocal_separator, "settings", runtime_settings)
 
     source_video = task_dir / "source.mp4"
-    _run([
-        FFMPEG, "-y", "-f", "lavfi", "-i", "color=c=black:s=160x120:r=25:d=1",
-        "-f", "lavfi", "-i", "sine=frequency=330:duration=1:sample_rate=48000",
-        "-shortest", "-c:v", "mpeg4", "-c:a", "aac", str(source_video),
-    ])
+    shutil.copyfile(media_dir / "source.mp4", source_video)
     original_srt = task_dir / "original.srt"
     translated_srt = task_dir / "translated.srt"
     original_srt.write_text("1\n00:00:00,000 --> 00:00:00,800\nhello\n", encoding="utf-8")
@@ -162,8 +181,8 @@ def test_official_adapters_interoperate_through_plugin_manager(tmp_path, monkeyp
         if "--two-stems=vocals" in cmd:
             output_root = Path(cmd[cmd.index("-o") + 1]) / "htdemucs" / Path(cmd[-1]).stem
             output_root.mkdir(parents=True)
-            _tone(output_root / "vocals.wav", 880, 0.4)
-            _tone(output_root / "no_vocals.wav", 220, 0.2)
+            shutil.copyfile(media_dir / "vocal_stem.wav", output_root / "vocals.wav")
+            shutil.copyfile(media_dir / "background.wav", output_root / "no_vocals.wav")
             return 0, "", ""
         completed = subprocess.run(cmd, check=False, capture_output=True, text=True)
         return completed.returncode, completed.stdout, completed.stderr
@@ -171,7 +190,7 @@ def test_official_adapters_interoperate_through_plugin_manager(tmp_path, monkeyp
     monkeypatch.setattr(vocal_demucs.vocal_separator, "_run_external", fake_demucs_or_normalize)
 
     def fake_tts(translated, original, output, **kwargs):
-        _tone(Path(output), 1320, 0.05, sample_rate=tts_kokoro.tts_core.SAMPLE_RATE)
+        shutil.copyfile(media_dir / "tts.wav", output)
         return Path(output)
 
     monkeypatch.setattr(tts_kokoro.tts_core, "generate_timeline_audio", fake_tts)
