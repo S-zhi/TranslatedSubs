@@ -352,6 +352,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; letter-spacing: -0.01em; }
 /* ---------- toast ---------- */
 .toast {
   position: fixed; left: 50%; bottom: 26px; z-index: 80;
+  width: max-content; max-width: min(460px, calc(100vw - 32px));
   transform: translateX(-50%) translateY(10px);
   display: flex; align-items: center; gap: 8px;
   background: var(--text); color: var(--bg);
@@ -359,6 +360,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; letter-spacing: -0.01em; }
   box-shadow: var(--shadow-2); opacity: 0;
   transition: opacity var(--dur), transform var(--dur) var(--ease);
 }
+.toast > span { min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
 .toast.is-show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
 .model-download-progress { display:block; width:min(320px, 70vw); height:5px; margin-top:7px; accent-color:var(--accent); }
