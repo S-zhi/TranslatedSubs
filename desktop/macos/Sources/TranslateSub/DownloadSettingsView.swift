@@ -15,30 +15,19 @@ private struct ProbeResponse: Decodable {
     let reason: String?
 }
 
+@MainActor
 struct DownloadProbeView: View {
     @ObservedObject var store: StudioStore
     @State private var result: ProbeResponse?
-    @State private var checking = false
+    @State private var probe = DownloadLinkProbeState()
+    @State private var probeTask: Task<Void, Never>?
     @State private var failed = false
 
     var body: some View {
         HStack {
-            Button("测试链接") {
-                guard let client = store.client else { return }
-                let url = store.link.trimmingCharacters(in: .whitespacesAndNewlines)
-                checking = true
-                failed = false
-                result = nil
-                Task {
-                    defer { checking = false }
-                    do {
-                        let response = try await client.sendJSON(ProbeResponse.self, path: "api/tasks/probe",
-                            method: "POST", body: JSONEncoder().encode(["url": url]))
-                        if url == store.link.trimmingCharacters(in: .whitespacesAndNewlines) { result = response }
-                    } catch { failed = true }
-                }
-            }.disabled(checking)
-            if checking { ProgressView().controlSize(.small) }
+            Button("测试链接", action: testLink)
+                .disabled(!probe.canStart(store.link))
+            if probe.checking { ProgressView().controlSize(.small) }
             if failed { Text("链接测试失败，请检查地址或本地服务。") }
             if let result {
                 if let code = result.errorCode, let hint = downloadHints[code] {
@@ -46,7 +35,28 @@ struct DownloadProbeView: View {
                     Button("前往下载与网络设置") { store.section = .download }
                 } else { Text(result.ok ? "链接解析成功" : result.reason ?? "链接解析失败") }
             }
-        }.onChange(of: store.link) { _, _ in result = nil; failed = false }
+        }
+        .onChange(of: store.link) { _, _ in
+            probe.invalidate()
+            probeTask?.cancel()
+            probeTask = nil
+            result = nil
+            failed = false
+        }
+    }
+
+    private func testLink() {
+        guard let client = store.client, let request = probe.start(store.link) else { return }
+        failed = false
+        result = nil
+        probeTask = Task { @MainActor in
+            let response = try? await client.sendJSON(ProbeResponse.self, path: "api/tasks/probe",
+                method: "POST", body: JSONEncoder().encode(["url": request.url]))
+            guard probe.finish(request, currentLink: store.link) else { return }
+            probeTask = nil
+            result = response
+            failed = response == nil
+        }
     }
 }
 
