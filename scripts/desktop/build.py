@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import importlib.metadata
@@ -17,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from time import perf_counter
 from urllib.parse import urlsplit
 
 try:
@@ -32,6 +34,19 @@ from native_build import build_native
 MACHO = {bytes.fromhex(x) for x in ("feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca")}
 
 
+@contextmanager
+def timed_stage(label: str):
+    print(f"[desktop] Starting {label}", file=sys.stderr, flush=True)
+    start = perf_counter()
+    status = "Failed"
+    try:
+        yield
+        status = "Completed"
+    finally:
+        print(f"[desktop] {status} {label} in {perf_counter() - start:.2f}s",
+              file=sys.stderr, flush=True)
+
+
 def run(*args: object, **kwargs) -> str:
     executable = Path(str(args[0])).name
     known_tools = {"codesign", "xcrun", "security", "ditto", "hdiutil",
@@ -45,10 +60,16 @@ def run(*args: object, **kwargs) -> str:
               "lipo": "dependency audit", "otool": "dependency audit",
               "ffmpeg": "media tool check", "ffprobe": "media tool check"}
     stage = kwargs.pop("stage", stages.get(tool, "desktop packaging"))
+    # Keep command arguments and captured output private, including on failure.
+    label = f"{stage} ({tool})"
+    if tool == "hdiutil" and len(args) > 1:
+        label = {"create": "DMG layout (UDZO)", "convert": "DMG compression (ULMO)",
+                 "verify": "DMG verification"}.get(str(args[1]), label)
     try:
-        return subprocess.run([str(a) for a in args], check=True, text=True,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              **kwargs).stdout
+        with timed_stage(label):
+            return subprocess.run([str(a) for a in args], check=True, text=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  **kwargs).stdout
     except subprocess.CalledProcessError as exc:
         raise ValueError(f"{stage}: {tool} failed (exit {exc.returncode})") from None
     except subprocess.TimeoutExpired:
@@ -290,6 +311,7 @@ def validate_ffmpeg_buildconf(buildconf: str) -> None:
         raise ValueError("FFmpeg must enable libfontconfig to use the bundled CJK fonts")
 
 
+@timed_stage("desktop build")
 def build(args: argparse.Namespace) -> Path:
     metadata = project_metadata()
     ffmpeg, fonts = preflight(args)
@@ -318,9 +340,10 @@ def build(args: argparse.Namespace) -> Path:
             ROOT / "desktop/packaging/backend.spec", cwd=ROOT, stage="backend build")
         native = args.native_executable
         if native is None:
-            native = build_native(ROOT / "desktop/macos", staging / metadata["swift-product"],
-                                  mode=args.native_build_mode, minimum_macos=metadata["minimum-macos"],
-                                  product=metadata["swift-product"])
+            with timed_stage("Swift native build"):
+                native = build_native(ROOT / "desktop/macos", staging / metadata["swift-product"],
+                                      mode=args.native_build_mode, minimum_macos=metadata["minimum-macos"],
+                                      product=metadata["swift-product"])
         volume = staging / "volume"
         app = volume / f'{metadata["app-name"]}.app'
         resources = app / "Contents/Resources"

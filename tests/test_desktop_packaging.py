@@ -806,3 +806,63 @@ def test_dmg_conversion_failure_publishes_nothing(monkeypatch, tmp_path):
     assert not list(args.output.iterdir())
     assert not any(cmd[:2] == ["hdiutil", "verify"] for cmd in commands)
     assert not any(cmd[0] == "codesign" and cmd[-1].endswith(".dmg") for cmd in commands)
+
+
+def test_live_build_timing_and_dmg_sequence(monkeypatch, tmp_path):
+    run = packaging.run
+    args, commands = mocked_build(monkeypatch, tmp_path, "dev")
+    command = packaging.run
+    monkeypatch.setattr(packaging, "run", run)
+    native = args.native_executable
+    args.native_executable = None
+    lines = []
+
+    def progress(line, *, file, flush):
+        assert file is sys.stderr and flush is True
+        lines.append(line)
+
+    def swift(*args, **kwargs):
+        assert lines[-1] == "[desktop] Starting Swift native build"
+        return native
+
+    def execute(argv, **kwargs):
+        assert lines[-1].startswith("[desktop] Starting ")
+        assert kwargs["stdout"] == kwargs["stderr"] == subprocess.PIPE
+        return subprocess.CompletedProcess(argv, 0, stdout=command(*argv))
+
+    monkeypatch.setattr(packaging, "print", progress, raising=False)
+    monkeypatch.setattr(packaging, "perf_counter", iter(range(100)).__next__)
+    monkeypatch.setattr(packaging, "build_native", swift)
+    monkeypatch.setattr(packaging.subprocess, "run", execute)
+    assert packaging.build(args).is_file()
+    assert lines[0] == "[desktop] Starting desktop build"
+    assert lines[-1] == f"[desktop] Completed desktop build in {len(lines) - 1:.2f}s"
+    assert len(lines) == 2 * (len(commands) + 2)
+    for label in ("backend build (python)", "Swift native build", "signing (codesign)",
+                  "DMG layout (UDZO)", "DMG compression (ULMO)", "DMG verification"):
+        index = lines.index(f"[desktop] Starting {label}")
+        assert lines[index + 1] == f"[desktop] Completed {label} in 1.00s"
+    create, convert, verify = [cmd for cmd in commands if cmd[0] == "hdiutil"]
+    assert create[1] == "create" and create[-4:-1] == ["-format", "UDZO", "-ov"]
+    assert Path(create[-1]).name == "layout.dmg"
+    assert convert[1:] == ["convert", create[-1], "-format", "ULMO", "-o", verify[2]]
+    assert verify[1] == "verify"
+
+
+@pytest.mark.parametrize("error, message", [
+    (subprocess.CalledProcessError(9, "private", output="private", stderr="private"), "failed (exit 9)"),
+    (subprocess.TimeoutExpired("private", 1), "timed out"),
+    (OSError("private"), "could not be started"),
+])
+def test_timed_failure_keeps_diagnostics_private(monkeypatch, capsys, error, message):
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(packaging.subprocess, "run", fail)
+    with pytest.raises(ValueError) as exc:
+        packaging.run("codesign", "--sign", "private")
+    assert str(exc.value) == f"signing: codesign {message}"
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "Failed signing (codesign) in " in captured.err
+    assert "private" not in captured.err and "--sign" not in captured.err
