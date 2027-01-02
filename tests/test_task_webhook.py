@@ -25,6 +25,7 @@ from src.store.task_store import TaskStore
 
 @pytest.fixture(autouse=True)
 def _clear_webhook_env(monkeypatch):
+    monkeypatch.setenv("SUBTRANS_ALLOW_PRIVATE_WEBHOOKS", "1")
     for name in (
         "TRANSLATEDSUBS_WEBHOOK_URL",
         "TRANSLATEDSUBS_WEBHOOK_SECRET",

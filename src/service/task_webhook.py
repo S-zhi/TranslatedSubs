@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import os
+import re
+import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -39,16 +42,63 @@ _EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="task-webhook")
 _EXECUTOR_LOCK = threading.Lock()
 
 
+def _webhook_host(url: str | None) -> str | None:
+    """Validate syntax without DNS and use the same ASCII host as HTTPX."""
+    if not url or not url.isprintable() or any(c.isspace() for c in url):
+        return None
+    try:
+        parsed = urlsplit(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            return None
+        if parsed.port == 0 or parsed.netloc.endswith(":"):
+            return None
+        host = httpx.URL(url).raw_host.decode("ascii")
+        if ":" in host:
+            return str(ipaddress.IPv6Address(host.split("%", 1)[0]))
+        name = host.removesuffix(".")
+        if len(name) > 253 or not all(
+            re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+            for label in name.split(".")
+        ):
+            return None
+        return host
+    except (ValueError, httpx.InvalidURL):
+        return None
+
+
 def is_valid_webhook_url(url: str | None) -> bool:
     """Return True when *url* is an absolute HTTP(S) callback address."""
-    value = str(url or "").strip()
-    if not value:
+    return _webhook_host(url) is not None
+
+
+def _is_public_address(address: str) -> bool:
+    ip = ipaddress.ip_address(address.split("%", 1)[0])
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        elif ip.sixtofour and not _is_public_address(str(ip.sixtofour)):
+            return False
+        elif ip in ipaddress.IPv6Network("64:ff9b::/96"):
+            if not _is_public_address(str(ipaddress.IPv4Address(ip.packed[-4:]))):
+                return False
+    return ip.is_global and not (
+        ip.is_private or ip.is_loopback or ip.is_link_local
+        or ip.is_multicast or ip.is_reserved or ip.is_unspecified
+    )
+
+
+def _webhook_target_allowed(url: str) -> bool:
+    host = _webhook_host(url)
+    if not host:
         return False
+    if (_env_text("SUBTRANS_ALLOW_PRIVATE_WEBHOOKS") or "").lower() in {"1", "true", "yes"}:
+        return True
     try:
-        parsed = urlsplit(value)
-    except ValueError:
+        addresses = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+        return bool(addresses) and all(_is_public_address(info[4][0]) for info in addresses)
+    except (OSError, ValueError):
+        # UnicodeError is a ValueError. Never log resolver details or the URL.
         return False
-    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
 
 
 def _env_text(name: str) -> str | None:
@@ -276,10 +326,13 @@ def deliver_webhook(
     clock: Callable[[], float] = time.time,
 ) -> bool:
     """POST *payload* to *url* with retries. Returns True on HTTP 2xx."""
+    if not _webhook_target_allowed(url):
+        logger.warning("拒绝任务 webhook 投递: URL 无效、解析失败或目标地址受限")
+        return False
     raw_body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     headers = {"Content-Type": "application/json"}
     owns_client = client is None
-    http = client or httpx.Client(timeout=timeout_sec)
+    http = client or httpx.Client(timeout=timeout_sec, follow_redirects=False)
     attempts = max(0, int(max_retries)) + 1
     last_error = "unknown"
     try:
@@ -289,7 +342,9 @@ def deliver_webhook(
             if secret:
                 request_headers[signature_header] = sign_webhook_payload(secret, timestamp, raw_body)
             try:
-                response = http.post(url, content=raw_body, headers=request_headers)
+                response = http.post(
+                    url, content=raw_body, headers=request_headers, follow_redirects=False
+                )
             except (httpx.TimeoutException, httpx.NetworkError, httpx.TransportError) as exc:
                 last_error = type(exc).__name__
                 logger.warning(
