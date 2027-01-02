@@ -50,6 +50,17 @@ def reset_singletons() -> None:
     _translation_engine_store = None
 
 
+# #309：EventSource 和浏览器直接加载的媒体、文件 URL 无法设置认证头，仅这些路由允许查询 Token。
+_QUERY_TOKEN_METHODS = {
+    "/api/tasks/{task_id}/stream": {"GET", "HEAD"},
+    "/api/tasks/{task_id}/source": {"GET", "HEAD"},
+    "/api/tasks/{task_id}/download": {"GET", "HEAD"},
+    "/api/tasks/{task_id}/dubbed": {"GET", "HEAD"},
+    "/api/tasks/{task_id}/subtitle": {"GET"},
+    "/api/tasks/{task_id}/file": {"GET"},
+}
+
+
 def require_api_token(request: Request) -> None:
     """仅云端试用启用 Token 校验；桌面端可覆盖此依赖。"""
     if os.environ.get("SUBTRANS_TRIAL_AUTH") != "1":
@@ -64,11 +75,11 @@ def require_api_token(request: Request) -> None:
     if authorization:
         provided = authorization.removeprefix("Bearer ").strip()
     else:
-        provided = (
-            request.headers.get("X-API-Token")
-            or request.query_params.get("token")
-            or request.query_params.get("api_token")
-        )
+        provided = request.headers.get("X-API-Token")
+        if not provided:
+            path = getattr(request.scope.get("route"), "path", None)
+            if request.method in _QUERY_TOKEN_METHODS.get(path, ()):
+                provided = request.query_params.get("token")
         if provided:
             provided = provided.strip()
     if (

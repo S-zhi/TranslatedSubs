@@ -235,12 +235,20 @@ def test_api_token_compare_digest(client, monkeypatch, expected, provided, statu
     import hmac
     from unittest.mock import patch
 
+    cid = client.post("/api/tasks", json=_payload()).json()["id"]
+    client._store.update(cid, status="SUCCESS", progress=100)
+    d = client._tmp / cid
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "source.mp4").write_bytes(b"SRC")
+    (d / "output.mp4").write_bytes(b"OUT")
+    (d / "translated.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nhi\n", encoding="utf-8")
+
     monkeypatch.setenv("SUBTRANS_TRIAL_AUTH", "1")
     get_config_provider().mutate(
         lambda document: document["business"].update({"api_token": expected})
     )
     with patch("src.handler.deps.hmac.compare_digest", wraps=hmac.compare_digest) as compare:
-        response = client.get("/api/tasks", params={"token": provided})
+        response = client.get(f"/api/tasks/{cid}/download", params={"token": provided})
 
     assert response.status_code == status
     if provided.strip():
@@ -305,8 +313,8 @@ def test_api_token_auth_read_and_download_endpoints(client, monkeypatch):
     assert client.get(f"/api/tasks/{cid}", headers={"X-API-Token": "secret-token-123"}).status_code == 200
     # 支持 Query ?token=
     assert client.get(f"/api/tasks/{cid}/download?token=secret-token-123").status_code == 200
-    # 支持 Query ?api_token=
-    assert client.get(f"/api/tasks/{cid}/subtitle?api_token=secret-token-123").status_code == 200
+    # ?api_token= 不再接受
+    assert client.get(f"/api/tasks/{cid}/subtitle?api_token=secret-token-123").status_code == 401
 
 
 def test_api_token_auth_settings_and_srt_get_endpoints(client, monkeypatch):
