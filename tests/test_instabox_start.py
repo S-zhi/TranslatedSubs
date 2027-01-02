@@ -180,13 +180,66 @@ else:
 '''
 
 
+# Bootstrap invokes tools serially. Reuse one Python interpreter per run, with
+# NUL-delimited arguments so even multiline Docker scripts arrive unchanged.
+COMMAND_SHIM = r"""
+set -eu
+printf '%s\0' "$#" "$0" "${SUBTRANS_TRIAL_TOKEN-}" "$@" >&"$COMMAND_IN"
+IFS= read -r -u "$COMMAND_OUT" exit_code
+IFS= read -r -d '' -u "$COMMAND_OUT" output
+printf '%s' "$output"
+exit "$exit_code"
+"""
+
+COMMAND_SERVER = r"""
+import contextlib
+import io
+import os
+import sys
+import traceback
+
+def field():
+    data = bytearray()
+    while True:
+        char = sys.stdin.buffer.read(1)
+        if not char:
+            sys.exit(0)
+        if char == b"\0":
+            return os.fsdecode(bytes(data))
+        data.extend(char)
+
+command = compile(sys.argv[1], "fake-command", "exec")
+while True:
+    count = int(field())
+    name, token = field(), field()
+    sys.argv = [name] + [field() for _ in range(count)]
+    if token:
+        os.environ["SUBTRANS_TRIAL_TOKEN"] = token
+    else:
+        os.environ.pop("SUBTRANS_TRIAL_TOKEN", None)
+    output = io.StringIO()
+    code = 0
+    try:
+        with contextlib.redirect_stdout(output):
+            exec(command, {})
+    except SystemExit as exc:
+        code = exc.code
+    except Exception:
+        traceback.print_exc()
+        code = 1
+    print(code)
+    print(output.getvalue(), end="\0", flush=True)
+"""
+
+
 @pytest.fixture
 def bootstrap_machine(tmp_path):
     tools = tmp_path / "bin"
     tools.mkdir()
     for command in ("git", "docker", "curl", "flock", "sleep", "instabox-port"):
         executable = tools / command
-        executable.write_text(f"#!{sys.executable}\n" + FAKE_COMMAND)
+        script = "exit 0\n" if command == "sleep" else COMMAND_SHIM
+        executable.write_text(f"#!{BASH}\n" + script)
         executable.chmod(0o755)
     # A closed PATH prevents a missing fake tool from invoking the real command.
     for command in ("mkdir", "chmod", "mktemp", "mv", "rm", "cat"):
@@ -210,10 +263,19 @@ def run_bootstrap(machine, **overrides):
         **overrides,
     }
     before = len(machine.log.read_text().splitlines()) if machine.log.exists() else 0
-    result = subprocess.run(
-        [BASH, str(SCRIPT)], env=environment, capture_output=True, text=True,
-        timeout=30,
-    )
+    with subprocess.Popen(
+        [sys.executable, "-S", "-c", COMMAND_SERVER, FAKE_COMMAND],
+        env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    ) as server:
+        request, response = server.stdin.fileno(), server.stdout.fileno()
+        environment.update(COMMAND_IN=str(request), COMMAND_OUT=str(response))
+        try:
+            result = subprocess.run(
+                [BASH, str(SCRIPT)], env=environment, capture_output=True, text=True,
+                timeout=30, pass_fds=(request, response),
+            )
+        finally:
+            server.kill()
     events = [
         json.loads(line) for line in machine.log.read_text().splitlines()[before:]
     ] if machine.log.exists() else []
