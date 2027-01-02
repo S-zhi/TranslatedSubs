@@ -35,6 +35,8 @@ def compile_html(a, path):
         .replace("<", "\\u003c")
         .replace(">", "\\u003e")
         .replace("&", "\\u0026")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
     )
     font = ""
     if a.font_file:

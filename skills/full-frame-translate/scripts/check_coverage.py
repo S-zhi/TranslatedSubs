@@ -17,16 +17,27 @@ PRODUCER = "full-frame-translate"
 SIZE_LIMIT = 50 * 1024 * 1024
 PRIVATE = re.compile(
     r"review-v1-|(?:cookie|authorization|api[_-]?key|access_token|password|signature)\s*[:=]"
-    r"|bearer\s+\S+|https?://[^/\s]+@|file://|(?:^|[\s\"'=])(?:[A-Za-z]:\\|/(?:home|Users|tmp|private|workspace|var|root)/)",
+    r"|bearer\s+\S+|https?://[^/\s]+@|file://",
     re.I,
 )
+PRIVATE_PATH = re.compile(
+    r"(?:^|[\s\"'=:(])(?:[A-Za-z]:[\\/]|/(?:home|Users|tmp|private|workspace|var|root)/)",
+    re.I,
+)
+# OCR, ASR and translated screen content can quote terminal commands verbatim.
+MEDIA_TEXT = {"raw_text", "source", "translation", "text", "value_text"}
 
 
-def public_text(value):
+def public_text(value, field=None):
     if isinstance(value, str):
         require(not PRIVATE.search(value), 8, "private_content")
-    elif isinstance(value, (dict, list)):
-        for item in value.values() if isinstance(value, dict) else value:
+        if field not in MEDIA_TEXT:
+            require(not PRIVATE_PATH.search(value), 8, "private_content")
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            public_text(item, key)
+    elif isinstance(value, list):
+        for item in value:
             public_text(item)
 
 

@@ -6,7 +6,7 @@ import multimodal_adapter as adapter
 from src.media_cli.errors import MediaError
 from src.media_cli.workspace import begin_bundle
 
-pytest_plugins=["media_fixtures"]
+pytest_plugins = ["media_fixtures", "full_frame_offline"]
 
 
 def invoke(work,monkeypatch,replies,calls,protocol="openai"):
@@ -61,3 +61,41 @@ def test_provider_retries_are_bounded(work,monkeypatch,responses):
 
 def test_provider_repair(work,monkeypatch):
     assert invoke(work,monkeypatch,[429,None,"{",reviewed()],[])==reviewed()
+
+
+def test_unsorted_segments_assigned_once_across_scenes(pipeline, monkeypatch):
+    work = pipeline(audio=True, cuts=[1000], speech=[(0, 0.9, "One"), (1, 2, "Two")])
+    inputs = adapter.inputs
+
+    def reversed_inputs(*args):
+        # The on-disk contract enforces order. Exercise the adapter independently.
+        video, vision, speech = inputs(*args)
+        speech["segments"].reverse()
+        return video, vision, speech
+
+    monkeypatch.setattr(adapter, "inputs", reversed_inputs)
+    replies = []
+    for i, text in enumerate(["One", "Two"], 1):
+        reply = reviewed()
+        reply["titles"] = {f"f{i:06}": text}
+        reply["elements"] = [
+            dict(
+                type="speech",
+                segment_ids=[f"s{i:06}"],
+                source=text,
+                translation=str(i),
+                disposition="translated",
+            )
+        ]
+        replies.append(reply)
+
+    calls = []
+    result = invoke(work, monkeypatch, replies, calls)
+    batches = []
+    for request in calls:
+        prompt = json.loads(request.content)["messages"][0]["content"][0]["text"]
+        evidence = json.loads(prompt.splitlines()[-1])
+        batches.append([cue["id"] for cue in evidence["segments"]])
+    assert batches == [["s000001"], ["s000002"]]
+    assert [item["segment_ids"] for item in result["elements"]] == batches
+    assembler.publish(work, begin_bundle(work), result)

@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import time
+from collections import deque
 from pathlib import Path
 
 import httpx
@@ -118,7 +119,7 @@ def draft(work, expected, target, client):
         protected_regions=[],
         notes=[],
     )
-    pending = speech["segments"].copy()
+    pending = deque(sorted(speech["segments"], key=lambda cue: cue["start_ms"]))
     scenes = [s for s in vision["scenes"] if s["frame_ids"]]
     for scene in scenes:
         batch = {
@@ -126,10 +127,11 @@ def draft(work, expected, target, client):
             for k in ("frames", "candidates", "protected_regions", "dynamic_regions")
         }
         batch["scenes"] = [scene]
-        segments = [
-            c for c in pending if c["start_ms"] < scene["end_ms"] or scene is scenes[-1]
-        ]
-        pending = pending[len(segments) :]
+        segments = []
+        while pending and (
+            scene is scenes[-1] or pending[0]["start_ms"] < scene["end_ms"]
+        ):
+            segments.append(pending.popleft())
         evidence = dict(
             batch,
             target_language=target,
