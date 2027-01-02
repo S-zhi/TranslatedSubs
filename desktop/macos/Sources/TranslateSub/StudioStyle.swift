@@ -5,6 +5,8 @@ enum StudioStyle {
     static let surface = Color(red: 32 / 255.0, green: 32 / 255.0, blue: 36 / 255.0)
     static let raised = Color(red: 44 / 255.0, green: 44 / 255.0, blue: 49 / 255.0)
     static let accent = Color(red: 1, green: 83 / 255.0, blue: 109 / 255.0)
+    static let primaryButtonStart = Color(red: 199 / 255.0, green: 35 / 255.0, blue: 73 / 255.0)
+    static let primaryButtonEnd = Color(red: 170 / 255.0, green: 20 / 255.0, blue: 57 / 255.0)
     static let muted = Color(red: 171 / 255.0, green: 171 / 255.0, blue: 180 / 255.0)
     static let line = Color.white.opacity(0.10)
     static let positive = Color(red: 89 / 255.0, green: 216 / 255.0, blue: 171 / 255.0)
@@ -52,7 +54,7 @@ private struct StudioButtonSurface<Label: View>: View {
                     shape.fill(
                         LinearGradient(
                             colors: enabled
-                                ? [Color(red: 1, green: 0.36, blue: 0.46), StudioStyle.accent]
+                                ? [StudioStyle.primaryButtonStart, StudioStyle.primaryButtonEnd]
                                 : [StudioStyle.raised, StudioStyle.raised],
                             startPoint: .topLeading, endPoint: .bottomTrailing
                         )
