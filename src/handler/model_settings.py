@@ -4,14 +4,16 @@ from __future__ import annotations
 import importlib.util
 import time
 from types import SimpleNamespace
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import RootModel
 
 from src.config import settings
 from src.config.model_schema import validate_models
+from src.config.redis_store import RevisionConflict
 from src.core.translation_engines import TranslationEngineError, make_engine_client
+from src.handler.business_settings import _revision
 from src.handler.deps import require_api_token
 from src.service.model_manager import model_manager
 from src.service.model_runtime import canonical_whisper_model, whisper_effective_config, whisper_inventory_status
@@ -107,7 +109,10 @@ def get_model_settings() -> dict[str, dict[str, Any]]:
 
 
 @router.put("", response_model=dict[str, dict[str, Any]], dependencies=[Depends(require_api_token)])
-def update_model_settings(body: SettingsPayload) -> dict[str, dict[str, Any]]:
+def update_model_settings(
+    body: SettingsPayload,
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+) -> dict[str, dict[str, Any]]:
     values = _normalise_payload(body.root)
     store = _store()
     # Reject client attempts to change internal/runtime-derived flags. A
@@ -117,8 +122,10 @@ def update_model_settings(body: SettingsPayload) -> dict[str, dict[str, Any]]:
     values = {kind: value for kind, value in values.items() if _has_writable_change(value)}
     if not values:
         return _public_all(store)
-    prepared, revision = store.prepare_versioned(values)
-    if "whisper" in values:
+
+    def validate(prepared: dict[str, dict[str, Any]]) -> None:
+        if "whisper" not in values:
+            return
         if prepared["whisper"].get("enabled", True):
             cards = values["whisper"].get("models")
             if isinstance(cards, list) and not any(
@@ -126,8 +133,23 @@ def update_model_settings(body: SettingsPayload) -> dict[str, dict[str, Any]]:
             ):
                 raise HTTPException(status_code=422, detail="启用 Whisper 设置时必须指定唯一当前模型")
         _validate_saved_whisper(prepared["whisper"])
+
+    # Whisper 就绪检查访问磁盘，必须留在配置写事务之外。
+    # 无条件更新遇到并发写入时，基于新快照重新合并并校验。
+    expected = _revision(if_match)
+    attempts = 1 if expected is not None else 3
     try:
-        store.update(values, prepared=prepared, expected_revision=revision)
+        for attempt in range(attempts):
+            prepared, revision = store.prepare_versioned(values)
+            if expected is not None and expected != revision:
+                raise RevisionConflict("configuration revision changed")
+            validate(prepared)
+            try:
+                store.update(values, prepared=prepared, expected_revision=revision)
+                break
+            except RevisionConflict:
+                if attempt + 1 == attempts:
+                    raise
     except KeyError as exc:
         raise HTTPException(status_code=422, detail=f"不支持的模型类型: {exc.args[0]}") from exc
     except ValueError as exc:
