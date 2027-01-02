@@ -1,0 +1,41 @@
+{
+  "schema_version": "1.0",
+  "media_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "duration_ms": 2000,
+  "status": "frames_only",
+  "reason": "ocr_disabled",
+  "ocr_backend": "none",
+  "ocr_version": null,
+  "scenes": [
+    {
+      "id": "scene_000001",
+      "start_ms": 0,
+      "end_ms": 2000,
+      "boundary": "start",
+      "frame_ids": [
+        "f000001"
+      ]
+    }
+  ],
+  "frames": [
+    {
+      "id": "f000001",
+      "scene_id": "scene_000001",
+      "time_ms": 500,
+      "path": "frames/f000001.jpg",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "width": 320,
+      "height": 180,
+      "selection": "stable",
+      "stability_score": 1,
+      "dynamic_region_ids": []
+    }
+  ],
+  "raw_boxes": [],
+  "candidates": [],
+  "dynamic_regions": [],
+  "protected_regions": [],
+  "warnings": [
+    "ocr_disabled"
+  ]
+}

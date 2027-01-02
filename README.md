@@ -10,6 +10,8 @@
 
 ## 使用入口
 
+独立[媒体 CLI](./docs/media-cli.md) 可在 Linux 或 macOS 使用 Python 3.10–3.12 与 FFmpeg/FFprobe 运行，无需 Redis 或 Web 服务。执行 `uv run python -m src.media_cli --help` 检查入口。转写需本地 Whisper 模型，OCR 可选 `ocr-rapid` 或 `ocr-macos`，视频叠字可选 `media-render` 和目标语言字体。
+
 | 使用方式 | 可以做什么 | 从哪里开始 |
 | --- | --- | --- |
 | **Web 工作台** | 在浏览器里预览视频、逐句校对字幕，导出成片和 SRT。 | [部署工作台](#快速开始)后[打开网页](http://127.0.0.1:8000/) |

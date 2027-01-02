@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0",
+  "media_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "duration_ms": 2000,
+  "status": "empty",
+  "reason": "no_audio_stream",
+  "language": null,
+  "language_probability": null,
+  "engine": "faster-whisper",
+  "model_id": null,
+  "segmentation": "rules",
+  "words": [],
+  "segments": [],
+  "warnings": []
+}

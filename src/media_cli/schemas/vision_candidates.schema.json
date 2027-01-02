@@ -1,0 +1,532 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://translatedsubs.local/schemas/vision_candidates.schema.json",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "media_sha256": {
+      "$ref": "common.schema.json#/$defs/sha256"
+    },
+    "duration_ms": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 0
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "frames_only",
+        "empty"
+      ]
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "enum": [
+            "no_video_stream",
+            "ocr_disabled",
+            "ocr_unavailable"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "ocr_backend": {
+      "enum": [
+        "macos",
+        "rapidocr",
+        "none"
+      ]
+    },
+    "ocr_version": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "scenes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "start_ms": {
+            "$ref": "common.schema.json#/$defs/ms"
+          },
+          "end_ms": {
+            "$ref": "common.schema.json#/$defs/ms"
+          },
+          "boundary": {
+            "enum": [
+              "start",
+              "cut",
+              "fade",
+              "layout_change"
+            ]
+          },
+          "frame_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "minItems": 0,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "id",
+          "start_ms",
+          "end_ms",
+          "boundary",
+          "frame_ids"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "frames": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "scene_id": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "time_ms": {
+            "$ref": "common.schema.json#/$defs/ms"
+          },
+          "path": {
+            "$ref": "common.schema.json#/$defs/relative_path"
+          },
+          "sha256": {
+            "$ref": "common.schema.json#/$defs/sha256"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "selection": {
+            "enum": [
+              "stable",
+              "coverage",
+              "review"
+            ]
+          },
+          "stability_score": {
+            "$ref": "common.schema.json#/$defs/confidence"
+          },
+          "dynamic_region_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "minItems": 0,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "id",
+          "scene_id",
+          "time_ms",
+          "path",
+          "sha256",
+          "width",
+          "height",
+          "selection",
+          "stability_score",
+          "dynamic_region_ids"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "raw_boxes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "frame_id": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "raw_text": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "confidence": {
+            "$ref": "common.schema.json#/$defs/confidence"
+          },
+          "bbox": {
+            "$ref": "common.schema.json#/$defs/bbox"
+          },
+          "quad": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "minItems": 4,
+            "maxItems": 4
+          },
+          "low_confidence": {
+            "type": "boolean"
+          },
+          "pass": {
+            "enum": [
+              "primary",
+              "region_retry"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "frame_id",
+          "raw_text",
+          "confidence",
+          "bbox",
+          "quad",
+          "low_confidence",
+          "pass"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "candidates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "scene_id": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "bbox": {
+            "$ref": "common.schema.json#/$defs/bbox"
+          },
+          "start_ms": {
+            "$ref": "common.schema.json#/$defs/ms"
+          },
+          "end_ms": {
+            "$ref": "common.schema.json#/$defs/ms"
+          },
+          "dynamic": {
+            "type": "boolean"
+          },
+          "dynamic_kind": {
+            "$ref": "common.schema.json#/$defs/dynamic_kind"
+          },
+          "background_color": {
+            "anyOf": [
+              {
+                "$ref": "common.schema.json#/$defs/color"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "frame_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "raw_box_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "raw_text": {
+            "type": "string"
+          },
+          "confidence": {
+            "$ref": "common.schema.json#/$defs/confidence"
+          },
+          "min_confidence": {
+            "$ref": "common.schema.json#/$defs/confidence"
+          },
+          "layout": {
+            "enum": [
+              "single",
+              "line",
+              "multiline",
+              "banner",
+              "table_row"
+            ]
+          },
+          "background_confidence": {
+            "$ref": "common.schema.json#/$defs/confidence"
+          },
+          "observations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "frame_id": {
+                  "$ref": "common.schema.json#/$defs/id"
+                },
+                "bbox": {
+                  "$ref": "common.schema.json#/$defs/bbox"
+                },
+                "raw_box_ids": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/id"
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true
+                },
+                "raw_text": {
+                  "type": "string"
+                },
+                "confidence": {
+                  "$ref": "common.schema.json#/$defs/confidence"
+                }
+              },
+              "required": [
+                "frame_id",
+                "bbox",
+                "raw_box_ids",
+                "raw_text",
+                "confidence"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
+          },
+          "table": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "table_id": {
+                    "$ref": "common.schema.json#/$defs/id"
+                  },
+                  "column_index": {
+                    "$ref": "common.schema.json#/$defs/ms"
+                  },
+                  "row_index": {
+                    "$ref": "common.schema.json#/$defs/ms"
+                  },
+                  "label_box_ids": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "common.schema.json#/$defs/id"
+                    },
+                    "minItems": 0,
+                    "uniqueItems": true
+                  },
+                  "text_box_ids": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "common.schema.json#/$defs/id"
+                    },
+                    "minItems": 0,
+                    "uniqueItems": true
+                  },
+                  "value_box_ids": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "common.schema.json#/$defs/id"
+                    },
+                    "minItems": 0,
+                    "uniqueItems": true
+                  },
+                  "value_text": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "value_bbox": {
+                    "anyOf": [
+                      {
+                        "$ref": "common.schema.json#/$defs/bbox"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "table_id",
+                  "column_index",
+                  "row_index",
+                  "label_box_ids",
+                  "text_box_ids",
+                  "value_box_ids",
+                  "value_text",
+                  "value_bbox"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "review_flags": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "low_confidence",
+                "numeric_check",
+                "possible_missing_text",
+                "ambiguous_merge",
+                "missing_value",
+                "motion_uncertain",
+                "background_uncertain",
+                "face_conflict"
+              ]
+            },
+            "minItems": 0
+          }
+        },
+        "required": [
+          "id",
+          "scene_id",
+          "bbox",
+          "start_ms",
+          "end_ms",
+          "dynamic",
+          "dynamic_kind",
+          "background_color",
+          "frame_ids",
+          "raw_box_ids",
+          "raw_text",
+          "confidence",
+          "min_confidence",
+          "layout",
+          "background_confidence",
+          "observations",
+          "table",
+          "review_flags"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "dynamic_regions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "scene_id": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "bbox": {
+            "$ref": "common.schema.json#/$defs/bbox"
+          },
+          "start_ms": {
+            "$ref": "common.schema.json#/$defs/ms"
+          },
+          "end_ms": {
+            "$ref": "common.schema.json#/$defs/ms"
+          },
+          "kind": {
+            "enum": [
+              "ticker",
+              "counter",
+              "animation",
+              "other"
+            ]
+          },
+          "confidence": {
+            "$ref": "common.schema.json#/$defs/confidence"
+          },
+          "frame_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "common.schema.json#/$defs/id"
+            },
+            "minItems": 0,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "id",
+          "scene_id",
+          "bbox",
+          "start_ms",
+          "end_ms",
+          "kind",
+          "confidence",
+          "frame_ids"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "protected_regions": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/protected"
+      },
+      "minItems": 0
+    }
+  },
+  "required": [
+    "schema_version",
+    "media_sha256",
+    "duration_ms",
+    "warnings",
+    "status",
+    "reason",
+    "ocr_backend",
+    "ocr_version",
+    "scenes",
+    "frames",
+    "raw_boxes",
+    "candidates",
+    "dynamic_regions",
+    "protected_regions"
+  ],
+  "additionalProperties": false
+}

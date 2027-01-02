@@ -1,0 +1,64 @@
+{
+  "bundle": null,
+  "created_at": "2027-01-01T07:53:58.391620+00:00",
+  "exports": [],
+  "schema_version": "1.0",
+  "source": null,
+  "stages": {
+    "fetch": {
+      "status": "pending",
+      "attempt": 0,
+      "algorithm_version": "fetch-1",
+      "input_hash": null,
+      "params_hash": null,
+      "params": {},
+      "artifacts": [],
+      "warnings": [],
+      "error": null,
+      "started_at": null,
+      "finished_at": null
+    },
+    "render_html": {
+      "status": "pending",
+      "attempt": 0,
+      "algorithm_version": "render_html-1",
+      "input_hash": null,
+      "params_hash": null,
+      "params": {},
+      "artifacts": [],
+      "warnings": [],
+      "error": null,
+      "started_at": null,
+      "finished_at": null
+    },
+    "transcribe": {
+      "status": "pending",
+      "attempt": 0,
+      "algorithm_version": "transcribe-1",
+      "input_hash": null,
+      "params_hash": null,
+      "params": {},
+      "artifacts": [],
+      "warnings": [],
+      "error": null,
+      "started_at": null,
+      "finished_at": null
+    },
+    "vision": {
+      "status": "pending",
+      "attempt": 0,
+      "algorithm_version": "vision-1",
+      "input_hash": null,
+      "params_hash": null,
+      "params": {},
+      "artifacts": [],
+      "warnings": [],
+      "error": null,
+      "started_at": null,
+      "finished_at": null
+    }
+  },
+  "tool_version": "1.0.2",
+  "updated_at": "2027-01-01T07:59:24.187237+00:00",
+  "workspace_id": "ws_e017f2e222f445f8b6edf9e63a64bea1"
+}

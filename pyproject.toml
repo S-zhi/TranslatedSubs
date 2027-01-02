@@ -16,6 +16,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+ocr-rapid = ["rapidocr-onnxruntime", "numpy"]
+ocr-macos = [
+    "pyobjc-framework-Vision; sys_platform == 'darwin'",
+    "pyobjc-framework-Quartz; sys_platform == 'darwin'",
+]
+media-render = ["Pillow"]
+media-contracts = ["jsonschema"]
 hf-models = [
     "numpy>=1.26",
     "safetensors>=0.4.5",
@@ -57,3 +64,9 @@ app-name = "TranslateSub"
 bundle-id = "com.translatedsubs.desktop"
 minimum-macos = "14.0"
 swift-product = "TranslateSub"
+
+[project.scripts]
+subtrans-media = "src.media_cli.__main__:main"
+
+[tool.setuptools.package-data]
+"src.media_cli" = ["render/templates/*.html", "schemas/*.schema.json"]
