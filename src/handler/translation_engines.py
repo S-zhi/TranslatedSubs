@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import List, Optional
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -76,6 +78,23 @@ class EngineCheckOut(BaseModel):
 def _validate_type(api_type: str) -> None:
     if api_type not in ENGINE_TYPES:
         raise HTTPException(status_code=422, detail="不支持的 API 接入类型")
+
+
+def _validate_base_url(value: str) -> str:
+    detail = "接口地址（Base URL）必须是包含有效主机名的 HTTP 或 HTTPS 地址，不能包含控制字符或内部空白"
+    # urlsplit 会自动移除换行和制表符，必须先检查原始输入。
+    url = value.strip()
+    if re.search(r"[\x00-\x1f\x7f-\x9f]", value) or re.search(r"\s", url):
+        raise HTTPException(status_code=422, detail=detail)
+    try:
+        parsed = urlsplit(url)
+        # 读取 port 时才会检查端口格式和范围。
+        _ = parsed.port
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=detail) from exc
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or "\\" in parsed.netloc:
+        raise HTTPException(status_code=422, detail=detail)
+    return url.rstrip("/")
 
 
 def _out(rec: TranslationEngine, *, active: bool = False) -> EngineOut:
@@ -203,12 +222,11 @@ def create_engine(
     _validate_type(body.apiType)
     if body.apiType == "local_ct2":
         raise HTTPException(status_code=422, detail="本地模型配置是固定内置项，不能自行创建")
-    if not body.baseUrl.strip():
-        raise HTTPException(status_code=422, detail="翻译引擎 Base URL 不能为空")
+    base_url = _validate_base_url(body.baseUrl)
     key = body.apiKey.strip() if body.apiKey and body.apiKey.strip() else None
     try:
         rec = store.create(
-            name=body.name, api_type=body.apiType, base_url=body.baseUrl,
+            name=body.name, api_type=body.apiType, base_url=base_url,
             model=body.model, api_key=key, enabled=body.enabled,
         )
     except ValueError as exc:
@@ -241,16 +259,14 @@ def update_engine(
         return _out(updated or rec)
     if body.apiType == "local_ct2":
         raise HTTPException(status_code=422, detail="本地模型只能使用固定内置配置")
-    if not body.baseUrl.strip():
-        raise HTTPException(status_code=422, detail="翻译引擎 Base URL 不能为空")
-    fields = dict(name=body.name, api_type=body.apiType, base_url=body.baseUrl, model=body.model, enabled=body.enabled)
-    # 空值表示保持原密钥不变；创建配置时则自然表示未配置。
-    if body.apiKey is not None:
-        fields["api_key"] = body.apiKey.strip() if body.apiKey.strip() else ""
+    base_url = _validate_base_url(body.baseUrl)
     if not body.enabled:
         _ensure_engine_not_in_use(engine_id, task_store)
     try:
-        updated = store.update(engine_id, **fields)
+        updated = store.update(
+            engine_id, name=body.name, api_type=body.apiType, base_url=base_url,
+            model=body.model, enabled=body.enabled, api_key=body.apiKey,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return _out(updated or rec)
@@ -285,6 +301,7 @@ def _validate_engine(engine_id: str, store: TranslationEngineStore) -> EngineChe
             )
         store.update(engine_id, availability="AVAILABLE", last_checked_at=checked_at, last_error=None)
         return EngineCheckOut(id=engine_id, availability="AVAILABLE", available=True, checkedAt=checked_at)
+    rec.base_url = _validate_base_url(rec.base_url)
     if not (rec.api_key and rec.api_key.strip()):
         store.update(engine_id, availability="UNCONFIGURED", last_checked_at=checked_at, last_error="未配置 API Key")
         return EngineCheckOut(id=engine_id, availability="UNCONFIGURED", available=False, checkedAt=checked_at, errorCode="missing_api_key", message="未配置 API Key")

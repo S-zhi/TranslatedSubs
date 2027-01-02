@@ -197,10 +197,15 @@ class TranslationEngineStore:
         rec = _to_engine(existing)
         if rec is None:
             return None
+        raw_key = (allowed.get("api_key") or "").strip()
         if "base_url" in allowed:
             allowed["base_url"] = str(allowed["base_url"]).strip().rstrip("/")
+            # 在写入所用的同一版本快照上检查，避免并发更新后误用已保存的密钥。
+            if rec.has_api_key and not raw_key and allowed["base_url"] != rec.base_url.strip().rstrip("/"):
+                raise ValueError(
+                    "修改接口地址（Base URL）时必须同时重新填写 API Key，以防已有密钥被发送到新地址"
+                )
         if "api_key" in allowed:
-            raw_key = allowed["api_key"].strip() if allowed["api_key"] else ""
             if not raw_key or raw_key == rec.api_key:
                 del allowed["api_key"]
             else:

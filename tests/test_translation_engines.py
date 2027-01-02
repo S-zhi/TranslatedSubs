@@ -840,3 +840,114 @@ def test_concurrent_completions_share_one_client(pooled_clients):
     with ThreadPoolExecutor(max_workers=4) as executor:
         assert list(executor.map(complete, texts)) == texts
     assert len(clients) == 1
+
+
+_ENGINE_PATH = "/api/settings/translation-engines"
+_ENGINE_BODY = {
+    "name": "Gateway", "apiType": "openai_compatible",
+    "baseUrl": "https://gateway.test/v1", "model": "m1",
+}
+_INVALID_BASE_URLS = [
+    "file:///etc/passwd", "ftp://gateway.test", "javascript:alert(1)",
+    "http://", "https:///v1", "http://:8000/v1", "http://[broken",
+    "https://gateway.test:99999", "https://gate way.test/v1",
+    "https://gateway.test/a b", "https://gate\nway.test", "https://gateway.test/\x00",
+]
+
+
+@pytest.fixture
+def engine_api(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from src.handler import translation_engines as routes
+
+    store = TranslationEngineStore()
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.get_translation_engine_store] = lambda: store
+    app.dependency_overrides[routes.get_store] = lambda: None
+
+    def unexpected_client(*args, **kwargs):
+        pytest.fail("不应创建上游客户端")
+
+    monkeypatch.setattr(routes, "make_engine_client", unexpected_client)
+    with TestClient(app) as client:
+        yield client, store
+
+
+@pytest.fixture
+def saved_engine(engine_api):
+    _, store = engine_api
+    return store.create(
+        name="Gateway", api_type="openai_compatible", base_url=_ENGINE_BODY["baseUrl"],
+        model="m1", api_key="original-key",
+    )
+
+
+@pytest.mark.parametrize("key_fields", [{}, {"apiKey": None}, {"apiKey": ""}, {"apiKey": "  \t"}])
+def test_change_base_url_requires_key(engine_api, saved_engine, key_fields):
+    client, store = engine_api
+    body = {**_ENGINE_BODY, "baseUrl": "https://other.test/v1", **key_fields}
+    response = client.put(f"{_ENGINE_PATH}/{saved_engine.id}", json=body)
+    assert response.status_code == 422
+    assert "重新填写 API Key" in response.json()["detail"]
+    assert store.get(saved_engine.id) == saved_engine
+
+
+@pytest.mark.parametrize("base_url,key,expected_key", [
+    ("https://other.test/v1", "new-key", "new-key"),
+    ("  https://gateway.test/v1///  ", "", "original-key"),
+    ("https://gateway.test/v1", "new-key", "new-key"),
+])
+def test_update_base_url_and_key(engine_api, saved_engine, base_url, key, expected_key):
+    client, store = engine_api
+    response = client.put(
+        f"{_ENGINE_PATH}/{saved_engine.id}",
+        json={**_ENGINE_BODY, "baseUrl": base_url, "apiKey": key},
+    )
+    assert response.status_code == 200
+    updated = store.get(saved_engine.id)
+    assert updated.base_url == base_url.strip().rstrip("/")
+    assert updated.api_key == expected_key
+
+
+@pytest.mark.parametrize("base_url", ["http://127.0.0.1:11434/v1", "http://localhost:8000/v1"])
+def test_keyless_engine_allows_local_base_url_changes(engine_api, base_url):
+    client, store = engine_api
+    body = {**_ENGINE_BODY, "baseUrl": base_url}
+    created = client.post(_ENGINE_PATH, json=body)
+    assert created.status_code == 201
+    assert created.json()["baseUrl"] == base_url
+    engine_id = created.json()["id"]
+    path = f"{_ENGINE_PATH}/{engine_id}"
+    assert client.put(path, json=_ENGINE_BODY).status_code == 200
+    assert store.get(engine_id).base_url == _ENGINE_BODY["baseUrl"]
+    assert client.put(path, json=body).status_code == 200
+    updated = store.get(engine_id)
+    assert updated.base_url == base_url
+    assert updated.api_key is None
+
+
+@pytest.mark.parametrize("base_url", _INVALID_BASE_URLS)
+def test_invalid_base_url_rejected_on_create_and_update(engine_api, saved_engine, base_url):
+    client, store = engine_api
+    body = {**_ENGINE_BODY, "baseUrl": base_url, "apiKey": "new-key"}
+    for response in (
+        client.post(_ENGINE_PATH, json=body),
+        client.put(f"{_ENGINE_PATH}/{saved_engine.id}", json=body),
+    ):
+        assert response.status_code == 422
+        assert "接口地址" in response.json()["detail"]
+    assert store.get(saved_engine.id) == saved_engine
+
+
+@pytest.mark.parametrize("base_url", _INVALID_BASE_URLS)
+def test_validate_rejects_invalid_stored_base_url_before_client(engine_api, base_url):
+    client, store = engine_api
+    rec = store.create(
+        name="Legacy", api_type="openai_compatible", base_url=base_url,
+        model="m1", api_key="original-key",
+    )
+    response = client.post(f"{_ENGINE_PATH}/{rec.id}/validate")
+    assert response.status_code == 422
+    assert "接口地址" in response.json()["detail"]
